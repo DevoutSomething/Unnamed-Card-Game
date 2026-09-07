@@ -777,75 +777,27 @@ namespace Game.Core.Server
         }
 
         /// <summary>
-        /// 10 random offers drawn from the cards that fit this player's hero: its
-        /// signed cards, cards sharing one of its archetypes, plus neutral cards
-        /// (no hero and no class) which every hero can buy. See <see cref="ShopOffersCard"/>.
-        /// Rarity is not a filter — neutral commons are meant to show.
+        /// ShopOfferCount offers, each rolled independently by <see cref="CardPoolRoller"/>:
+        /// first a pool (this hero's signed cards / a shared archetype / neutral
+        /// commons), then a rarity, then a random card matching that combo. Drawn
+        /// with replacement — duplicate offers are normal for a shop, and it keeps
+        /// every slot filled however small the catalog is. Stops early only if the
+        /// roller finds nothing this player could ever be offered.
         /// </summary>
         private static void GenerateShopOffers(GameState state, Player player, List<GameEvent> events)
         {
             player.ShopOffers.Clear();
 
-            var pool = new List<CardDefinition>();
-            foreach (var def in CardCatalogRuntime.Pool)
-                if (ShopOffersCard(def, player))
-                    pool.Add(def);
-
-            // Drawn independently (with replacement) rather than via Rng.PickN:
-            // PickN only ever returns DISTINCT entries, and there are currently
-            // fewer distinct non-Commons authored than there are shop slots, so
-            // PickN would silently under-fill the shop. Duplicate offers are
-            // normal for a shop anyway, and this keeps every slot filled however
-            // small (or large) the pool grows.
-            for (int i = 0; i < ShopOfferCount && pool.Count > 0; i++)
+            for (int i = 0; i < ShopOfferCount; i++)
             {
-                var def = state.Rng.Pick(pool);
+                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
+                if (def == null) break; // nothing offerable to this player at all
+
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
                     CardZones.TryAdd(state, card, CardZone.Shop, events, out _);
             }
 
             events.Add(new ShopRefreshedEvent(player.Id));
-        }
-
-        /// <summary>
-        /// Whether a card belongs in this player's shop. Three ways in:
-        ///   * neutral — no hero and no class (Colorless-only counts as no class),
-        ///     so it shows in every hero's shop;
-        ///   * signed — the card lists this player's hero;
-        ///   * class match — the card shares a real (non-Colorless) archetype with
-        ///     the hero (player.Archetypes, snapshotted at StartGame).
-        /// </summary>
-        private static bool ShopOffersCard(CardDefinition def, Player player)
-        {
-            if (def == null) return false;
-
-            bool hasHero = def.Heroes != null && def.Heroes.Count > 0;
-            bool hasClass = HasNonColorlessArchetype(def);
-
-            // Neutral cards are available to everyone.
-            if (!hasHero && !hasClass) return true;
-
-            // Cards signed to this specific hero.
-            if (hasHero && !string.IsNullOrEmpty(player.HeroId) && def.Heroes.Contains(player.HeroId))
-                return true;
-
-            // Cards that share one of the hero's archetypes (Colorless never matches).
-            if (player.Archetypes != null && def.Archetypes != null)
-                foreach (var archetype in player.Archetypes)
-                    if (archetype != Archetype.Colorless && def.Archetypes.Contains(archetype))
-                        return true;
-
-            return false;
-        }
-
-        /// <summary>True if the card has any archetype other than Colorless. Colorless
-        /// means "no class", so a Colorless-only (or empty) card is treated as neutral.</summary>
-        private static bool HasNonColorlessArchetype(CardDefinition def)
-        {
-            if (def.Archetypes == null) return false;
-            foreach (var archetype in def.Archetypes)
-                if (archetype != Archetype.Colorless) return true;
-            return false;
         }
 
         /// <summary>

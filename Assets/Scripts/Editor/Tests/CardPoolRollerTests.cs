@@ -1,0 +1,169 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using Game.Cards;
+using Game.Core.Server;
+using Game.Core.State;
+using Game.Core.Util;
+using UnityEngine;
+
+namespace Game.Core.Tests
+{
+    /// <summary>
+    /// The shop and the (eventual) keep-4-cut-4 draft both roll cards through
+    /// CardPoolRoller: pool first, then rarity, then a random match — re-rolling
+    /// both on an empty combo. These cover the classification, the reroll, and
+    /// that the pool split lands roughly where the knobs say it should.
+    /// </summary>
+    public class CardPoolRollerTests
+    {
+        const string Hero = "mage_hero";
+
+        private static GuyCardDefinition Guy(string id, Rarity rarity, Archetype[] arch, string[] heroes)
+        {
+            var def = ScriptableObject.CreateInstance<GuyCardDefinition>();
+            def.CardId = id;
+            def.Rarity = rarity;
+            def.EnergyCost = 1;
+            def.GoldCost = 10;
+            def.BaseAttack = 1;
+            def.BaseHealth = 1;
+            if (arch != null) def.Archetypes = new List<Archetype>(arch);
+            if (heroes != null) def.Heroes = new List<string>(heroes);
+            return def;
+        }
+
+        /// A Mage hero player, matching how CommandResolver snapshots hero class
+        /// onto the player at StartGame.
+        private static Player MageHeroPlayer()
+        {
+            var player = new Player(0) { HeroId = Hero };
+            player.Archetypes.Add(Archetype.Mage);
+            return player;
+        }
+
+        // ---------- classification ----------
+
+        [Test]
+        public void Classify_SignedToHero_IsCharacterPool()
+        {
+            var def = Guy("c", Rarity.Rare, new[] { Archetype.Tank }, new[] { Hero }); // off-class but signed
+            Assert.AreEqual(CardPoolRoller.Pool.Character, CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_SharedArchetype_IsArchetypePool()
+        {
+            var def = Guy("a", Rarity.Rare, new[] { Archetype.Mage }, null);
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_NoHeroNoClass_IsCommonPool()
+        {
+            var def = Guy("n", Rarity.Common, null, null);
+            Assert.AreEqual(CardPoolRoller.Pool.Common, CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+            // Colorless-only counts as "no class".
+            var colorless = Guy("cl", Rarity.Common, new[] { Archetype.Colorless }, null);
+            Assert.AreEqual(CardPoolRoller.Pool.Common, CardPoolRoller.ClassifyForPlayer(colorless, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_OffClassOrOtherHero_IsNotOfferable()
+        {
+            var offClass = Guy("t", Rarity.Rare, new[] { Archetype.Tank }, null);
+            var otherHero = Guy("o", Rarity.Rare, new[] { Archetype.Mage }, new[] { "someone_else" });
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(offClass, MageHeroPlayer()), "off-class neutral-less card");
+            // Signed elsewhere, but shares the Mage class -> still offerable via archetype.
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(otherHero, MageHeroPlayer()));
+        }
+
+        // ---------- rolling ----------
+
+        [Test]
+        public void RollOne_ReturnsNull_WhenCatalogEmptyOrNothingOfferable()
+        {
+            var rng = new GameRng(1);
+            Assert.IsNull(CardPoolRoller.RollOne(rng, MageHeroPlayer(), new List<CardDefinition>()));
+
+            var offClassOnly = new List<CardDefinition> { Guy("t", Rarity.Rare, new[] { Archetype.Tank }, null) };
+            Assert.IsNull(CardPoolRoller.RollOne(rng, MageHeroPlayer(), offClassOnly),
+                "a catalog of only off-class cards offers this hero nothing");
+        }
+
+        [Test]
+        public void RollOne_NeverReturnsOffClassCards()
+        {
+            var catalog = new List<CardDefinition>
+            {
+                Guy("mage_0", Rarity.Rare, new[] { Archetype.Mage }, null),
+                Guy("neutral_0", Rarity.Common, null, null),
+                Guy("tank_0", Rarity.Rare, new[] { Archetype.Tank }, null),   // off-class
+                Guy("tank_1", Rarity.Epic, new[] { Archetype.Tank }, null),   // off-class
+            };
+            var rng = new GameRng(7);
+            var player = MageHeroPlayer();
+
+            for (int i = 0; i < 500; i++)
+            {
+                var def = CardPoolRoller.RollOne(rng, player, catalog);
+                Assert.IsNotNull(def);
+                StringAssert.DoesNotStartWith("tank_", def.CardId, "off-class cards must never be rolled");
+            }
+        }
+
+        [Test]
+        public void RollOne_RerollsUntilItFindsCards_WhenTheEasyRaritiesAreEmpty()
+        {
+            // The only offerable cards sit in the least-likely rarity, so most
+            // rarity rolls hit an empty combo. The reroll must still find them
+            // every time rather than returning null.
+            var catalog = new List<CardDefinition>
+            {
+                Guy("legend_0", Rarity.Legendary, null, null),
+                Guy("legend_1", Rarity.Legendary, null, null),
+            };
+            var rng = new GameRng(3);
+            var player = MageHeroPlayer();
+
+            for (int i = 0; i < 300; i++)
+            {
+                var def = CardPoolRoller.RollOne(rng, player, catalog);
+                Assert.IsNotNull(def, "reroll must reach the only (Common pool, Legendary) combo that has cards");
+                StringAssert.StartsWith("legend_", def.CardId);
+            }
+        }
+
+        [Test]
+        public void RollOne_HonorsThePoolSplit_Roughly()
+        {
+            // Every pool stocked at Common rarity so the rarity die always has a
+            // home; the pool the hit lands in is then an independent draw off the
+            // 50/30/20 split. Seeded, so this is deterministic, not flaky.
+            var catalog = new List<CardDefinition>
+            {
+                Guy("char_0", Rarity.Common, null, new[] { Hero }),
+                Guy("char_1", Rarity.Common, null, new[] { Hero }),
+                Guy("arch_0", Rarity.Common, new[] { Archetype.Mage }, null),
+                Guy("arch_1", Rarity.Common, new[] { Archetype.Mage }, null),
+                Guy("neut_0", Rarity.Common, null, null),
+                Guy("neut_1", Rarity.Common, null, null),
+            };
+            var rng = new GameRng(12345);
+            var player = MageHeroPlayer();
+
+            int character = 0, archetype = 0, common = 0;
+            const int n = 12000;
+            for (int i = 0; i < n; i++)
+            {
+                var def = CardPoolRoller.RollOne(rng, player, catalog);
+                if (def.CardId.StartsWith("char_")) character++;
+                else if (def.CardId.StartsWith("arch_")) archetype++;
+                else common++;
+            }
+
+            Assert.AreEqual(0.50, character / (double)n, 0.05, "character pool ~50%");
+            Assert.AreEqual(0.30, archetype / (double)n, 0.05, "archetype pool ~30%");
+            Assert.AreEqual(0.20, common / (double)n, 0.05, "common pool ~20%");
+        }
+    }
+}
