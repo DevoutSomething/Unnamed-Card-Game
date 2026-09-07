@@ -1,6 +1,10 @@
 namespace Game.Core.State
 {
-    public enum SlotType { Action, Combat, Event, Shop, Augment }
+    // Draft is appended last so the existing values keep their ordinals. It is
+    // NOT a slot in the Rotation table below — it's a one-time opening ceremony
+    // reported by GameState.CurrentSlotType while GameState.InDraft is set (see
+    // CommandResolver's keep-4-cut-4 phase), never reached by AdvanceSlot.
+    public enum SlotType { Action, Combat, Event, Shop, Augment, Draft }
 
     public readonly struct Slot
     {

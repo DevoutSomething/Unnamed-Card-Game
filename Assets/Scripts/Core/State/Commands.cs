@@ -3,7 +3,11 @@ namespace Game.Core.Commands
     
 public abstract record Command(int PlayerId);
 
-public record StartGameCommand(int Seed, string[] HeroIds = null) : Command(-1);
+/// <summary>Draft defaults false: the direct-resolver path (tests, headless
+/// tools) starts straight into turn 1, as it always has. Real matches pass
+/// Draft=true (see LocalGameServer.StartNewGame) to run the keep-4-cut-4
+/// opening ceremony before the first turn.</summary>
+public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = false) : Command(-1);
 
 /// <summary>
 /// Plays a card from hand. Guys use LaneIndex/SlotIndex to pick where they
@@ -43,4 +47,22 @@ public record ForceEndAugmentCommand() : Command(-1);
 /// safe to submit speculatively and repeatedly. No PlayerId — it advances the
 /// rotation for both players at once, like Combat/Event settling on their own.</summary>
 public record ForceEndShopCommand() : Command(-1);
+
+/// <summary>Keeps the card currently on offer in the keep-4-cut-4 ceremony,
+/// adding it to your deck. CardInstanceId must match the card actually on
+/// offer right now (a stale click from a redraw race is rejected, not
+/// misapplied). Only the current drafter (GameState.DraftingPlayerId) may act.</summary>
+public record KeepDraftCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
+
+/// <summary>Cuts the card currently on offer in the keep-4-cut-4 ceremony — it
+/// is discarded and never enters play. Same guards as KeepDraftCardCommand.</summary>
+public record CutDraftCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
+
+/// <summary>Polled by every client's GameController.Update() while the draft
+/// timer runs; a no-op unless the resolver's own clock confirms the current
+/// drafter's window has closed, so it's safe to submit speculatively and
+/// repeatedly. On expiry it auto-keeps the next (remaining-keeps) cards for the
+/// current drafter and cuts the rest, then moves on — nobody stalls the match
+/// by walking away. No PlayerId: the resolver applies it to whoever's drafting.</summary>
+public record ForceEndDraftCommand() : Command(-1);
 }

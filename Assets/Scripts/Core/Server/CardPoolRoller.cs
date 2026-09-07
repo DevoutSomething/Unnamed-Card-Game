@@ -10,11 +10,9 @@ namespace Game.Core.Server
     /// eventual keep-4-cut-4 draft) both want their cards chosen. Two dice, in
     /// order:
     ///
-    ///   1. WHICH POOL — the hero's own signed cards (<see cref="Pool.Character"/>),
-    ///      cards sharing one of the hero's archetypes (<see cref="Pool.Archetype"/>),
-    ///      or neutral cards with no hero and no class (<see cref="Pool.Common"/>),
-    ///      weighted <see cref="CharacterPoolWeight"/>/<see cref="ArchetypePoolWeight"/>/
-    ///      <see cref="CommonPoolWeight"/>.
+    ///   1. WHICH POOL — the hero's own signed cards (<see cref="Pool.Character"/>) or
+    ///      cards matching one of the hero's archetypes (<see cref="Pool.Archetype"/>),
+    ///      weighted <see cref="CharacterPoolWeight"/>/<see cref="ArchetypePoolWeight"/>.
     ///   2. WHICH RARITY — weighted by the CommonRarityWeight..LegendaryRarityWeight
     ///      knobs.
     ///
@@ -28,13 +26,12 @@ namespace Game.Core.Server
     /// </summary>
     public static class CardPoolRoller
     {
-        /// <summary>Which of the three card pools an offer is drawn from.</summary>
-        public enum Pool { Character, Archetype, Common }
+        /// <summary>Which card pool an offer is drawn from.</summary>
+        public enum Pool { Character, Archetype }
 
-        // --- Pool split (Character / Archetype / Common). Relative weights. ---
+        // --- Pool split (Character / Archetype). Relative weights. ---
         public const int CharacterPoolWeight = 50;
         public const int ArchetypePoolWeight = 30;
-        public const int CommonPoolWeight = 20;
 
         // --- Rarity weights. Relative weights, same as the pool split. ---
         public const int CommonRarityWeight = 60;
@@ -45,7 +42,7 @@ namespace Game.Core.Server
         // Fixed iteration order for both dice, so the weighted pick below is
         // deterministic for a given seed. The pool split's order lines up with
         // the weight consts; rarities go low-to-high.
-        static readonly Pool[] AllPools = { Pool.Character, Pool.Archetype, Pool.Common };
+        static readonly Pool[] AllPools = { Pool.Character, Pool.Archetype };
         static readonly Rarity[] AllRarities = { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Legendary };
 
         /// <summary>
@@ -100,36 +97,69 @@ namespace Game.Core.Server
             if (def == null || player == null) return null;
 
             bool hasHero = def.Heroes != null && def.Heroes.Count > 0;
-            bool hasClass = HasNonColorlessArchetype(def);
 
-            // Signed to THIS hero -> the character pool, first and foremost.
-            if (hasHero && !string.IsNullOrEmpty(player.HeroId) && def.Heroes.Contains(player.HeroId))
-                return Pool.Character;
+            // A card signed to specific hero(es) is EXCLUSIVE to them: it's only
+            // offerable if signed to this player's hero, and never leaks to another
+            // hero — not even one that shares an archetype with it.
+            if (hasHero)
+                return !string.IsNullOrEmpty(player.HeroId) && def.Heroes.Contains(player.HeroId)
+                    ? Pool.Character
+                    : (Pool?)null;
 
-            // Shares one of the hero's real (non-Colorless) archetypes.
-            //TODO determine whether to include cards that have an archetype the hero has, and an additional archetype
-            // the hero doesn't have
-            if (player.Archetypes != null && def.Archetypes != null)
-                foreach (var archetype in player.Archetypes)
-                    if (archetype != Archetype.Colorless && def.Archetypes.Contains(archetype))
-                        return Pool.Archetype;
+            // Unsigned: offerable via archetype only when it's a clean match for the
+            // hero's class (see ArchetypeMatches). A card carrying an extra archetype
+            // the hero lacks is off-class; a neutral/classless card is no match at
+            // all. Neither is offered.
+            if (ArchetypeMatches(def, player))
+                return Pool.Archetype;
 
-            // Neutral: no hero, no class -> open to everyone.
-            if (!hasHero && !hasClass)
-                return Pool.Common;
-
-            // Signed to someone else, or a class this hero doesn't share.
             return null;
         }
 
-        /// <summary>True if the card has any archetype other than Colorless. Colorless
-        /// means "no class", so a Colorless-only (or empty) card is treated as neutral.</summary>
-        public static bool HasNonColorlessArchetype(CardDefinition def)
+        /// <summary>
+        /// The archetype-eligibility rule for an unsigned card. True when the card's
+        /// real (non-Colorless) archetypes either:
+        ///   (a) exactly match the hero's archetype set, or
+        ///   (b) are a single archetype the hero possesses.
+        /// So a card that shares one of the hero's archetypes but ALSO carries one the
+        /// hero doesn't have is not a match — only a clean subset-of-one or an exact
+        /// full match qualifies.
+        /// </summary>
+        static bool ArchetypeMatches(CardDefinition def, Player player)
         {
-            if (def == null || def.Archetypes == null) return false;
-            foreach (var archetype in def.Archetypes)
-                if (archetype != Archetype.Colorless) return true;
-            return false;
+            var cardArch = NonColorlessArchetypes(def?.Archetypes);
+            if (cardArch.Count == 0) return false;   // neutral / classless — never an archetype match
+
+            var heroArch = NonColorlessArchetypes(player?.Archetypes);
+
+            // (b) a single archetype, and the hero has it.
+            if (cardArch.Count == 1)
+                return heroArch.Contains(cardArch[0]);
+
+            // (a) exactly the hero's archetype set.
+            return SameSet(cardArch, heroArch);
+        }
+
+        /// <summary>The distinct non-Colorless archetypes in a list. Colorless means
+        /// "no class", so it never counts toward a match.</summary>
+        static List<Archetype> NonColorlessArchetypes(List<Archetype> archetypes)
+        {
+            var result = new List<Archetype>();
+            if (archetypes == null) return result;
+            foreach (var a in archetypes)
+                if (a != Archetype.Colorless && !result.Contains(a))
+                    result.Add(a);
+            return result;
+        }
+
+        /// <summary>Order-insensitive set equality for two archetype lists (each
+        /// already de-duplicated by NonColorlessArchetypes).</summary>
+        static bool SameSet(List<Archetype> a, List<Archetype> b)
+        {
+            if (a.Count != b.Count) return false;
+            foreach (var x in a)
+                if (!b.Contains(x)) return false;
+            return true;
         }
 
         // ------------------------------------------------------------------
@@ -140,7 +170,6 @@ namespace Game.Core.Server
         {
             Pool.Character => CharacterPoolWeight,
             Pool.Archetype => ArchetypePoolWeight,
-            Pool.Common => CommonPoolWeight,
             _ => 0,
         };
 

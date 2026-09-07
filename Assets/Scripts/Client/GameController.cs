@@ -66,6 +66,7 @@ namespace Game.Client
         private BoardView _board;
         private ShopView _shop;
         private AugmentView _augment;
+        private DraftView _draft;
         private LobbyView _lobby;
         private CardDatabase _db;
         private CardSkinLibrary _skins;
@@ -272,6 +273,11 @@ namespace Game.Client
                 _augment = new AugmentView();
                 _augment.Build(this);
             }
+            if (_draft == null)
+            {
+                _draft = new DraftView();
+                _draft.Build(this, _db, _skins);
+            }
             _board.SetVisible(true);
             _lobby.Hide();
         }
@@ -281,7 +287,8 @@ namespace Game.Client
             int matchSeed = seed != 0 ? seed : new System.Random().Next(1, int.MaxValue);
             Debug.Log($"starting match with seed {matchSeed}");
             // Local hot-seat: both players' hero picks come from the lobby picker.
-            ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds);   // -> StartGame batch -> HandleEvents -> Redraw
+            // draft:true runs the keep-4-cut-4 opening ceremony before turn 1.
+            ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds, draft: true);   // -> StartGame batch -> HandleEvents -> Redraw
         }
 
         // ---------------------------------------------------------------
@@ -407,6 +414,28 @@ namespace Game.Client
             Redraw();
         }
 
+        // ---------------------------------------------------------------
+        // DRAFT (keep-4-cut-4 opening ceremony, wired to DraftView's buttons)
+        // ---------------------------------------------------------------
+
+        /// <summary>Keep button clicked: keep the card on offer into the current
+        /// drafter's deck. The server names the drafter (sequential ceremony), so
+        /// the command acts as DraftingPlayerId, not the shop's viewer toggle.</summary>
+        public void KeepDraftCard(CardInstance card)
+        {
+            if (card == null || _server.State.IsGameOver) return;
+            _server.Submit(new KeepDraftCardCommand(_server.State.DraftingPlayerId, card.InstanceId));
+            Redraw();
+        }
+
+        /// <summary>Cut button clicked: discard the card on offer.</summary>
+        public void CutDraftCard(CardInstance card)
+        {
+            if (card == null || _server.State.IsGameOver) return;
+            _server.Submit(new CutDraftCardCommand(_server.State.DraftingPlayerId, card.InstanceId));
+            Redraw();
+        }
+
         /// <summary>
         /// The game-over overlay's single button, local or online alike:
         /// tears down any network connection, drops the finished match
@@ -452,6 +481,14 @@ namespace Game.Client
                 var deadline = _server.State.AugmentDeadlineUtc;
                 if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
                     _server.Submit(new ForceEndAugmentCommand());
+            }
+
+            if (_server.State.CurrentSlotType == SlotType.Draft)
+            {
+                _draft.TickCountdown(_server.State);
+                var deadline = _server.State.DraftDeadlineUtc;
+                if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                    _server.Submit(new ForceEndDraftCommand());
             }
 
 #if ENABLE_INPUT_SYSTEM
@@ -559,6 +596,10 @@ namespace Game.Client
             bool inAugment = _server.State.CurrentSlotType == SlotType.Augment;
             _augment.SetVisible(inAugment);
             if (inAugment) _augment.Redraw(_server.State, ShopViewerId);
+
+            bool inDraft = _server.State.CurrentSlotType == SlotType.Draft;
+            _draft.SetVisible(inDraft);
+            if (inDraft) _draft.Redraw(_server.State);
         }
     }
 }

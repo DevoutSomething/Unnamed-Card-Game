@@ -24,6 +24,13 @@ namespace Game.Core.Server
         private const int ShopRemoveCostIncrement = 5;
         private const int ShopTimeLimitSeconds = 45; // easily changeable
 
+        // Keep-4-cut-4 opening ceremony. Offer count = keeps + cuts, so a full
+        // run spends both budgets exactly. All easily changeable.
+        private const int DraftOfferCount = 8;
+        private const int DraftKeepCount = 4;
+        private const int DraftCutCount = 4;
+        private const int DraftTimeLimitSeconds = 60; // per player — the draft is sequential
+
         /// <summary>How many lanes start the match with a lane effect. The rest
         /// stay plain. Bump this to see more lane types per game.</summary>
         private const int SpecialLanesAtStart = 2;
@@ -50,6 +57,9 @@ namespace Game.Core.Server
                 case ForceEndShopCommand fe:        HandleForceEndShop(state, fe, events);         break;
                 case SelectAugmentCommand sa:       HandleSelectAugment(state, sa, events);        break;
                 case ForceEndAugmentCommand fa:     HandleForceEndAugment(state, fa, events);      break;
+                case KeepDraftCardCommand kd:       HandleKeepDraftCard(state, kd, events);        break;
+                case CutDraftCardCommand cd:        HandleCutDraftCard(state, cd, events);         break;
+                case ForceEndDraftCommand fd:       HandleForceEndDraft(state, fd, events);        break;
                 default:
                     events.Add(new CommandRejectedEvent(cmd, "unknown command type"));
                     break;
@@ -62,37 +72,83 @@ namespace Game.Core.Server
         {
             events.Add(new GameStartedEvent(state.Seed));
 
+            if (!cmd.Draft)
+            {
+                // No opening ceremony: build, deal and begin turn 1 in one pass —
+                // the original path, kept intact so its seeded rng order (and every
+                // test that asserts against it) stays byte-for-byte unchanged.
+                foreach (var player in state.Players)
+                {
+                    AssignHero(state, player, cmd);
+                    BuildStarterDeck(state, player);
+                    state.Rng.Shuffle(player.Deck);
+
+                    player.EnergyPerTurn = StartingEnergyCap;
+                    player.CurrentEnergy = player.EnergyPerTurn;
+                    events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
+
+                    for (int i = 0; i < StartingHandSize; i++)
+                        DrawCard(state, player, events);
+                }
+
+                AssignRandomLaneTypes(state, events);
+                state.SlotIndex = 0;
+                state.RotationIndex = 0;
+                EmitSlotChanged(state, events);
+                ApplyStartOfTurn(state, events);   // P0's first turn begins here
+                return;
+            }
+
+            // Keep-4-cut-4: build each base deck, then park in the draft. Shuffling,
+            // the opening hand and turn 1 are deferred to FinishMatchStart, which
+            // runs the instant the ceremony ends — so a card kept in the draft is in
+            // the deck BEFORE it's shuffled and dealt, and can land in the first hand.
             foreach (var player in state.Players)
             {
-                if (cmd.HeroIds != null && player.Id >= 0 && player.Id < cmd.HeroIds.Length)
-                    player.HeroId = cmd.HeroIds[player.Id];
-
-                // Snapshot the hero's class onto the player so the shop (and anything
-                // else) reads a local field, not the hero registry. Empty when no
-                // hero was picked or the hero has no archetypes authored.
-                player.Archetypes.Clear();
-                if (!string.IsNullOrEmpty(player.HeroId) &&
-                    HeroRuntime.Database.TryGet(player.HeroId, out var heroClass) &&
-                    heroClass.Archetypes != null)
-                    player.Archetypes.AddRange(heroClass.Archetypes);
-
+                AssignHero(state, player, cmd);
                 BuildStarterDeck(state, player);
-                state.Rng.Shuffle(player.Deck);
 
                 player.EnergyPerTurn = StartingEnergyCap;
                 player.CurrentEnergy = player.EnergyPerTurn;
                 events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
-
-                for (int i = 0; i < StartingHandSize; i++)
-                {
-                    DrawCard(state, player, events);
-                }
             }
-
-            AssignRandomLaneTypes(state, events);
 
             state.SlotIndex = 0;
             state.RotationIndex = 0;
+            EnterDraftPhase(state, events);
+        }
+
+        /// <summary>Sets the player's hero from the command and snapshots the hero's
+        /// archetypes onto the player (so the shop, roller and draft read a local
+        /// field, not the hero registry). No rng — safe in either start path without
+        /// disturbing seeded outcomes.</summary>
+        private static void AssignHero(GameState state, Player player, StartGameCommand cmd)
+        {
+            if (cmd.HeroIds != null && player.Id >= 0 && player.Id < cmd.HeroIds.Length)
+                player.HeroId = cmd.HeroIds[player.Id];
+
+            player.Archetypes.Clear();
+            if (!string.IsNullOrEmpty(player.HeroId) &&
+                HeroRuntime.Database.TryGet(player.HeroId, out var heroClass) &&
+                heroClass.Archetypes != null)
+                player.Archetypes.AddRange(heroClass.Archetypes);
+        }
+
+        /// <summary>Deals both decks (any kept draft cards already folded in), draws
+        /// the opening hands, seeds the board and starts turn 1. The shared tail of
+        /// match setup: run inline when there's no draft, or once the ceremony ends.</summary>
+        private static void FinishMatchStart(GameState state, List<GameEvent> events)
+        {
+            foreach (var player in state.Players)
+            {
+                state.Rng.Shuffle(player.Deck);
+                for (int i = 0; i < StartingHandSize; i++)
+                    DrawCard(state, player, events);
+            }
+
+            AssignRandomLaneTypes(state, events);
+            // SlotIndex/RotationIndex were set to 0 before the draft; InDraft is now
+            // false, so CurrentSlotType reads the opening Action slot again.
             EmitSlotChanged(state, events);
             ApplyStartOfTurn(state, events);   // P0's first turn begins here
         }
@@ -796,6 +852,248 @@ namespace Game.Core.Server
 
         /// Advances the rotation pointer by one slot, auto-resolving any system slots
         /// (Combat, Event) it lands on, until it settles on a slot requiring player input.
+        // ---------------------------------------------------------------
+        // Keep-4-cut-4 opening ceremony
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Enters the draft: rolls each player their own set of offers from the
+        /// pools valid for their hero, then hands the first player their picks.
+        /// The draft is sequential — P0 decides on all their cards, then P1 (see
+        /// AdvanceDrafter). A player with nothing offerable is auto-ready and
+        /// skipped; if neither has anything, the match just begins.
+        /// </summary>
+        private static void EnterDraftPhase(GameState state, List<GameEvent> events)
+        {
+            foreach (var player in state.Players)
+            {
+                player.DraftOffers.Clear();
+                player.DraftCut.Clear();
+                player.DraftIndex = 0;
+                player.DraftKeepsRemaining = DraftKeepCount;
+                player.DraftCutsRemaining = DraftCutCount;
+                player.DraftReady = false;
+
+                RollDistinctOffers(state, player, DraftOfferCount, player.DraftOffers);
+                if (player.DraftOffers.Count == 0)
+                    player.DraftReady = true;   // nothing to be offered — nothing to draft
+            }
+
+            int first = FirstDrafter(state);
+            if (first < 0)
+            {
+                // No one has anything to draft (e.g. an unconfigured catalog):
+                // don't strand the match on an empty ceremony.
+                FinishMatchStart(state, events);
+                return;
+            }
+
+            state.InDraft = true;
+            BeginDrafterTurn(state, first, events);
+        }
+
+        /// <summary>Rolls up to <paramref name="count"/> cards for the player, each
+        /// a distinct card id where the pool allows, into <paramref name="into"/>.
+        /// Uses the same weighted pool/rarity roll as the shop (CardPoolRoller),
+        /// just de-duplicated for variety; if the offerable pool has fewer than
+        /// <paramref name="count"/> distinct cards it fills the rest allowing
+        /// duplicates, so the keep/cut budget always has cards to act on.</summary>
+        private static void RollDistinctOffers(GameState state, Player player, int count, List<CardInstance> into)
+        {
+            var seenDefs = new HashSet<string>();
+            int guard = count * 8;   // bounded so a thin pool can't spin forever
+            while (into.Count < count && guard-- > 0)
+            {
+                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
+                if (def == null) return;                     // nothing offerable to this player
+                if (!seenDefs.Add(def.CardId)) continue;     // already offered a copy — reroll
+                if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
+                    into.Add(card);
+            }
+
+            // Thin pool fallback: top up to count with whatever rolls, dupes allowed.
+            guard = count * 8;
+            while (into.Count < count && guard-- > 0)
+            {
+                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
+                if (def == null) return;
+                if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
+                    into.Add(card);
+            }
+        }
+
+        /// <summary>The lowest-id player who still has picks to make, or -1.</summary>
+        private static int FirstDrafter(GameState state)
+        {
+            for (int i = 0; i < state.Players.Length; i++)
+                if (!state.Players[i].DraftReady) return i;
+            return -1;
+        }
+
+        /// <summary>Hands the given player their turn to draft: a fresh timer and a
+        /// DraftStartedEvent listing their offers. EmitSlotChanged re-announces the
+        /// Draft phase (InDraft is set) so the client opens/refreshes the view.</summary>
+        private static void BeginDrafterTurn(GameState state, int playerId, List<GameEvent> events)
+        {
+            state.DraftingPlayerId = playerId;
+            state.DraftDeadlineUtc = DateTime.UtcNow.AddSeconds(DraftTimeLimitSeconds);
+            EmitSlotChanged(state, events);
+
+            var player = state.Players[playerId];
+            var ids = new int[player.DraftOffers.Count];
+            for (int i = 0; i < ids.Length; i++) ids[i] = player.DraftOffers[i].InstanceId;
+            events.Add(new DraftStartedEvent(playerId, ids));
+        }
+
+        /// <summary>Shared guard for keep/cut: must be the draft, must be this
+        /// player's turn, and there must be a card still on offer. Hands back the
+        /// player and the card currently on offer.</summary>
+        private static bool TryDraftGuard(
+            GameState state, Command cmd, List<GameEvent> events, out Player player, out CardInstance current)
+        {
+            player = null;
+            current = null;
+
+            if (!state.InDraft)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "not the draft phase"));
+                return false;
+            }
+            if (cmd.PlayerId != state.DraftingPlayerId)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "it's not your turn to draft"));
+                return false;
+            }
+
+            player = state.Players[cmd.PlayerId];
+            if (player.DraftIndex < 0 || player.DraftIndex >= player.DraftOffers.Count)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "no card left to decide on"));
+                return false;
+            }
+
+            current = player.DraftOffers[player.DraftIndex];
+            return true;
+        }
+
+        private static void HandleKeepDraftCard(GameState state, KeepDraftCardCommand cmd, List<GameEvent> events)
+        {
+            if (!TryDraftGuard(state, cmd, events, out var player, out var current)) return;
+
+            if (cmd.CardInstanceId != current.InstanceId)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "that isn't the card currently on offer"));
+                return;
+            }
+            if (player.DraftKeepsRemaining <= 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "no keeps left — you must cut"));
+                return;
+            }
+
+            player.Deck.Add(current);
+            player.DraftKeepsRemaining--;
+            player.DraftIndex++;
+            events.Add(new DraftCardKeptEvent(player.Id, current.InstanceId));
+
+            AdvanceDraftIfDone(state, player, events);
+        }
+
+        private static void HandleCutDraftCard(GameState state, CutDraftCardCommand cmd, List<GameEvent> events)
+        {
+            if (!TryDraftGuard(state, cmd, events, out var player, out var current)) return;
+
+            if (cmd.CardInstanceId != current.InstanceId)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "that isn't the card currently on offer"));
+                return;
+            }
+            if (player.DraftCutsRemaining <= 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "no cuts left — you must keep"));
+                return;
+            }
+
+            player.DraftCut.Add(current);
+            player.DraftCutsRemaining--;
+            player.DraftIndex++;
+            events.Add(new DraftCardCutEvent(player.Id, current.InstanceId));
+
+            AdvanceDraftIfDone(state, player, events);
+        }
+
+        /// <summary>The timer for the current drafter expired: auto-keep the next
+        /// (remaining-keeps) cards for them and cut the rest — exactly the "next x
+        /// cards go into your deck" fallback the design calls for — then move on.
+        /// A no-op until the resolver's own clock confirms the deadline passed.</summary>
+        private static void HandleForceEndDraft(GameState state, ForceEndDraftCommand cmd, List<GameEvent> events)
+        {
+            if (!state.InDraft) return;
+            if (!state.DraftDeadlineUtc.HasValue || DateTime.UtcNow < state.DraftDeadlineUtc.Value) return;
+
+            var player = state.Players[state.DraftingPlayerId];
+            while (player.DraftIndex < player.DraftOffers.Count)
+            {
+                var current = player.DraftOffers[player.DraftIndex];
+                if (player.DraftKeepsRemaining > 0)
+                {
+                    player.Deck.Add(current);
+                    player.DraftKeepsRemaining--;
+                    events.Add(new DraftCardKeptEvent(player.Id, current.InstanceId));
+                }
+                else
+                {
+                    player.DraftCut.Add(current);
+                    player.DraftCutsRemaining--;
+                    events.Add(new DraftCardCutEvent(player.Id, current.InstanceId));
+                }
+                player.DraftIndex++;
+            }
+
+            player.DraftReady = true;
+            AdvanceDrafter(state, events);
+        }
+
+        /// <summary>After a pick: if this player has more cards, stay on them;
+        /// otherwise latch them done and hand off to the next drafter.</summary>
+        private static void AdvanceDraftIfDone(GameState state, Player player, List<GameEvent> events)
+        {
+            if (player.DraftIndex < player.DraftOffers.Count) return;
+            player.DraftReady = true;
+            AdvanceDrafter(state, events);
+        }
+
+        /// <summary>Moves to the next player who still has picks, or ends the
+        /// ceremony (and begins the match) when everyone is done.</summary>
+        private static void AdvanceDrafter(GameState state, List<GameEvent> events)
+        {
+            int next = FirstDrafter(state);
+            if (next < 0)
+            {
+                CompleteDraft(state, events);
+                return;
+            }
+            BeginDrafterTurn(state, next, events);
+        }
+
+        /// <summary>Tears down the ceremony and starts the match proper. Kept cards
+        /// are already in each Deck; FinishMatchStart shuffles them in, deals the
+        /// opening hands and runs turn 1.</summary>
+        private static void CompleteDraft(GameState state, List<GameEvent> events)
+        {
+            state.InDraft = false;
+            state.DraftDeadlineUtc = null;
+            state.DraftingPlayerId = -1;
+            foreach (var player in state.Players)
+            {
+                player.DraftOffers.Clear();
+                player.DraftCut.Clear();
+            }
+            events.Add(new DraftCompletedEvent());
+
+            FinishMatchStart(state, events);
+        }
+
         private static void AdvanceSlot(GameState state, List<GameEvent> events)
         {
             state.SlotIndex++;

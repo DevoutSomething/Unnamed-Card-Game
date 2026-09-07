@@ -41,6 +41,15 @@ namespace Game.Core.Tests
             return player;
         }
 
+        /// A hero with two archetypes, for the exact-match archetype rule.
+        private static Player TwoClassHeroPlayer()
+        {
+            var player = new Player(0) { HeroId = "duo_hero" };
+            player.Archetypes.Add(Archetype.Mage);
+            player.Archetypes.Add(Archetype.Tank);
+            return player;
+        }
+
         // ---------- classification ----------
 
         [Test]
@@ -58,13 +67,14 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Classify_NoHeroNoClass_IsCommonPool()
+        public void Classify_NeutralOrClasslessCard_IsNotOfferable()
         {
+            // No hero, no real archetype -> not offered to anyone anymore.
             var def = Guy("n", Rarity.Common, null, null);
-            Assert.AreEqual(CardPoolRoller.Pool.Common, CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
-            // Colorless-only counts as "no class".
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+            // Colorless-only counts as "no class", so it's neutral too.
             var colorless = Guy("cl", Rarity.Common, new[] { Archetype.Colorless }, null);
-            Assert.AreEqual(CardPoolRoller.Pool.Common, CardPoolRoller.ClassifyForPlayer(colorless, MageHeroPlayer()));
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(colorless, MageHeroPlayer()));
         }
 
         [Test]
@@ -73,8 +83,42 @@ namespace Game.Core.Tests
             var offClass = Guy("t", Rarity.Rare, new[] { Archetype.Tank }, null);
             var otherHero = Guy("o", Rarity.Rare, new[] { Archetype.Mage }, new[] { "someone_else" });
             Assert.IsNull(CardPoolRoller.ClassifyForPlayer(offClass, MageHeroPlayer()), "off-class neutral-less card");
-            // Signed elsewhere, but shares the Mage class -> still offerable via archetype.
-            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(otherHero, MageHeroPlayer()));
+            // Signed to another hero -> exclusive to them, never offered here even
+            // though it shares the Mage class.
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(otherHero, MageHeroPlayer()),
+                "a card signed to another hero is off-limits");
+        }
+
+        [Test]
+        public void Classify_SingleSharedArchetype_ExtraColorlessIgnored_IsArchetypePool()
+        {
+            // One real archetype the hero has, plus Colorless -> still a single match.
+            var def = Guy("m", Rarity.Rare, new[] { Archetype.Mage, Archetype.Colorless }, null);
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_SharedArchetypePlusOneHeroLacks_IsNotOfferable()
+        {
+            // Shares Mage, but also carries Tank which a Mage-only hero lacks -> off.
+            var def = Guy("mt", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank }, null);
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_MultiArchetype_ExactMatch_IsArchetypePool()
+        {
+            // Exactly the two-class hero's archetype set -> offerable via exact match.
+            var def = Guy("mt", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank }, null);
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(def, TwoClassHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_MultiArchetype_SupersetOfHero_IsNotOfferable()
+        {
+            // The two-class hero's archetypes plus one more -> not an exact match.
+            var def = Guy("mth", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank, Archetype.Healer }, null);
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, TwoClassHeroPlayer()));
         }
 
         // ---------- rolling ----------
@@ -119,8 +163,8 @@ namespace Game.Core.Tests
             // every time rather than returning null.
             var catalog = new List<CardDefinition>
             {
-                Guy("legend_0", Rarity.Legendary, null, null),
-                Guy("legend_1", Rarity.Legendary, null, null),
+                Guy("legend_0", Rarity.Legendary, new[] { Archetype.Mage }, null),
+                Guy("legend_1", Rarity.Legendary, new[] { Archetype.Mage }, null),
             };
             var rng = new GameRng(3);
             var player = MageHeroPlayer();
@@ -128,7 +172,7 @@ namespace Game.Core.Tests
             for (int i = 0; i < 300; i++)
             {
                 var def = CardPoolRoller.RollOne(rng, player, catalog);
-                Assert.IsNotNull(def, "reroll must reach the only (Common pool, Legendary) combo that has cards");
+                Assert.IsNotNull(def, "reroll must reach the only (Archetype pool, Legendary) combo that has cards");
                 StringAssert.StartsWith("legend_", def.CardId);
             }
         }
@@ -136,34 +180,31 @@ namespace Game.Core.Tests
         [Test]
         public void RollOne_HonorsThePoolSplit_Roughly()
         {
-            // Every pool stocked at Common rarity so the rarity die always has a
+            // Both pools stocked at Common rarity so the rarity die always has a
             // home; the pool the hit lands in is then an independent draw off the
-            // 50/30/20 split. Seeded, so this is deterministic, not flaky.
+            // Character/Archetype weights (50/30 -> ~62.5% / 37.5%). Seeded, so this
+            // is deterministic, not flaky.
             var catalog = new List<CardDefinition>
             {
                 Guy("char_0", Rarity.Common, null, new[] { Hero }),
                 Guy("char_1", Rarity.Common, null, new[] { Hero }),
                 Guy("arch_0", Rarity.Common, new[] { Archetype.Mage }, null),
                 Guy("arch_1", Rarity.Common, new[] { Archetype.Mage }, null),
-                Guy("neut_0", Rarity.Common, null, null),
-                Guy("neut_1", Rarity.Common, null, null),
             };
             var rng = new GameRng(12345);
             var player = MageHeroPlayer();
 
-            int character = 0, archetype = 0, common = 0;
+            int character = 0, archetype = 0;
             const int n = 12000;
             for (int i = 0; i < n; i++)
             {
                 var def = CardPoolRoller.RollOne(rng, player, catalog);
                 if (def.CardId.StartsWith("char_")) character++;
-                else if (def.CardId.StartsWith("arch_")) archetype++;
-                else common++;
+                else archetype++;
             }
 
-            Assert.AreEqual(0.50, character / (double)n, 0.05, "character pool ~50%");
-            Assert.AreEqual(0.30, archetype / (double)n, 0.05, "archetype pool ~30%");
-            Assert.AreEqual(0.20, common / (double)n, 0.05, "common pool ~20%");
+            Assert.AreEqual(0.625, character / (double)n, 0.05, "character pool ~62.5% of the two-pool split");
+            Assert.AreEqual(0.375, archetype / (double)n, 0.05, "archetype pool ~37.5%");
         }
     }
 }

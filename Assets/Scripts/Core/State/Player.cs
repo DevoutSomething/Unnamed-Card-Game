@@ -53,6 +53,20 @@ namespace Game.Core.State {
         public List<string> AugmentOffers = new List<string>();
         public bool AugmentPicked;
 
+        // Keep-4-cut-4 opening-ceremony state (see CommandResolver's draft phase).
+        // DraftOffers is the fixed set of cards shown one at a time; DraftIndex
+        // points at the one on offer right now. Keeps/CutsRemaining count down
+        // from their starting budgets. DraftCut holds the cards cut so far — a
+        // display list only, those cards never enter play. DraftReady latches when
+        // this player has decided on all their offers. All cleared when the
+        // ceremony ends (CommandResolver.CompleteDraft).
+        public List<CardInstance> DraftOffers = new List<CardInstance>();
+        public List<CardInstance> DraftCut = new List<CardInstance>();
+        public int DraftIndex;
+        public int DraftKeepsRemaining;
+        public int DraftCutsRemaining;
+        public bool DraftReady;
+
         public Player(int id) {
             Id = id;
             MaxHealth = 30;

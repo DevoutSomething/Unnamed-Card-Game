@@ -46,6 +46,14 @@ namespace Game.Core.Events
     public record AugmentOfferedEvent(int PlayerId, string[] OptionIds) : GameEvent;
     public record AugmentSelectedEvent(int PlayerId, string AugmentId) : GameEvent;
 
+    /// <summary>A player's turn to draft has begun in the keep-4-cut-4 ceremony,
+    /// with their fixed set of offer instance ids (shown one at a time).</summary>
+    public record DraftStartedEvent(int PlayerId, int[] OfferInstanceIds) : GameEvent;
+    public record DraftCardKeptEvent(int PlayerId, int CardInstanceId) : GameEvent;
+    public record DraftCardCutEvent(int PlayerId, int CardInstanceId) : GameEvent;
+    /// <summary>The whole ceremony is over; the match proper is about to begin.</summary>
+    public record DraftCompletedEvent() : GameEvent;
+
     public record CommandRejectedEvent(Command Command, string Reason) : GameEvent;
 
     public record EnergyChangedEvent(int PlayerId, int NewEnergy, int NewCap) : GameEvent;

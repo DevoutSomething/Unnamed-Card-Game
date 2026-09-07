@@ -392,9 +392,16 @@ namespace Game.Core.Tests
                 Submit(state, new EndPhaseCommand(state.ActivePlayerId));
         }
 
-        /// A minimal non-Common catalog so shop offer generation has something to pick from.
+        private const string ShopHero = "shop_hero";
+
+        /// <summary>A minimal catalog whose cards are all signed to <see cref="ShopHero"/>,
+        /// so they're offerable to a ShopHero player (see NewShopGame). Registers that
+        /// hero too, since starting a match with it reads the hero registry. (Cards
+        /// unsigned/neutral would be offerable to no one under the roller's rules.)</summary>
         private static void ConfigureShopCatalog(int count = 12)
         {
+            HeroRuntime.Configure(HeroDb(ShopHero));
+
             var defs = new List<CardDefinition>();
             for (int i = 0; i < count; i++)
             {
@@ -405,16 +412,21 @@ namespace Game.Core.Tests
                 def.BaseAttack = 1;
                 def.BaseHealth = 1;
                 def.Rarity = Rarity.Rare;
+                def.Heroes = new List<string> { ShopHero };
                 defs.Add(def);
             }
             CardCatalogRuntime.Configure(defs);
         }
 
+        /// A started match whose players both picked ShopHero, so the signed catalog
+        /// from ConfigureShopCatalog is offerable to them.
+        private static GameState NewShopGame(int seed = 42) => NewGameWithHero(ShopHero, seed);
+
         [Test]
         public void Shop_EnteringPhase_PopulatesTenOffersPerPlayer()
         {
             ConfigureShopCatalog();
-            var state = NewGame();
+            var state = NewShopGame();
             AdvanceToShop(state);
 
             foreach (var p in state.Players)
@@ -457,37 +469,43 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Shop_IncludesNeutralCommons_RegardlessOfRarity()
+        public void Shop_ExcludesOtherHeroSignedCards_EvenOnSharedArchetype()
         {
-            // Reversal of the old "hide all Rarity.Common" rule: a neutral card
-            // (no hero, no class) shows in every shop no matter its rarity.
+            // The "kraken" case: a card signed to another hero, but sharing your
+            // archetype, must NOT show up in your shop — only your own class cards do.
+            HeroRuntime.Configure(HeroDb("mage_hero", Archetype.Mage));
             var defs = new List<CardDefinition>();
-            for (int i = 0; i < 12; i++)
-                defs.Add(ShopGuy($"neutral_common_{i}", Rarity.Common, arch: null, heroes: null));
+            for (int i = 0; i < 6; i++)
+                defs.Add(ShopGuy($"mage_{i}", Rarity.Rare, new[] { Archetype.Mage }, null));
+            for (int i = 0; i < 6; i++)
+                defs.Add(ShopGuy($"other_{i}", Rarity.Rare,
+                                 new[] { Archetype.Mage },      // shares your class...
+                                 new[] { "someone_else" }));    // ...but is another hero's signed card
             CardCatalogRuntime.Configure(defs);
 
-            var state = NewGame();   // players pick no hero
+            var state = NewGameWithHero("mage_hero");
             AdvanceToShop(state);
 
             foreach (var p in state.Players)
             {
-                Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id}: neutral commons fill the shop");
+                Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id}: shop filled from your own class cards");
                 foreach (var offer in p.ShopOffers)
-                    StringAssert.StartsWith("neutral_common_", offer.DefinitionId);
+                    StringAssert.StartsWith("mage_", offer.DefinitionId,
+                        $"P{p.Id}: another hero's signed card {offer.DefinitionId} must not be offered");
             }
         }
 
         [Test]
-        public void Shop_FiltersToHeroArchetypeAndNeutrals_ExcludingOffClass()
+        public void Shop_FiltersToHeroArchetype_ExcludingNeutralsAndOffClass()
         {
             HeroRuntime.Configure(HeroDb("mage_hero", Archetype.Mage));
             var defs = new List<CardDefinition>();
             for (int i = 0; i < 5; i++)
                 defs.Add(ShopGuy($"mage_{i}", Rarity.Rare, new[] { Archetype.Mage }, null));   // class match
             for (int i = 0; i < 5; i++)
-                defs.Add(ShopGuy($"neutral_{i}", Rarity.Common, null, null));                  // neutral
+                defs.Add(ShopGuy($"neutral_{i}", Rarity.Common, null, null));                  // neutral -> excluded
             for (int i = 0; i < 5; i++)
-                defs.Add(ShopGuy($"tank_{i}", Rarity.Rare, new[] { Archetype.Tank }, null));   // off-class
+                defs.Add(ShopGuy($"tank_{i}", Rarity.Rare, new[] { Archetype.Tank }, null));   // off-class -> excluded
             CardCatalogRuntime.Configure(defs);
 
             var state = NewGameWithHero("mage_hero");
@@ -497,13 +515,8 @@ namespace Game.Core.Tests
             {
                 Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id}: shop filled");
                 foreach (var offer in p.ShopOffers)
-                {
-                    StringAssert.DoesNotStartWith("tank_", offer.DefinitionId,
-                        $"P{p.Id}: off-class card {offer.DefinitionId} must not be offered");
-                    bool eligible = offer.DefinitionId.StartsWith("mage_")
-                                    || offer.DefinitionId.StartsWith("neutral_");
-                    Assert.IsTrue(eligible, $"P{p.Id}: unexpected offer {offer.DefinitionId}");
-                }
+                    StringAssert.StartsWith("mage_", offer.DefinitionId,
+                        $"P{p.Id}: only the hero's own class cards should be offered, got {offer.DefinitionId}");
             }
         }
 
@@ -536,7 +549,7 @@ namespace Game.Core.Tests
             // offers are drawn with replacement, so a small catalog repeats
             // rather than silently under-filling the shop.
             ConfigureShopCatalog(3);
-            var state = NewGame();
+            var state = NewShopGame();
             AdvanceToShop(state);
 
             foreach (var p in state.Players)
@@ -547,7 +560,7 @@ namespace Game.Core.Tests
         public void Shop_OffersAreDistinctInstances_EvenWhenDefinitionsRepeat()
         {
             ConfigureShopCatalog(2);
-            var state = NewGame();
+            var state = NewShopGame();
             AdvanceToShop(state);
             var offers = state.Players[0].ShopOffers;
 
@@ -560,7 +573,7 @@ namespace Game.Core.Tests
         public void BuyCard_MovesOfferIntoDeckAndDeductsGold()
         {
             ConfigureShopCatalog();
-            var state = NewGame();
+            var state = NewShopGame();
             AdvanceToShop(state);
             var p0 = state.Players[0];
             p0.Gold = 999;
@@ -580,7 +593,7 @@ namespace Game.Core.Tests
         public void BuyCard_RejectedWhenTooExpensive()
         {
             ConfigureShopCatalog();
-            var state = NewGame();
+            var state = NewShopGame();
             AdvanceToShop(state);
             var p0 = state.Players[0];
             p0.Gold = 0;
@@ -755,7 +768,7 @@ namespace Game.Core.Tests
         public void ShopCommands_RejectedOnceAlreadyReady()
         {
             ConfigureShopCatalog();
-            var state = NewGame();
+            var state = NewShopGame();
             AdvanceToShop(state);
             var p0 = state.Players[0];
 

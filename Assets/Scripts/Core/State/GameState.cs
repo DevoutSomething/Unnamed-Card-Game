@@ -24,12 +24,29 @@ namespace Game.Core.State
         /// from a client's own clock.</summary>
         public DateTime? AugmentDeadlineUtc { get; set; }
 
+        /// <summary>True during the one-time keep-4-cut-4 opening ceremony, before
+        /// the first turn begins. While set, CurrentSlotType reports Draft even
+        /// though SlotIndex still points at the opening Action slot underneath —
+        /// the ceremony sits in front of the rotation, it isn't part of it.</summary>
+        public bool InDraft { get; set; }
+
+        /// <summary>The player currently making their keep/cut picks. The draft is
+        /// sequential (P0 completes, then P1), so only one player drafts at a time.
+        /// -1 outside the draft.</summary>
+        public int DraftingPlayerId { get; set; } = -1;
+
+        /// <summary>Set while InDraft: the wall-clock time the current drafter's
+        /// window closes, past which CommandResolver auto-keeps the next cards for
+        /// them (one fresh window per player). Compared against DateTime.UtcNow on
+        /// the authoritative side only — never a client's own clock.</summary>
+        public DateTime? DraftDeadlineUtc { get; set; }
+
         // Rotation pointer. SlotIndex is the single source of truth for
         // "where are we in the turn structure" — everything else is derived.
         public int SlotIndex { get; set; }
         public int RotationIndex { get; set; }
 
-        public SlotType CurrentSlotType => Rotation.Slots[SlotIndex].Type;
+        public SlotType CurrentSlotType => InDraft ? SlotType.Draft : Rotation.Slots[SlotIndex].Type;
         public int ActivePlayerId => Rotation.Slots[SlotIndex].PlayerId;
 
         /// <summary>True on the active player's first action slot in the current
