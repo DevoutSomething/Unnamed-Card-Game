@@ -63,6 +63,19 @@ namespace Game.Core.Tests
             CardCatalogRuntime.Configure(cards);
         }
 
+        /// <summary>A plain 2/2 guy; signed to <paramref name="heroId"/> when given.</summary>
+        private static GuyCardDefinition Guy(string id, string heroId = null)
+        {
+            var guy = ScriptableObject.CreateInstance<GuyCardDefinition>();
+            guy.CardId = id;
+            guy.DisplayName = id;
+            guy.EnergyCost = 0;
+            guy.BaseAttack = 2;
+            guy.BaseHealth = 2;
+            if (heroId != null) guy.Heroes = new List<string> { heroId };
+            return guy;
+        }
+
         private static GameState NewDraftGame(int seed = 42, int catalog = 16)
         {
             ConfigureHeroCatalog(catalog);
@@ -332,6 +345,48 @@ namespace Game.Core.Tests
             Assert.IsFalse(state.InDraft, "an empty ceremony can't strand the match");
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType);
             Assert.AreEqual(4, state.Players[0].cardsInHand.Count);
+        }
+
+        [Test]
+        public void DraftWithoutHeroPicks_StillOffersEightCards()
+        {
+            // The lobby bug: "Local Match" without ever opening Select Hero sent no
+            // heroes, so no card counted as offerable and the ceremony silently
+            // skipped. A draft with no hero picks must still run for real.
+            var cards = new List<CardDefinition>();
+            for (int i = 0; i < 16; i++) cards.Add(Guy($"free_{i}"));
+            CardCatalogRuntime.Configure(cards);
+            var state = new GameState(42);
+
+            CommandResolver.Resolve(state, new StartGameCommand(0, null, Draft: true));
+
+            Assert.IsTrue(state.InDraft, "the ceremony runs");
+            foreach (var p in state.Players)
+            {
+                Assert.AreEqual(8, p.DraftOffers.Count, $"P{p.Id} gets a full set of offers");
+                Assert.AreEqual(8, p.DraftOffers.Select(c => c.DefinitionId).Distinct().Count(),
+                    "distinct cards when the pool allows");
+            }
+        }
+
+        [Test]
+        public void FallbackOffers_NeverLeakAnotherHerosSignedCards()
+        {
+            var cards = new List<CardDefinition>();
+            for (int i = 0; i < 4; i++) cards.Add(Guy($"free_{i}"));
+            for (int i = 0; i < 12; i++) cards.Add(Guy($"signed_{i}", heroId: "someone_else"));
+            CardCatalogRuntime.Configure(cards);
+            var state = new GameState(42);
+
+            CommandResolver.Resolve(state, new StartGameCommand(0, null, Draft: true));
+
+            foreach (var p in state.Players)
+            {
+                Assert.AreEqual(8, p.DraftOffers.Count, "a thin pool repeats to fill the keep/cut budget");
+                foreach (var offer in p.DraftOffers)
+                    StringAssert.StartsWith("free_", offer.DefinitionId,
+                        "a card signed to another hero stays exclusive to that hero");
+            }
         }
     }
 }

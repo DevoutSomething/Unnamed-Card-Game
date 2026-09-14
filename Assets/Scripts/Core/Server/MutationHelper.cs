@@ -186,6 +186,33 @@ namespace Game.Core.Server
                 card.CurrentHealth - healthBefore));
         }
 
+        /// <summary>
+        /// Takes a modifier ApplyStatModifier granted back off — a lane losing its
+        /// effect. Attack simply reverses. Health follows the usual aura rule
+        /// instead: MaxHealth drops by the bonus and current health is only
+        /// trimmed down to fit, so losing a bonus never deals damage and can't
+        /// kill a hurt guy. A lifted DEBUFF (negative healthDelta) hands back the
+        /// health it took.
+        /// </summary>
+        public static void RemoveStatModifier(
+            CardInstance card, int attackDelta, int healthDelta, List<GameEvent> events)
+        {
+            if (card == null || (attackDelta == 0 && healthDelta == 0)) return;
+
+            int attackBefore = card.CurrentAttack;
+            int healthBefore = card.CurrentHealth;
+
+            card.CurrentAttack = Math.Max(0, card.CurrentAttack - attackDelta);
+            card.MaxHealth = Math.Max(1, card.MaxHealth - healthDelta);
+            if (healthDelta < 0) card.CurrentHealth -= healthDelta;   // the debuff's lost health comes back
+            card.CurrentHealth = Math.Min(card.CurrentHealth, card.MaxHealth);
+
+            events.Add(new CardBuffedEvent(
+                card.InstanceId,
+                card.CurrentAttack - attackBefore,
+                card.CurrentHealth - healthBefore));
+        }
+
         /// <summary>Move gold from victim to thief, capped by what the victim has.</summary>
         public static void StealGold(Player thief, Player victim, int amount, List<GameEvent> events)
         {

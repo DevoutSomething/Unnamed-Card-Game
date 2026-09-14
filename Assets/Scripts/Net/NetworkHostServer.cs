@@ -40,6 +40,10 @@ namespace Game.Net
         public string HostName { get; }
         public string OpponentName { get; private set; }
 
+        /// <summary>The hero the connected opponent picked in their lobby (sent
+        /// with their join request), or null if they didn't send one.</summary>
+        public string OpponentHeroId { get; private set; }
+
         private readonly TcpListener _listener;
         private readonly Thread _acceptThread;
         private readonly ConcurrentQueue<TcpClient> _pendingConnections = new ConcurrentQueue<TcpClient>();
@@ -117,6 +121,7 @@ namespace Game.Net
             {
                 case JoinRequestMessage join:
                     OpponentName = string.IsNullOrWhiteSpace(join.PlayerName) ? "Opponent" : join.PlayerName;
+                    OpponentHeroId = string.IsNullOrWhiteSpace(join.HeroId) ? null : join.HeroId;
                     _channel.Send(new WelcomeMessage { YourPlayerId = 1, HostName = HostName });
                     OnOpponentJoined?.Invoke(OpponentName);
                     break;
@@ -134,14 +139,18 @@ namespace Game.Net
         {
             _channel = null;
             OpponentName = null;
+            OpponentHeroId = null;
             OnOpponentDisconnected?.Invoke(reason);
         }
 
-        /// <summary>Host-only: begins the match once an opponent is present.</summary>
-        public void StartMatch(int seed)
+        /// <summary>Host-only: begins the match once an opponent is present.
+        /// <paramref name="heroIds"/> is indexed by player id (host 0, guest 1);
+        /// <paramref name="draft"/> runs the keep-4-cut-4 ceremony before turn 1,
+        /// same as a local match.</summary>
+        public void StartMatch(int seed, string[] heroIds = null, bool draft = false)
         {
             State = new GameState(seed);
-            ResolveAndBroadcast(new StartGameCommand(seed));
+            ResolveAndBroadcast(new StartGameCommand(seed, heroIds, draft));
         }
 
         /// <summary>IGameServer.Submit — the host's own local player's actions.</summary>

@@ -20,6 +20,11 @@ namespace Game.Net
     public class JoinRequestMessage : NetMessage
     {
         public string PlayerName;
+
+        /// <summary>The hero the joining player picked in their own lobby — the
+        /// host has no other way to learn it. Null if they never picked (the host
+        /// then falls back to its default).</summary>
+        public string HeroId;
     }
 
     /// <summary>A local player action, forwarded to the host for resolution.</summary>

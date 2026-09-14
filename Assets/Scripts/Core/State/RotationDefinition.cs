@@ -28,13 +28,29 @@ namespace Game.Core.State
             new(SlotType.Action, 1), new(SlotType.Action, 0),
             new(SlotType.Action, 0), new(SlotType.Action, 1),
             new(SlotType.Combat),
-            // The rotation's tail: pick an augment, then shop. Later the Event
-            // slot joins these two in some order.
+            // The rotation's tail: exactly ONE of these runs each rotation —
+            // whichever InterludeCycle names — and the other two pass straight
+            // through, so their order here doesn't matter.
             new(SlotType.Augment),
+            new(SlotType.Event),
             new(SlotType.Shop),
         };
 
         public static int Length => Slots.Length;
+
+        /// <summary>
+        /// Which interlude each rotation ends in, cycling: rotation 0 picks an
+        /// augment, rotation 1 gets an event, rotation 2 shops, rotation 3 picks
+        /// an augment again, and so on. Reorder (or repeat) entries to change the
+        /// rhythm — e.g. two shops per cycle — without touching the resolver.
+        /// </summary>
+        public static readonly SlotType[] InterludeCycle = { SlotType.Augment, SlotType.Event, SlotType.Shop };
+
+        public static SlotType InterludeFor(int rotationIndex)
+        {
+            int n = InterludeCycle.Length;
+            return InterludeCycle[((rotationIndex % n) + n) % n];
+        }
 
         /// <summary>
         /// True for a player's first action slot in each stretch between system

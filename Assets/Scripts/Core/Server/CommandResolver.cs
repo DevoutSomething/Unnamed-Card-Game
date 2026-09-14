@@ -7,6 +7,7 @@ using Game.Core.Commands;
 using Game.Core.Events;
 using Game.Core.Heroes;
 using Game.Core.Lanes;
+using Game.Core.MatchEvents;
 using Game.Core.State;
 
 namespace Game.Core.Server
@@ -23,6 +24,10 @@ namespace Game.Core.Server
         private const int ShopRemoveBaseCost = 5;
         private const int ShopRemoveCostIncrement = 5;
         private const int ShopTimeLimitSeconds = 45; // easily changeable
+
+        /// <summary>The pause after the rotation's last combat before a shop or
+        /// augment screen opens, so its results can be seen. Easily changeable.</summary>
+        private const double InterludeRevealDelaySeconds = 3;
 
         // Keep-4-cut-4 opening ceremony. Offer count = keeps + cuts, so a full
         // run spends both budgets exactly. All easily changeable.
@@ -198,6 +203,29 @@ namespace Game.Core.Server
                         MutationHelper.ApplyStatModifier(card, def.AttackModifier, def.HealthModifier, events);
 
             CombatResolver.ClearDeadInLane(lane, events);
+        }
+
+        /// <summary>
+        /// Strips a lane back to plain — the undo of ApplyLaneTypeTo, used when
+        /// lanes are re-dealt mid-match. Its stat modifier comes back off the guys
+        /// standing there (each of them picked it up exactly once: on entry, or
+        /// when the lane gained its type). See MutationHelper.RemoveStatModifier
+        /// for why losing a health bonus can never kill a hurt guy.
+        /// </summary>
+        public static void ClearLaneType(Lane lane, List<GameEvent> events)
+        {
+            if (lane == null || string.IsNullOrEmpty(lane.LaneTypeId)) return;
+
+            var def = LaneCatalog.Get(lane.LaneTypeId);
+            lane.LaneTypeId = null;
+            events.Add(new LaneAssignedEvent(lane.Position, null));   // null = plain lane
+
+            if (def == null || !def.HasStatModifier) return;
+
+            foreach (var sublane in new[] { lane.P1, lane.P2 })
+                foreach (var card in sublane.Slots)
+                    if (card != null && card.CurrentHealth > 0)
+                        MutationHelper.RemoveStatModifier(card, def.AttackModifier, def.HealthModifier, events);
         }
 
         /// <summary>
@@ -642,13 +670,27 @@ namespace Game.Core.Server
         private const int AugmentTimeLimitSeconds = 30;
 
         /// <summary>
-        /// A rotation ends in EITHER an augment pick or a shop visit, never both.
-        /// Both slots sit in the rotation table; whichever one isn't this
-        /// rotation's turn passes straight through, the same way an Event slot
-        /// does. Even rotations augment, odd rotations shop — so the very first
-        /// interlude of a match is an augment pick.
+        /// A rotation ends in exactly ONE interlude — an augment pick, an event or
+        /// a shop visit — cycling in the order Rotation.InterludeCycle gives
+        /// (augment, event, shop). All three slots sit in the rotation table;
+        /// whichever isn't this rotation's turn passes straight through. The very
+        /// first interlude of a match is an augment pick.
         /// </summary>
-        private static bool IsAugmentRotation(GameState state) => state.RotationIndex % 2 == 0;
+        private static bool IsInterludeRotation(GameState state, SlotType interlude) =>
+            Rotation.InterludeFor(state.RotationIndex) == interlude;
+
+        /// <summary>
+        /// Starts a shop/augment phase's short pause: the phase is live from now,
+        /// but clients hold its screen back until the returned time so the board —
+        /// and what the combat that just ended did to it — stays readable for a
+        /// moment. Callers count their timer from this time, not from now.
+        /// </summary>
+        private static DateTime BeginInterludePause(GameState state)
+        {
+            var opens = DateTime.UtcNow.AddSeconds(InterludeRevealDelaySeconds);
+            state.InterludeOpensUtc = opens;
+            return opens;
+        }
 
         /// <summary>
         /// Rotation lands on Augment: deal each player their own set of choices
@@ -658,13 +700,13 @@ namespace Game.Core.Server
         /// </summary>
         private static void EnterAugmentPhase(GameState state, List<GameEvent> events)
         {
-            if (!IsAugmentRotation(state))
+            if (!IsInterludeRotation(state, SlotType.Augment))
             {
-                AdvanceSlot(state, events);   // this rotation's interlude is the shop
+                AdvanceSlot(state, events);   // this rotation's interlude is an event or the shop
                 return;
             }
 
-            state.AugmentDeadlineUtc = DateTime.UtcNow.AddSeconds(AugmentTimeLimitSeconds);
+            state.AugmentDeadlineUtc = BeginInterludePause(state).AddSeconds(AugmentTimeLimitSeconds);
 
             foreach (var player in state.Players)
             {
@@ -778,6 +820,7 @@ namespace Game.Core.Server
         private static void LeaveAugmentPhase(GameState state)
         {
             state.AugmentDeadlineUtc = null;
+            state.InterludeOpensUtc = null;
             foreach (var player in state.Players) player.AugmentOffers.Clear();
         }
 
@@ -815,6 +858,68 @@ namespace Game.Core.Server
             }
         }
 
+        // ---------------------------------------------------------------
+        // Match events
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Rotation lands on Event: on an event rotation, roll one event from
+        /// MatchEventCatalog and resolve it for both players on the spot, then
+        /// carry straight on. Events "just happen" — nothing waits for input.
+        /// </summary>
+        private static void EnterEventPhase(GameState state, List<GameEvent> events)
+        {
+            if (IsInterludeRotation(state, SlotType.Event))
+            {
+                var def = MatchEventCatalog.Pick(state.Rng);
+                if (def != null) ResolveMatchEvent(state, def, events);
+            }
+
+            AdvanceSlot(state, events);
+        }
+
+        /// <summary>
+        /// Applies one match event to both players. Public for the same reason
+        /// ApplyLaneTypeTo is: a future card that triggers an event calls this
+        /// directly. Players are always handled P1 then P2, so a seed replays the
+        /// same draws and lane deal.
+        /// </summary>
+        public static void ResolveMatchEvent(GameState state, MatchEventDefinition def, List<GameEvent> events)
+        {
+            if (def == null) return;
+
+            events.Add(new EventTriggeredEvent(def.Id));
+
+            // A bigger battery for the rest of the match, usable straight away —
+            // the same bump the energy augment gives. Events resolve right after
+            // a combat's refill, so this lands as a full 4/4 where it was 3/3.
+            if (def.MaxEnergyGainedByEach > 0)
+            {
+                foreach (var player in state.Players)
+                {
+                    player.EnergyPerTurn += def.MaxEnergyGainedByEach;
+                    player.CurrentEnergy += def.MaxEnergyGainedByEach;
+                    events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
+                }
+            }
+
+            if (def.CardsDrawnByEach > 0)
+            {
+                foreach (var player in state.Players)
+                    for (int i = 0; i < def.CardsDrawnByEach; i++)
+                        DrawCard(state, player, events);
+            }
+
+            // Wipe the old effects first so a re-deal replaces them rather than
+            // stacking on top, then deal exactly as match start does.
+            if (def.RerollLanes)
+            {
+                foreach (var lane in state.Lanes)
+                    ClearLaneType(lane, events);
+                AssignRandomLaneTypes(state, events);
+            }
+        }
+
         private static void HandleEndShop(GameState state, EndShopCommand cmd, List<GameEvent> events)
         {
             if (!TryShopGuard(state, cmd, events, out var player)) return;
@@ -847,6 +952,7 @@ namespace Game.Core.Server
         private static void LeaveShop(GameState state)
         {
             state.ShopDeadlineUtc = null;
+            state.InterludeOpensUtc = null;
             foreach (var p in state.Players) p.ShopOffers.Clear();
         }
 
@@ -875,6 +981,8 @@ namespace Game.Core.Server
                 player.DraftReady = false;
 
                 RollDistinctOffers(state, player, DraftOfferCount, player.DraftOffers);
+                if (player.DraftOffers.Count == 0)
+                    RollFallbackDraftOffers(state, player, DraftOfferCount, player.DraftOffers);
                 if (player.DraftOffers.Count == 0)
                     player.DraftReady = true;   // nothing to be offered — nothing to draft
             }
@@ -918,6 +1026,42 @@ namespace Game.Core.Server
                 var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
                 if (def == null) return;
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
+                    into.Add(card);
+            }
+        }
+
+        /// <summary>
+        /// Safety net for when the hero-filtered roll finds nothing at all: no
+        /// hero picked, or a hero with no cards of its own yet. Without it the
+        /// ceremony silently vanished and the match started as if the draft were
+        /// off. Offers from every card that isn't signed to some OTHER hero
+        /// (signed cards stay exclusive), distinct where the pool allows, with
+        /// repeats to fill. An empty catalog still yields nothing, so that case
+        /// still skips the draft.
+        /// </summary>
+        private static void RollFallbackDraftOffers(GameState state, Player player, int count, List<CardInstance> into)
+        {
+            var candidates = new List<CardDefinition>();
+            foreach (var def in CardCatalogRuntime.Pool)
+            {
+                if (def == null) continue;
+                bool signed = def.Heroes != null && def.Heroes.Count > 0;
+                if (signed && (string.IsNullOrEmpty(player.HeroId) || !def.Heroes.Contains(player.HeroId)))
+                    continue;
+                candidates.Add(def);
+            }
+            if (candidates.Count == 0) return;
+
+            foreach (var def in state.Rng.PickN(candidates, count))
+            {
+                if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
+                    into.Add(card);
+            }
+
+            int guard = count * 8;   // bounded, same as RollDistinctOffers
+            while (into.Count < count && guard-- > 0)
+            {
+                if (CardFactory.TryCreate(state, state.Rng.Pick(candidates), player.Id, out var card, out _))
                     into.Add(card);
             }
         }
@@ -1115,9 +1259,8 @@ namespace Game.Core.Server
                     break;
 
                 case SlotType.Event:
-                    // TODO: EventResolver. For now events are a no-op pass-through.
-                    AdvanceSlot(state, events);
-                    break;
+                    EnterEventPhase(state, events);
+                    break; // resolves on the spot (no input), then moves on by itself
 
                 case SlotType.Shop:
                     EnterShop(state, events);
@@ -1279,13 +1422,13 @@ namespace Game.Core.Server
         /// </summary>
         private static void EnterShop(GameState state, List<GameEvent> events)
         {
-            if (IsAugmentRotation(state))
+            if (!IsInterludeRotation(state, SlotType.Shop))
             {
-                AdvanceSlot(state, events);   // this rotation's interlude was the augment pick
+                AdvanceSlot(state, events);   // this rotation's interlude was the augment pick or an event
                 return;
             }
 
-            state.ShopDeadlineUtc = DateTime.UtcNow.AddSeconds(ShopTimeLimitSeconds);
+            state.ShopDeadlineUtc = BeginInterludePause(state).AddSeconds(ShopTimeLimitSeconds);
 
             foreach (var player in state.Players)
             {

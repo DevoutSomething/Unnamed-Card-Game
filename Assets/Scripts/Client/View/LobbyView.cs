@@ -188,8 +188,9 @@ namespace Game.Client.View
             // required to find the button's label component.
             _heroToggleLabel = toggle.GetComponentInChildren<Text>(true);
 
-            AddLabel(content, "ToggleHint", 13, TextAnchor.MiddleCenter, 28).text =
-                "Tap to switch who you're choosing for (Player 2 applies to local hot-seat).";
+            AddLabel(content, "ToggleHint", 13, TextAnchor.MiddleCenter, 40).text =
+                "Tap to switch who you're choosing for. Online, you play your Player 1 pick;\n" +
+                "Player 2 only applies to local hot-seat.";
 
             AddSpacer(content, 8f);
 
@@ -217,16 +218,9 @@ namespace Game.Client.View
 
         public void ShowHeroSelect()
         {
-            // Default any unpicked player to the first hero so a deck can always
-            // be built later, then reveal the picker.
-            var roster = HeroRuntime.Database.All;
-            if (roster.Count > 0)
-            {
-                string first = roster.First().HeroId;
-                for (int p = 0; p < 2; p++)
-                    if (string.IsNullOrEmpty(_controller.GetSelectedHero(p)))
-                        _controller.SetSelectedHero(p, first);
-            }
+            // Default any unpicked player to the first hero (the same defaulting a
+            // match start applies), so the picker always shows a selection.
+            _controller.EnsureHeroesPicked();
 
             _mainMenuPanel.SetActive(false);
             _hostPanel.SetActive(false);

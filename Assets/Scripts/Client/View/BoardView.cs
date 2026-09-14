@@ -82,8 +82,7 @@ namespace Game.Client.View
         // ---- hero corner panels -----------------------------------------
         const float HeroPanelW = 150f;
         const float PortraitSize = 108f;
-        const float BatteryW = 92f;
-        const float BatteryH = 122f;
+        const float HealthTextH = 40f;     // the red HP number at the bottom of the panel
         const int MaxEnergyDots = 10;      // display ceiling; see BuildHeroPanel's energy row
         const float EnergyDotSize = 12f;
         static readonly Color EnergyAvailColor = new Color(0.35f, 0.68f, 1f);   // available now
@@ -147,6 +146,16 @@ namespace Game.Client.View
         Text _laneTooltipName;
         Text _laneTooltipDesc;
 
+        // Match-event announcement: a centered plate that holds, then fades out
+        // on its own (ticked from GameController.Update). Never blocks clicks.
+        const float EventBannerHoldSeconds = 2.5f;
+        const float EventBannerFadeSeconds = 0.75f;
+        GameObject _eventBanner;
+        CanvasGroup _eventBannerGroup;
+        Text _eventBannerTitle;
+        Text _eventBannerDesc;
+        float _eventBannerShownAt;
+
         // ------------------------------------------------------------------
         // Build (once)
         // ------------------------------------------------------------------
@@ -187,6 +196,7 @@ namespace Game.Client.View
             BuildHandStrip(canvasGo.transform);
             BuildEndPhaseButton(canvasGo.transform);
             BuildLaneTooltip(canvasGo.transform);
+            BuildEventBanner(canvasGo.transform);
             _preview.Build(canvasGo.transform, _db, _skins);   // above the board, below game-over
             BuildGameOverOverlay(canvasGo.transform);          // last = drawn on top
         }
@@ -223,7 +233,7 @@ namespace Game.Client.View
             _rotationLabel = AddLabel(bar, "Rotation", new Vector2(1, 0), new Vector2(1, 1), 15, TextAnchor.MiddleRight);
             var rotRect = (RectTransform)_rotationLabel.transform;
             rotRect.pivot = new Vector2(1, 0.5f);
-            rotRect.sizeDelta = new Vector2(220, 0);
+            rotRect.sizeDelta = new Vector2(340, 0);   // room for "ROTATION n · ENDS WITH X"
             rotRect.anchoredPosition = new Vector2(-20, 0);
         }
 
@@ -478,6 +488,43 @@ namespace Game.Client.View
             _laneTooltip.SetActive(false);
         }
 
+        /// <summary>The plate a match event announces itself on. Built hidden;
+        /// ShowEventBanner fills it in and reveals it.</summary>
+        void BuildEventBanner(Transform canvas)
+        {
+            _eventBanner = new GameObject("EventBanner", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+            var rect = (RectTransform)_eventBanner.transform;
+            rect.SetParent(canvas, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.56f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(640, 172);
+
+            var bg = _eventBanner.GetComponent<Image>();
+            bg.color = new Color(0.07f, 0.08f, 0.12f, 0.97f);
+            bg.raycastTarget = false;
+
+            _eventBannerGroup = _eventBanner.GetComponent<CanvasGroup>();
+            _eventBannerGroup.blocksRaycasts = false;   // the board stays playable underneath
+            _eventBannerGroup.interactable = false;
+
+            AddOutline(rect, "Edge", 2f, AccentGold, inset: 0f);
+
+            var kicker = AddLabel(rect, "Kicker", new Vector2(0, 0.74f), new Vector2(1, 0.95f), 15, TextAnchor.MiddleCenter);
+            kicker.text = "EVENT";
+            kicker.color = TextDim;
+            kicker.fontStyle = FontStyle.Bold;
+
+            _eventBannerTitle = AddLabel(rect, "Title", new Vector2(0, 0.42f), new Vector2(1, 0.76f), 36, TextAnchor.MiddleCenter);
+            _eventBannerTitle.fontStyle = FontStyle.Bold;
+            _eventBannerTitle.color = AccentGold;
+
+            _eventBannerDesc = AddLabel(rect, "Desc", new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.42f), 19, TextAnchor.MiddleCenter);
+            _eventBannerDesc.color = TextBright;
+            _eventBannerDesc.horizontalOverflow = HorizontalWrapMode.Wrap;
+
+            _eventBanner.SetActive(false);
+        }
+
         void BuildGameOverOverlay(Transform canvas)
         {
             _gameOverOverlay = new GameObject("GameOver", typeof(RectTransform), typeof(Image));
@@ -517,6 +564,7 @@ namespace Game.Client.View
                 _preview.Hide();
                 HideLaneTooltip();
                 ClearSpellTargets();
+                _eventBanner.SetActive(false);
             }
         }
 
@@ -957,7 +1005,9 @@ namespace Game.Client.View
             _heroDropTargets[0].PlayerId = viewerPlayerId;
             _heroDropTargets[1].PlayerId = opponentId;
 
-            _rotationLabel.text = $"ROTATION {state.RotationIndex + 1}";
+            // Which interlude this rotation builds to (augment -> event -> shop).
+            string interlude = Rotation.InterludeFor(state.RotationIndex).ToString().ToUpperInvariant();
+            _rotationLabel.text = $"ROTATION {state.RotationIndex + 1}  ·  ENDS WITH {interlude}";
             _rotationLabel.color = new Color(0f, 0f, 0f, 0.45f);
 
             // "Spell turn" is a player's bonus, guy-free action slot
@@ -977,7 +1027,8 @@ namespace Game.Client.View
             }
             else
             {
-                _phaseLabel.text = state.CurrentSlotType.ToString().ToUpperInvariant() + "...";
+                _phaseLabel.text = InterludePauseText(state)
+                                   ?? state.CurrentSlotType.ToString().ToUpperInvariant() + "...";
                 _phaseBarImage.color = PhaseNeutralColor;
                 _phaseLabel.color = TextBright;
             }
@@ -1024,6 +1075,56 @@ namespace Game.Client.View
 
         public void ShowMessage(string message) => _messageLabel.text = message ?? "";
 
+        /// <summary>Per frame while a shop/augment is still in its short pause:
+        /// keeps the "opens in N" countdown in the phase bar current.</summary>
+        public void TickInterludePause(GameState state)
+        {
+            string text = InterludePauseText(state);
+            if (text != null) _phaseLabel.text = text;
+        }
+
+        /// <summary>"COMBAT RESULTS — SHOP OPENS IN 3" while a shop/augment phase is
+        /// inside its pause (GameState.InterludeOpensUtc); null otherwise.</summary>
+        static string InterludePauseText(GameState state)
+        {
+            var slot = state.CurrentSlotType;
+            if ((slot != SlotType.Shop && slot != SlotType.Augment) || !state.InterludeOpensUtc.HasValue) return null;
+
+            double left = (state.InterludeOpensUtc.Value - System.DateTime.UtcNow).TotalSeconds;
+            if (left <= 0) return null;
+
+            string phase = slot == SlotType.Shop ? "SHOP" : "AUGMENT";
+            return $"COMBAT RESULTS  —  {phase} OPENS IN {Mathf.CeilToInt((float)left)}";
+        }
+
+        /// <summary>Announces a match event: its name and rules text on a
+        /// centered plate that fades out by itself (see TickEventBanner).</summary>
+        public void ShowEventBanner(string title, string description)
+        {
+            _eventBannerTitle.text = (title ?? "").ToUpperInvariant();
+            _eventBannerDesc.text = description ?? "";
+            _eventBannerGroup.alpha = 1f;
+            _eventBanner.SetActive(true);
+            _eventBannerShownAt = Time.unscaledTime;
+        }
+
+        /// <summary>Per frame: hold the event banner, then fade it out and hide it.</summary>
+        public void TickEventBanner()
+        {
+            if (_eventBanner == null || !_eventBanner.activeSelf) return;
+
+            float fading = Time.unscaledTime - _eventBannerShownAt - EventBannerHoldSeconds;
+            if (fading <= 0f) return;
+
+            float alpha = 1f - fading / EventBannerFadeSeconds;
+            if (alpha <= 0f)
+            {
+                _eventBanner.SetActive(false);
+                return;
+            }
+            _eventBannerGroup.alpha = alpha;
+        }
+
         // ------------------------------------------------------------------
         // Hero corner panels
         // ------------------------------------------------------------------
@@ -1036,21 +1137,20 @@ namespace Game.Client.View
             public Text HealthText;
             public Text GoldText;
             public RectTransform EnergyRow;
+            public Text EnergyText;
             public readonly List<Image> EnergyDots = new List<Image>();
             public HeroDropTarget DropTarget;
             public GameObject Highlight;
             public UiShaker HealthShaker;
         }
 
-        static Sprite _batterySprite;
         static Sprite _heroSprite;
-        static Sprite BatterySprite() => _batterySprite != null ? _batterySprite : (_batterySprite = Resources.Load<Sprite>("UI/health_battery"));
         static Sprite HeroSprite() => _heroSprite != null ? _heroSprite : (_heroSprite = Resources.Load<Sprite>("UI/hero_default"));
 
         /// <summary>
         /// Builds one corner readout: player name, portrait (which is also the
-        /// spell drop target for aiming at this hero), hero name, energy dots,
-        /// gold, and a health battery with the total painted over it in red.
+        /// spell drop target for aiming at this hero), hero name, energy dots and
+        /// text, gold, and the health total in red.
         /// Stacked top-to-bottom by a VerticalLayoutGroup so the pieces keep
         /// their order whichever corner the panel is pinned to.
         /// </summary>
@@ -1061,7 +1161,7 @@ namespace Game.Client.View
             var root = AddRect(canvas, name, anchor, anchor);
             root.pivot = pivot;
             root.anchoredPosition = offset;
-            root.sizeDelta = new Vector2(HeroPanelW, 340f);
+            root.sizeDelta = new Vector2(HeroPanelW, 241f + HealthTextH);
 
             var col = root.gameObject.AddComponent<VerticalLayoutGroup>();
             col.childAlignment = TextAnchor.UpperCenter;
@@ -1102,20 +1202,18 @@ namespace Game.Client.View
             dots.childForceExpandHeight = false;
             refs.EnergyRow = energyRow;
 
+            // 4b. the same energy as text under the bar, so the exact count reads at a glance
+            refs.EnergyText = AddPanelLabel(root, "EnergyText", 15, FontStyle.Bold, AccentBlue, 20f);
+
             // 5. gold
             refs.GoldText = AddPanelLabel(root, "Gold", 15, FontStyle.Bold, AccentGold, 20f);
 
-            // 6. health battery with the total in red, shaken when this hero is hurt
+            // 6. health total in red, shaken when this hero is hurt
             var healthSlot = AddRect(root, "HealthSlot", Vector2.zero, Vector2.one);
-            AddLayoutHeight(healthSlot, BatteryH);
-            var shake = AddRect(healthSlot, "Shake", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-            shake.sizeDelta = new Vector2(BatteryW, BatteryH);
+            AddLayoutHeight(healthSlot, HealthTextH);
+            var shake = AddRect(healthSlot, "Shake", Vector2.zero, Vector2.one);
             refs.HealthShaker = shake.gameObject.AddComponent<UiShaker>();
-            var battery = AddRect(shake, "Battery", Vector2.zero, Vector2.one);
-            var bImg = battery.gameObject.AddComponent<Image>();
-            bImg.sprite = BatterySprite();
-            bImg.preserveAspect = true;
-            bImg.raycastTarget = false;
+
             refs.HealthText = AddLabel(shake, "HP", Vector2.zero, Vector2.one, 32, TextAnchor.MiddleCenter);
             refs.HealthText.color = HealthNumberColor;
             refs.HealthText.fontStyle = FontStyle.Bold;
@@ -1133,6 +1231,7 @@ namespace Game.Client.View
             refs.HeroName.text = heroName;
 
             refs.HealthText.text = $"{p.Health}/{p.MaxHealth}";
+            refs.EnergyText.text = $"Energy {p.CurrentEnergy}/{p.EnergyPerTurn}";
             refs.GoldText.text = $"Gold {p.Gold}";
 
             RefreshEnergyDots(refs, p);

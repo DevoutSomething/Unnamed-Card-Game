@@ -145,22 +145,48 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void SecondRotation_EndsInAShopAndSkipsTheAugment()
+        public void SecondRotation_EndsInAnEventAndSkipsTheAugmentAndShop()
         {
             ConfigureAll(FourAugments());
             var state = NewGameAtAugment();
 
-            // Clear rotation 0's augment, then walk rotation 1 to its interlude.
+            // Clear rotation 0's augment, then walk rotation 1 to its end.
             Submit(state, new SelectAugmentCommand(0, state.Players[0].AugmentOffers[0]));
             Submit(state, new SelectAugmentCommand(1, state.Players[1].AugmentOffers[0]));
+            List<GameEvent> last = null;
             foreach (int p in new[] { 0, 1, 1, 0, 1, 0, 0, 1 })
-                Submit(state, new EndPhaseCommand(p));
+                last = Submit(state, new EndPhaseCommand(p));
 
-            Assert.AreEqual(1, state.RotationIndex);
-            Assert.AreEqual(SlotType.Shop, state.CurrentSlotType,
-                "rotation 1 is a shop rotation — no augment offered");
+            Assert.AreEqual(1, last.OfType<EventTriggeredEvent>().Count(),
+                "rotation 1 is an event rotation — exactly one event fires");
+            Assert.AreEqual(2, state.RotationIndex, "events need no input, so the match rolls straight on");
+            Assert.AreEqual(SlotType.Action, state.CurrentSlotType);
             foreach (var player in state.Players)
-                CollectionAssert.IsEmpty(player.AugmentOffers, "and nothing was put on offer");
+            {
+                CollectionAssert.IsEmpty(player.AugmentOffers, "no augment was put on offer");
+                CollectionAssert.IsEmpty(player.ShopOffers, "and no shop opened");
+            }
+        }
+
+        [Test]
+        public void ThirdRotation_EndsInAShopAndSkipsTheAugmentAndEvent()
+        {
+            ConfigureAll(FourAugments());
+            var state = NewGameAtAugment();
+
+            // Clear rotation 0's augment, then walk rotations 1 (event) and 2.
+            Submit(state, new SelectAugmentCommand(0, state.Players[0].AugmentOffers[0]));
+            Submit(state, new SelectAugmentCommand(1, state.Players[1].AugmentOffers[0]));
+            List<GameEvent> last = null;
+            for (int rotation = 1; rotation <= 2; rotation++)
+                foreach (int p in new[] { 0, 1, 1, 0, 1, 0, 0, 1 })
+                    last = Submit(state, new EndPhaseCommand(p));
+
+            Assert.AreEqual(2, state.RotationIndex);
+            Assert.AreEqual(SlotType.Shop, state.CurrentSlotType, "rotation 2 is a shop rotation");
+            Assert.IsFalse(last.OfType<EventTriggeredEvent>().Any(), "no event on a shop rotation");
+            foreach (var player in state.Players)
+                CollectionAssert.IsEmpty(player.AugmentOffers, "and no augment was put on offer");
         }
 
         [Test]
@@ -290,9 +316,13 @@ namespace Game.Core.Tests
             var state = NewGameAtAugment();
 
             Assert.IsTrue(state.AugmentDeadlineUtc.HasValue);
-            var remaining = state.AugmentDeadlineUtc.Value - before;
-            Assert.Greater(remaining.TotalSeconds, 29, "~30s window (allowing for test execution time)");
-            Assert.LessOrEqual(remaining.TotalSeconds, 30.5);
+            Assert.IsTrue(state.InterludeOpensUtc.HasValue, "the pick opens after a short post-combat pause");
+            var pause = state.InterludeOpensUtc.Value - before;
+            Assert.Greater(pause.TotalSeconds, 0, "the pause is still ahead when the phase begins");
+            Assert.LessOrEqual(pause.TotalSeconds, 10, "and it's brief");
+            var pickTime = state.AugmentDeadlineUtc.Value - state.InterludeOpensUtc.Value;
+            Assert.AreEqual(30, pickTime.TotalSeconds, 0.001,
+                "a full 30s to pick, counted from when the screen actually opens");
         }
 
         [Test]
@@ -331,6 +361,7 @@ namespace Game.Core.Tests
                 "and it comes from their own options");
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType, "the rotation moves on");
             Assert.IsNull(state.AugmentDeadlineUtc, "deadline cleared on leaving");
+            Assert.IsNull(state.InterludeOpensUtc, "and so is the opening pause");
         }
 
         [Test]

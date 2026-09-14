@@ -366,10 +366,11 @@ namespace Game.Core.Tests
             }
 
             // The 8th EndPhase resolves the second combat and runs the rotation's
-            // interlude. Rotation 0 is an AUGMENT rotation (they alternate), and
-            // this fixture configures no augments — so there's nothing to offer,
-            // the augment phase passes through, the shop is skipped as not-its-
-            // rotation, and the whole thing wraps straight into rotation 1.
+            // interlude. Rotation 0 is an AUGMENT rotation (the cycle is augment,
+            // event, shop), and this fixture configures no augments — so there's
+            // nothing to offer, the augment phase passes through, the event and
+            // shop slots are skipped as not-their-rotation, and the whole thing
+            // wraps straight into rotation 1.
             var wrapEvents = Submit(state, new EndPhaseCommand(state.ActivePlayerId));
             AssertNoRejections(wrapEvents);
 
@@ -386,8 +387,13 @@ namespace Game.Core.Tests
         // ---------- Shop ----------
 
         /// Walks EndPhase from a fresh NewGame() to the Shop slot (through both combats).
+        /// Shops only open one rotation in three (augment, event, shop — see
+        /// Rotation.InterludeCycle), so the rotation counter is started on the shop
+        /// rotation first: the walk stays one rotation long, and decks still hold
+        /// cards for the removal tests to act on.
         private static void AdvanceToShop(GameState state)
         {
+            state.RotationIndex = System.Array.IndexOf(Rotation.InterludeCycle, SlotType.Shop);
             while (state.CurrentSlotType != SlotType.Shop)
                 Submit(state, new EndPhaseCommand(state.ActivePlayerId));
         }
@@ -728,9 +734,13 @@ namespace Game.Core.Tests
             AdvanceToShop(state);
 
             Assert.IsTrue(state.ShopDeadlineUtc.HasValue);
-            var remaining = state.ShopDeadlineUtc.Value - before;
-            Assert.Greater(remaining.TotalSeconds, 44, "~45s window (allowing for test execution time)");
-            Assert.LessOrEqual(remaining.TotalSeconds, 45.5);
+            Assert.IsTrue(state.InterludeOpensUtc.HasValue, "the shop opens after a short post-combat pause");
+            var pause = state.InterludeOpensUtc.Value - before;
+            Assert.Greater(pause.TotalSeconds, 0, "the pause is still ahead when the phase begins");
+            Assert.LessOrEqual(pause.TotalSeconds, 10, "and it's brief");
+            var shoppingTime = state.ShopDeadlineUtc.Value - state.InterludeOpensUtc.Value;
+            Assert.AreEqual(45, shoppingTime.TotalSeconds, 0.001,
+                "a full 45s of shopping, counted from when the shop actually opens");
         }
 
         [Test]
@@ -760,6 +770,7 @@ namespace Game.Core.Tests
             AssertNoRejections(events);
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType, "timeout advances regardless of ShopReady");
             Assert.IsNull(state.ShopDeadlineUtc, "cleared on leaving the shop");
+            Assert.IsNull(state.InterludeOpensUtc, "and so is the opening pause");
             foreach (var p in state.Players)
                 Assert.AreEqual(0, p.ShopOffers.Count);
         }

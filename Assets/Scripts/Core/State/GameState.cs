@@ -24,6 +24,13 @@ namespace Game.Core.State
         /// from a client's own clock.</summary>
         public DateTime? AugmentDeadlineUtc { get; set; }
 
+        /// <summary>Set while a Shop or Augment phase is live: the wall-clock time
+        /// its screen actually opens. Until then clients keep the board up so the
+        /// players can see what the combat that just ended did. That phase's
+        /// deadline counts from this moment, so the pause never eats into shopping
+        /// or picking time. Null outside those phases.</summary>
+        public DateTime? InterludeOpensUtc { get; set; }
+
         /// <summary>True during the one-time keep-4-cut-4 opening ceremony, before
         /// the first turn begins. While set, CurrentSlotType reports Draft even
         /// though SlotIndex still points at the opening Action slot underneath —

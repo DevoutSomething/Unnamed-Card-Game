@@ -6,6 +6,8 @@ using Game.Cards;
 using Game.Client.View;
 using Game.Core.Commands;
 using Game.Core.Events;
+using Game.Core.Heroes;
+using Game.Core.MatchEvents;
 using Game.Core.Server;
 using Game.Core.State;
 using Game.Net;
@@ -72,9 +74,15 @@ namespace Game.Client
         private CardSkinLibrary _skins;
 
         // Pre-match hero picks, indexed by player id (0/1). Null = not yet chosen;
-        // the lobby's hero picker defaults these to the first hero when opened.
+        // anything still null when the picker opens or a match starts defaults to
+        // the roster's first hero (EnsureHeroesPicked).
         // Used later to build each player's deck from their hero's base deck + pool.
         private readonly string[] _selectedHeroIds = new string[2];
+
+        /// <summary>Whether the last Redraw actually showed the shop or augment
+        /// screen — false while one is still waiting out its short pause (see
+        /// GameState.InterludeOpensUtc), which Update watches for.</summary>
+        private bool _interludeShown;
 
         /// <summary>
         /// Online, always the fixed assigned id. Hot-seat, normally whoever's
@@ -126,6 +134,23 @@ namespace Game.Client
         {
             if (playerId >= 0 && playerId < _selectedHeroIds.Length)
                 _selectedHeroIds[playerId] = heroId;
+        }
+
+        /// <summary>
+        /// Defaults any player without a pick to the roster's first hero. Runs on
+        /// match start as well as when the picker opens: a player with no hero has
+        /// no class, so nothing in the card pool is "theirs" to draft or shop for —
+        /// which is how skipping Select Hero made the keep-4-cut-4 draft vanish.
+        /// </summary>
+        public void EnsureHeroesPicked()
+        {
+            var roster = HeroRuntime.Database.All;
+            if (roster.Count == 0) return;
+
+            string first = roster.First().HeroId;
+            for (int p = 0; p < _selectedHeroIds.Length; p++)
+                if (string.IsNullOrEmpty(_selectedHeroIds[p]))
+                    _selectedHeroIds[p] = first;
         }
 
         private void Start()
@@ -191,7 +216,9 @@ namespace Game.Client
             }
 
             TeardownNetworking();
-            _clientServer = new NetworkClientServer(host, joinPort, playerName);
+            // Online, you play your "Player 1" pick; it rides along with the join.
+            EnsureHeroesPicked();
+            _clientServer = new NetworkClientServer(host, joinPort, playerName, _selectedHeroIds[0]);
             _clientServer.OnWelcomed += _ =>
                 _lobby.SetJoinStatus("Connected! Waiting for host to start the match...");
             _clientServer.OnMatchStarted += () =>
@@ -221,7 +248,12 @@ namespace Game.Client
 
             int matchSeed = seed != 0 ? seed : new System.Random().Next(1, int.MaxValue);
             Debug.Log($"starting hosted match with seed {matchSeed}");
-            _hostServer.StartMatch(matchSeed);
+            // Host plays its own "Player 1" pick; the guest's pick came with their
+            // join request (falling back to the default if they didn't send one).
+            // draft:true runs keep-4-cut-4 online exactly as it does locally.
+            EnsureHeroesPicked();
+            var heroIds = new[] { _selectedHeroIds[0], _hostServer.OpponentHeroId ?? _selectedHeroIds[1] };
+            _hostServer.StartMatch(matchSeed, heroIds, draft: true);
         }
 
         public void OnLobbyCancelClicked()
@@ -288,6 +320,7 @@ namespace Game.Client
             Debug.Log($"starting match with seed {matchSeed}");
             // Local hot-seat: both players' hero picks come from the lobby picker.
             // draft:true runs the keep-4-cut-4 opening ceremony before turn 1.
+            EnsureHeroesPicked();   // "Local Match" may be clicked without ever opening Select Hero
             ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds, draft: true);   // -> StartGame batch -> HandleEvents -> Redraw
         }
 
@@ -418,13 +451,14 @@ namespace Game.Client
         // DRAFT (keep-4-cut-4 opening ceremony, wired to DraftView's buttons)
         // ---------------------------------------------------------------
 
-        /// <summary>Keep button clicked: keep the card on offer into the current
-        /// drafter's deck. The server names the drafter (sequential ceremony), so
-        /// the command acts as DraftingPlayerId, not the shop's viewer toggle.</summary>
+        /// <summary>Keep button clicked: keep the card on offer into the drafter's
+        /// deck. Online, always as this client's own fixed player (the resolver
+        /// rejects it if it isn't their turn); hot-seat, as whoever the server
+        /// says is drafting — not the shop's viewer toggle.</summary>
         public void KeepDraftCard(CardInstance card)
         {
             if (card == null || _server.State.IsGameOver) return;
-            _server.Submit(new KeepDraftCardCommand(_server.State.DraftingPlayerId, card.InstanceId));
+            _server.Submit(new KeepDraftCardCommand(DrafterId, card.InstanceId));
             Redraw();
         }
 
@@ -432,9 +466,11 @@ namespace Game.Client
         public void CutDraftCard(CardInstance card)
         {
             if (card == null || _server.State.IsGameOver) return;
-            _server.Submit(new CutDraftCardCommand(_server.State.DraftingPlayerId, card.InstanceId));
+            _server.Submit(new CutDraftCardCommand(DrafterId, card.InstanceId));
             Redraw();
         }
+
+        private int DrafterId => _actingPlayerId ?? _server.State.DraftingPlayerId;
 
         /// <summary>
         /// The game-over overlay's single button, local or online alike:
@@ -451,6 +487,8 @@ namespace Game.Client
             _actingPlayerId = null;
             _board.SetVisible(false);
             _shop.SetVisible(false);
+            _augment.SetVisible(false);
+            _draft.SetVisible(false);
             _lobby.ShowMainMenu();
         }
 
@@ -464,8 +502,18 @@ namespace Game.Client
         {
             _hostServer?.Pump();
             _clientServer?.Pump();
+            _board?.TickEventBanner();
 
             if (_server == null || _server.State == null || _server.State.IsGameOver) return;
+
+            // A shop/augment still in its short post-combat pause: count it down
+            // in the phase bar, then open the screen the moment the pause ends.
+            var slotType = _server.State.CurrentSlotType;
+            if ((slotType == SlotType.Shop || slotType == SlotType.Augment) && !_interludeShown)
+            {
+                if (IsInterludeOpen(_server.State)) Redraw();
+                else _board.TickInterludePause(_server.State);
+            }
 
             if (_server.State.CurrentSlotType == SlotType.Shop)
             {
@@ -561,6 +609,11 @@ namespace Game.Client
                     case GameEndedEvent g:
                         Debug.Log($"game over, winner: {g.WinnerId}");
                         break;
+                    case EventTriggeredEvent ev:
+                        var matchEvent = MatchEventCatalog.Get(ev.EventId);
+                        if (matchEvent != null)
+                            _board.ShowEventBanner(matchEvent.DisplayName, matchEvent.Description);
+                        break;
                 }
             }
 
@@ -589,17 +642,26 @@ namespace Game.Client
         {
             _board.Redraw(_server.State, ActingPlayerId);
 
-            bool inShop = _server.State.CurrentSlotType == SlotType.Shop;
+            // The shop/augment screens wait out GameState.InterludeOpensUtc, so the
+            // board (and the combat that just resolved) stays up for a moment.
+            bool interludeOpen = IsInterludeOpen(_server.State);
+
+            bool inShop = _server.State.CurrentSlotType == SlotType.Shop && interludeOpen;
             _shop.SetVisible(inShop);
             if (inShop) _shop.Redraw(_server.State, ShopViewerId);
 
-            bool inAugment = _server.State.CurrentSlotType == SlotType.Augment;
+            bool inAugment = _server.State.CurrentSlotType == SlotType.Augment && interludeOpen;
             _augment.SetVisible(inAugment);
             if (inAugment) _augment.Redraw(_server.State, ShopViewerId);
 
+            _interludeShown = inShop || inAugment;
+
             bool inDraft = _server.State.CurrentSlotType == SlotType.Draft;
             _draft.SetVisible(inDraft);
-            if (inDraft) _draft.Redraw(_server.State);
+            if (inDraft) _draft.Redraw(_server.State, _actingPlayerId);
         }
+
+        private static bool IsInterludeOpen(GameState state) =>
+            !state.InterludeOpensUtc.HasValue || DateTime.UtcNow >= state.InterludeOpensUtc.Value;
     }
 }

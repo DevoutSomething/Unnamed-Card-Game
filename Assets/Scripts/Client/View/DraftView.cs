@@ -44,6 +44,7 @@ namespace Game.Client.View
         Text _progressLabel;
 
         RectTransform _centerHolder;
+        Text _waitingLabel;   // online only: shown in place of the card while the opponent drafts
         Button _keepButton;
         Button _cutButton;
 
@@ -92,6 +93,12 @@ namespace Game.Client.View
 
             _centerHolder = AddRect(canvasGo.transform, "CenterHolder",
                 new Vector2(0.27f, 0.30f), new Vector2(0.73f, 0.89f));
+
+            _waitingLabel = AddLabel(canvasGo.transform, "Waiting",
+                new Vector2(0.27f, 0.30f), new Vector2(0.73f, 0.89f), 30, TextAnchor.MiddleCenter);
+            _waitingLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _waitingLabel.color = new Color(0.80f, 0.84f, 0.92f);
+            _waitingLabel.gameObject.SetActive(false);
 
             _keepButton = AddButton(canvasGo.transform, "KeepButton",
                 new Vector2(0.5f, 0.20f), new Vector2(0.5f, 0.20f),
@@ -195,36 +202,67 @@ namespace Game.Client.View
             _timerLabel.color = remaining <= 10 ? new Color(1f, 0.4f, 0.35f) : Color.white;
         }
 
-        public void Redraw(GameState state)
+        /// <param name="viewerPlayerId">Online, this client's fixed player id: while
+        /// it isn't their turn they get a waiting screen over their OWN deck —
+        /// never the opponent's offers. Null in hot-seat, where the screen always
+        /// follows whoever is drafting.</param>
+        public void Redraw(GameState state, int? viewerPlayerId = null)
         {
             if (state.DraftingPlayerId < 0 || state.DraftingPlayerId >= state.Players.Length) return;
-            var player = state.Players[state.DraftingPlayerId];
+
+            bool myTurn = !viewerPlayerId.HasValue || viewerPlayerId.Value == state.DraftingPlayerId;
+            var drafter = state.Players[state.DraftingPlayerId];
+            var player = myTurn ? drafter : state.Players[viewerPlayerId.Value];
 
             // Every cell is about to be torn down, so any hover preview is stale.
             _preview.Hide();
 
             UpdateTimerLabel(state);
-            _statusLabel.text = $"PLAYER {state.DraftingPlayerId + 1} — choose";
-
-            bool hasCard = player.DraftIndex >= 0 && player.DraftIndex < player.DraftOffers.Count;
-            _current = hasCard ? player.DraftOffers[player.DraftIndex] : null;
-
             ClearChildren(_centerHolder);
-            if (hasCard)
+
+            if (myTurn)
             {
-                var view = CardViewFactory.Spawn(_current, _centerHolder, _db, _skins);
-                if (view != null) PlaceCardView(view, CenterScale);
+                _statusLabel.text = viewerPlayerId.HasValue
+                    ? "YOUR PICKS"
+                    : $"PLAYER {state.DraftingPlayerId + 1} — choose";
+
+                bool hasCard = player.DraftIndex >= 0 && player.DraftIndex < player.DraftOffers.Count;
+                _current = hasCard ? player.DraftOffers[player.DraftIndex] : null;
+
+                if (hasCard)
+                {
+                    var view = CardViewFactory.Spawn(_current, _centerHolder, _db, _skins);
+                    if (view != null) PlaceCardView(view, CenterScale);
+                }
+
+                _countsLabel.text = $"KEEPS LEFT: {player.DraftKeepsRemaining}     CUTS LEFT: {player.DraftCutsRemaining}";
+                _progressLabel.text = hasCard
+                    ? $"Card {player.DraftIndex + 1} of {player.DraftOffers.Count}"
+                    : "";
+
+                _keepButton.interactable = hasCard && player.DraftKeepsRemaining > 0;
+                _cutButton.interactable = hasCard && player.DraftCutsRemaining > 0;
+                _keepButton.image.color = _keepButton.interactable ? KeepColor : KeepColorOff;
+                _cutButton.image.color = _cutButton.interactable ? CutColor : CutColorOff;
+            }
+            else
+            {
+                // The draft is sequential: the opponent is mid-picks. Show only
+                // their progress, never which cards they're looking at.
+                _current = null;
+                _statusLabel.text = "OPPONENT IS DRAFTING";
+                _waitingLabel.text = player.DraftReady
+                    ? "Your picks are locked in.\nWaiting for your opponent to finish theirs…"
+                    : "Your opponent picks first.\nYour cards are up next…";
+                _countsLabel.text = "";
+                _progressLabel.text = drafter.DraftOffers.Count > 0
+                    ? $"Opponent: card {Math.Min(drafter.DraftIndex + 1, drafter.DraftOffers.Count)} of {drafter.DraftOffers.Count}"
+                    : "";
             }
 
-            _countsLabel.text = $"KEEPS LEFT: {player.DraftKeepsRemaining}     CUTS LEFT: {player.DraftCutsRemaining}";
-            _progressLabel.text = hasCard
-                ? $"Card {player.DraftIndex + 1} of {player.DraftOffers.Count}"
-                : "";
-
-            _keepButton.interactable = hasCard && player.DraftKeepsRemaining > 0;
-            _cutButton.interactable = hasCard && player.DraftCutsRemaining > 0;
-            _keepButton.image.color = _keepButton.interactable ? KeepColor : KeepColorOff;
-            _cutButton.image.color = _cutButton.interactable ? CutColor : CutColorOff;
+            _waitingLabel.gameObject.SetActive(!myTurn);
+            _keepButton.gameObject.SetActive(myTurn);
+            _cutButton.gameObject.SetActive(myTurn);
 
             RedrawCardColumn(_deckGrid, player.Deck);
             _deckCountLabel.text = $"YOUR DECK ({player.Deck.Count})";
