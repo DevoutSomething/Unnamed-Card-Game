@@ -91,7 +91,23 @@ namespace Game.Client.View
         Button _packAddButton;
         Text _packAddLabel;
         readonly System.Collections.Generic.HashSet<int> _packSelected = new System.Collections.Generic.HashSet<int>();
-        string _packSelectionKey;   // which open pack _packSelected belongs to
+        readonly System.Collections.Generic.HashSet<int> _packFlipped = new System.Collections.Generic.HashSet<int>();
+        string _packSelectionKey;   // which open pack _packSelected/_packFlipped/_packCells belong to
+        Button _packFlipAllButton;
+
+        /// <summary>The open pack's cells, built once per pack so a redraw mid-
+        /// flip doesn't cut the animation off; selection just restyles them.</summary>
+        class PackCell
+        {
+            public int Id;
+            public CardInstance Card;
+            public GameObject Cell;
+            public Image Background;
+            public Text Rarity;
+            public Text Tag;
+            public PackCardFx Fx;
+        }
+        readonly System.Collections.Generic.List<PackCell> _packCells = new System.Collections.Generic.List<PackCell>();
         Player _lastPlayer;
         static readonly System.Collections.Generic.Dictionary<string, Sprite> _packSprites =
             new System.Collections.Generic.Dictionary<string, Sprite>();
@@ -237,6 +253,10 @@ namespace Game.Client.View
                 () => _controller.ResolvePack(new int[0]));
             skip.image.color = new Color(0.45f, 0.25f, 0.25f);
 
+            _packFlipAllButton = AddButton(rect, "FlipAllButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
+                new Vector2(390, 0), new Vector2(200, 56), "Flip All", 20, FlipAllPackCards);
+            _packFlipAllButton.image.color = new Color(0.55f, 0.45f, 0.15f);
+
             _packPanelRoot.SetActive(false);
         }
 
@@ -311,62 +331,178 @@ namespace Game.Client.View
         {
             bool open = player.OpenPack.Count > 0;
             _packPanelRoot.SetActive(open);
-            ClearChildren(_packCardsRow);
             if (!open)
             {
+                ClearChildren(_packCardsRow);
+                _packCells.Clear();
                 _packSelected.Clear();
+                _packFlipped.Clear();
                 _packSelectionKey = null;
                 return;
             }
 
-            // A different pack than the one the selection was made for: start fresh.
+            // A different pack than the one on screen: start fresh, face down.
+            // The same pack (a redraw for any other reason) keeps its cells, so
+            // a flip in progress plays out instead of being rebuilt away.
             string key = string.Join(",", player.OpenPack.ConvertAll(c => c.InstanceId.ToString()));
             if (key != _packSelectionKey)
             {
                 _packSelected.Clear();
+                _packFlipped.Clear();
                 _packSelectionKey = key;
+                BuildPackCells(player);
             }
 
             var pack = Game.Core.Packs.PackCatalog.Get(player.OpenPackId);
             _packTitle.text = $"{(pack?.DisplayName ?? "Pack").ToUpperInvariant()}\n" +
-                              "<size=18><color=#A0A8B8>Click cards to choose which go into your deck — any number, or none</color></size>";
+                              "<size=18><color=#A0A8B8>Flip the cards, then choose which go into your deck — any number, or none</color></size>";
+
+            UpdatePackVisuals();
+        }
+
+        void BuildPackCells(Player player)
+        {
+            ClearChildren(_packCardsRow);
+            _packCells.Clear();
 
             foreach (var card in player.OpenPack)
             {
-                var cell = MakeCardCell(_packCardsRow, card);
-                ((RectTransform)cell.transform).sizeDelta = new Vector2(CardW * PackCardScale, CardH * PackCardScale + 40f);
-                bool selected = _packSelected.Contains(card.InstanceId);
-                cell.GetComponent<Image>().color = selected ? new Color(0.30f, 0.85f, 0.45f, 0.25f) : new Color(0, 0, 0, 0.3f);
-
-                int id = card.InstanceId;
-                cell.GetComponent<Button>().onClick.AddListener(() =>
-                {
-                    if (!_packSelected.Remove(id)) _packSelected.Add(id);
-                    RedrawOpenPack(_lastPlayer);
-                });
-
-                var view = CardViewFactory.Spawn(card, cell.transform, _db, _skins);
-                if (view != null) PlaceCardView(view, PackCardScale, 20f);
-
-                // Rarity on top, so a good pull reads instantly.
                 var def = _db?.Get(card.DefinitionId);
-                var rarity = AddLabel(cell.transform, "Rarity", new Vector2(0, 1), new Vector2(1, 1), 18, TextAnchor.MiddleCenter);
-                ((RectTransform)rarity.transform).pivot = new Vector2(0.5f, 0);
-                ((RectTransform)rarity.transform).sizeDelta = new Vector2(0, 30);
-                rarity.text = (def?.Rarity.ToString() ?? "").ToUpperInvariant();
-                rarity.fontStyle = FontStyle.Bold;
-                rarity.color = RarityColor(def?.Rarity ?? Rarity.Common);
+                var rarity = def?.Rarity ?? Rarity.Common;
+                int tier = rarity == Rarity.Legendary ? 2 : rarity == Rarity.Epic ? 1 : 0;
 
-                var tag = AddLabel(cell.transform, "Selected", new Vector2(0, 0), new Vector2(1, 0), 17, TextAnchor.MiddleCenter);
+                // Face down: no hover preview, or it would give the card away.
+                var cell = MakeCardCell(_packCardsRow, null);
+                var cellRect = (RectTransform)cell.transform;
+                cellRect.sizeDelta = new Vector2(CardW * PackCardScale, CardH * PackCardScale + 40f);
+
+                var glow = AddFxImage(cellRect, "Glow", "glow", CardW * PackCardScale * 1.9f, CardH * PackCardScale * 1.6f);
+                var rays = AddFxImage(cellRect, "Rays", "rays", CardH * PackCardScale * 2.2f, CardH * PackCardScale * 2.2f);
+
+                var holder = AddRect(cellRect, "Card", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                holder.sizeDelta = new Vector2(CardW, CardH);
+
+                var view = CardViewFactory.Spawn(card, holder, _db, _skins);
+                GameObject front = view != null ? view.gameObject : new GameObject("Front", typeof(RectTransform));
+                if (view != null) PlaceCardView(view, 1f, 0f);
+
+                var back = AddRect(holder, "Back", Vector2.zero, Vector2.one);
+                var backImage = back.gameObject.AddComponent<Image>();
+                backImage.sprite = FxSprite("card_back");
+                backImage.color = backImage.sprite != null ? Color.white : new Color(0.10f, 0.12f, 0.22f);
+                backImage.raycastTarget = false;
+                front.SetActive(false);
+
+                var rarityLabel = AddLabel(cellRect, "Rarity", new Vector2(0, 1), new Vector2(1, 1), 18, TextAnchor.MiddleCenter);
+                ((RectTransform)rarityLabel.transform).pivot = new Vector2(0.5f, 0);
+                ((RectTransform)rarityLabel.transform).sizeDelta = new Vector2(0, 30);
+                rarityLabel.text = rarity.ToString().ToUpperInvariant();
+                rarityLabel.fontStyle = FontStyle.Bold;
+                rarityLabel.color = RarityColor(rarity);
+
+                var tag = AddLabel(cellRect, "Tag", new Vector2(0, 0), new Vector2(1, 0), 17, TextAnchor.MiddleCenter);
                 ((RectTransform)tag.transform).pivot = new Vector2(0.5f, 0);
                 ((RectTransform)tag.transform).sizeDelta = new Vector2(0, 30);
-                tag.text = selected ? "✓ ADDING" : "click to add";
                 tag.fontStyle = FontStyle.Bold;
-                tag.color = selected ? PackSelectedColor : PriceTextLockedColor;
+
+                var fx = cell.AddComponent<PackCardFx>();
+                fx.Card = holder;
+                fx.Front = front;
+                fx.Back = back.gameObject;
+                fx.Glow = glow;
+                fx.Rays = rays;
+                fx.Tier = tier;
+                fx.TierColor = tier == 2 ? new Color(1f, 0.72f, 0.2f) : RarityColor(rarity);
+                fx.BaseScale = PackCardScale;
+                fx.BasePosition = new Vector2(0f, 20f);
+
+                var entry = new PackCell
+                {
+                    Id = card.InstanceId, Card = card, Cell = cell, Background = cell.GetComponent<Image>(),
+                    Rarity = rarityLabel, Tag = tag, Fx = fx,
+                };
+                _packCells.Add(entry);
+
+                fx.Flipped = () =>
+                {
+                    _preview.Attach(entry.Cell, entry.Card);   // safe to preview now
+                    UpdatePackVisuals();
+                };
+
+                cell.GetComponent<Button>().onClick.AddListener(() =>
+                {
+                    if (!entry.Fx.FaceUp)
+                    {
+                        if (entry.Fx.Flipping) return;
+                        _packFlipped.Add(entry.Id);
+                        entry.Fx.Flip();
+                        UpdatePackVisuals();
+                        return;
+                    }
+                    if (!_packSelected.Remove(entry.Id)) _packSelected.Add(entry.Id);
+                    UpdatePackVisuals();
+                });
+            }
+        }
+
+        /// <summary>Restyles the pack cells in place: what each label says,
+        /// which are selected, and the Add / Flip All buttons.</summary>
+        void UpdatePackVisuals()
+        {
+            bool anyFaceDown = false;
+            foreach (var entry in _packCells)
+            {
+                bool faceUp = entry.Fx.FaceUp;
+                bool selected = faceUp && _packSelected.Contains(entry.Id);
+                anyFaceDown |= !faceUp && !_packFlipped.Contains(entry.Id);
+
+                entry.Background.color = selected ? new Color(0.30f, 0.85f, 0.45f, 0.25f) : new Color(0, 0, 0, 0.3f);
+                entry.Rarity.gameObject.SetActive(faceUp);   // no spoilers before the flip
+                entry.Tag.text = !faceUp ? (entry.Fx.Flipping ? "" : "click to flip")
+                               : selected ? "✓ ADDING" : "click to add";
+                entry.Tag.color = selected ? PackSelectedColor : PriceTextLockedColor;
             }
 
+            _packFlipAllButton.gameObject.SetActive(anyFaceDown);
             _packAddLabel.text = _packSelected.Count == 0 ? "Add Selected" : $"Add {_packSelected.Count} to Deck";
             _packAddButton.interactable = _packSelected.Count > 0;
+        }
+
+        /// <summary>Flips every still-face-down card, one after another.</summary>
+        void FlipAllPackCards()
+        {
+            float delay = 0f;
+            foreach (var entry in _packCells)
+            {
+                if (entry.Fx.FaceUp || entry.Fx.Flipping) continue;
+                _packFlipped.Add(entry.Id);
+                entry.Fx.Flip(delay);
+                delay += 0.35f;
+            }
+            UpdatePackVisuals();
+        }
+
+        static Image AddFxImage(RectTransform parent, string name, string sprite, float w, float h)
+        {
+            var rect = AddRect(parent, name, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+            rect.sizeDelta = new Vector2(w, h);
+            rect.anchoredPosition = new Vector2(0f, 20f);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.sprite = FxSprite(sprite);
+            image.raycastTarget = false;
+            image.enabled = false;   // PackCardFx turns it on when there's something to show
+            return image;
+        }
+
+        static Sprite FxSprite(string name)
+        {
+            string key = "fx/" + name;
+            if (_packSprites.TryGetValue(key, out var cached)) return cached;
+            var tex = Resources.Load<Texture2D>($"UI/fx/{name}");
+            var sprite = tex == null ? null
+                : Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+            _packSprites[key] = sprite;
+            return sprite;
         }
 
         static Color RarityColor(Rarity rarity) => rarity switch

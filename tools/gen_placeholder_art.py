@@ -222,6 +222,58 @@ def pack_art(top, bottom, emblem, sparkles) -> Canvas:
     return c
 
 
+FX_DIR = ROOT / "Assets" / "Resources" / "UI" / "fx"
+
+
+def card_back() -> Canvas:
+    """Face-down pack card: deep navy, gold frame, diamond lattice, star seal."""
+    w, h = 240, 336
+    c = Canvas(w, h, fill=(24, 28, 52, 255))
+    gold = (214, 172, 72, 255)
+    for y in range(h):                                       # diamond lattice
+        for x in range(w):
+            if (x + y) % 28 < 2 or (x - y) % 28 < 2:
+                c.set(x, y, (36, 42, 76, 255))
+    for d in range(7):                                       # double gold frame
+        if d < 3 or 5 <= d < 7:
+            c.rect(d + 6, d + 6, w - d - 6, d + 7, gold)
+            c.rect(d + 6, h - d - 7, w - d - 6, h - d - 6, gold)
+            c.rect(d + 6, d + 6, d + 7, h - d - 6, gold)
+            c.rect(w - d - 7, d + 6, w - d - 6, h - d - 6, gold)
+    c.disc(w / 2, h / 2, 62, gold)                           # seal
+    c.disc(w / 2, h / 2, 54, (24, 28, 52, 255))
+    fill_polygon(c, star_points(w / 2, h / 2 + 3, 44, 19), gold)
+    return c
+
+
+def glow() -> Canvas:
+    """Soft white radial glow; tinted per rarity in-game."""
+    n = 256
+    c = Canvas(n, n, fill=(255, 255, 255, 0))
+    for y in range(n):
+        for x in range(n):
+            r = math.hypot(x - n / 2 + 0.5, y - n / 2 + 0.5) / (n / 2)
+            a = max(0.0, 1.0 - r) ** 2
+            c.set(x, y, (255, 255, 255, int(255 * a)))
+    return c
+
+
+def rays() -> Canvas:
+    """A white sunburst of 16 soft light rays; spun and tinted in-game."""
+    n = 512
+    c = Canvas(n, n, fill=(255, 255, 255, 0))
+    for y in range(n):
+        for x in range(n):
+            dx, dy = x - n / 2 + 0.5, y - n / 2 + 0.5
+            r = math.hypot(dx, dy) / (n / 2)
+            if r >= 1.0:
+                continue
+            beam = max(0.0, math.cos(math.atan2(dy, dx) * 8)) ** 6
+            a = beam * (1.0 - r) * min(1.0, r * 4)          # fade out at the rim, open hole in the middle
+            c.set(x, y, (255, 255, 255, int(255 * a)))
+    return c
+
+
 def border_frame(color, width=480, height=672, edge=26) -> Canvas:
     """Colored frame with a transparent center and a thin inner accent line."""
     c = Canvas(width, height, fill=(0, 0, 0, 0))
@@ -285,6 +337,16 @@ def main() -> None:
         write_png(out, art.w, art.h, art.px)
         made += 1
     print(f"wrote {made} pack PNG(s) to {PACK_DIR}")
+
+    made = 0
+    for name, make in (("card_back", card_back), ("glow", glow), ("rays", rays)):
+        out = FX_DIR / f"{name}.png"
+        if out.exists() and not force:
+            continue
+        art = make()
+        write_png(out, art.w, art.h, art.px)
+        made += 1
+    print(f"wrote {made} fx PNG(s) to {FX_DIR}")
 
 
 if __name__ == "__main__":
