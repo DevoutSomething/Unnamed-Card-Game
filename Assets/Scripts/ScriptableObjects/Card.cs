@@ -30,7 +30,7 @@ namespace Game.Cards {
         [Header("Identity — who this card belongs to")]
         [Tooltip("Class identity. A hero's shop offers cards that share one of the hero's " +
                  "archetypes. Colorless counts as 'no class' — a purely-Colorless card is " +
-                 "neutral and shows in every hero's shop.")]
+                 "neutral and can be offered to every hero (shop, draft, packs).")]
         public List<Archetype> Archetypes = new();
 
         [Tooltip("Hero ids this card is signed to (e.g. 'oceanlord'). A hero's shop always " +

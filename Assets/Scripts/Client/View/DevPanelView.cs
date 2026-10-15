@@ -1,4 +1,6 @@
 using System;
+using System.Linq;
+using Game.Cards;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -26,6 +28,8 @@ namespace Game.Client.View
         Text _status;
         int _target = 0;                       // 0 = P1, 1 = P2, -1 = both
         readonly Image[] _targetButtons = new Image[3];
+        InputField _cardFilter;
+        RectTransform _cardList;
 
         public bool Visible => _canvasRoot != null && _canvasRoot.activeSelf;
 
@@ -47,7 +51,7 @@ namespace Game.Client.View
             panel.anchorMin = panel.anchorMax = new Vector2(1f, 0.5f);
             panel.pivot = new Vector2(1f, 0.5f);
             panel.anchoredPosition = new Vector2(-12f, 0f);
-            panel.sizeDelta = new Vector2(400f, 640f);
+            panel.sizeDelta = new Vector2(420f, 960f);
             var bg = panel.gameObject.AddComponent<Image>();
             UiSprites.MakeRounded(bg, PanelColor);
 
@@ -95,10 +99,12 @@ namespace Game.Client.View
             Button(drawRow, "Draw 1", ButtonColor, () => Send("draw", 1));
             Button(drawRow, "Draw 3", ButtonColor, () => Send("draw", 3));
 
-            var giveRow = Row(panel);
-            Label(giveRow, "Give", 16, 34, width: 70);
-            var give = Input(giveRow, "card id, e.g. clutterer_01", wide: true);
-            Button(giveRow, "Give", ButtonColor, () => Send("give", 0, give.text.Trim()));
+            // Add any card to the hand: type to filter, click a card to give it.
+            Label(panel, "ADD CARD TO HAND   <size=13><color=#A0A8B8>type to filter · click to add</color></size>", 16, 24);
+            var filterRow = Row(panel);
+            _cardFilter = Input(filterRow, "search by name, id or rarity...", wide: true);
+            _cardFilter.onValueChanged.AddListener(_ => RefreshCardList());
+            _cardList = CardList(panel);
 
             Label(panel, "JUMP TO", 16, 26);
             var jumpA = Row(panel);
@@ -122,7 +128,85 @@ namespace Game.Client.View
         {
             if (_canvasRoot == null) return;
             _canvasRoot.SetActive(visible);
-            if (visible) ShowStatus(_controller.DevToolsUsable ? "" : "Dev tools only work in a local match.");
+            if (visible)
+            {
+                ShowStatus(_controller.DevToolsUsable ? "" : "Dev tools only work in a local match.");
+                RefreshCardList();
+            }
+        }
+
+        static readonly Color[] RarityColors =
+        {
+            new Color(0.78f, 0.80f, 0.85f),   // Common
+            new Color(0.40f, 0.65f, 1f),      // Rare
+            new Color(0.75f, 0.48f, 1f),      // Epic
+            new Color(1f, 0.38f, 0.35f),      // Mythic
+            new Color(1f, 0.78f, 0.25f),      // Legendary
+        };
+
+        /// <summary>Rebuilds the add-card list for the current filter: every card
+        /// (tokens and test cards included — it's a dev tool), sorted by name.</summary>
+        void RefreshCardList()
+        {
+            if (_cardList == null) return;
+            for (int i = _cardList.childCount - 1; i >= 0; i--) UnityEngine.Object.Destroy(_cardList.GetChild(i).gameObject);
+
+            string filter = (_cardFilter?.text ?? "").Trim().ToLowerInvariant();
+            foreach (var def in _controller.AllCards.OrderBy(d => d.DisplayName))
+            {
+                string hay = $"{def.DisplayName} {def.CardId} {def.Rarity} {(def is SpellCardDefinition ? "spell" : "guy")}".ToLowerInvariant();
+                if (filter.Length > 0 && !hay.Contains(filter)) continue;
+
+                string id = def.CardId;
+                var button = Button(_cardList, $"{def.DisplayName}", new Color(0.13f, 0.15f, 0.21f), () => Send("give", 0, id));
+                button.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
+                var label = button.GetComponentInChildren<Text>();
+                label.alignment = TextAnchor.MiddleLeft;
+                label.rectTransform.offsetMin = new Vector2(10f, 0f);
+                label.supportRichText = true;
+                int r = Mathf.Clamp((int)def.Rarity, 0, RarityColors.Length - 1);
+                label.text = $"<color=#{ColorUtility.ToHtmlStringRGB(RarityColors[r])}>{def.DisplayName}</color>" +
+                             $"  <size=12><color=#7A8090>{def.Rarity} · {def.CardId}</color></size>";
+            }
+        }
+
+        /// <summary>A scrollable column for the add-card list (a fixed-height
+        /// slot in the panel's layout).</summary>
+        static RectTransform CardList(Transform parent)
+        {
+            var area = Rect(parent, "CardList");
+            area.gameObject.AddComponent<LayoutElement>().preferredHeight = 280f;
+            var bg = area.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(bg, new Color(1f, 1f, 1f, 0.04f), 1.6f);
+
+            var scrollGo = new GameObject("Scroll", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
+            var scrollRect = (RectTransform)scrollGo.transform;
+            scrollRect.SetParent(area, false);
+            scrollRect.anchorMin = Vector2.zero;
+            scrollRect.anchorMax = Vector2.one;
+            scrollRect.offsetMin = new Vector2(4f, 4f);
+            scrollRect.offsetMax = new Vector2(-4f, -4f);
+
+            var content = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            var contentRect = (RectTransform)content.transform;
+            contentRect.SetParent(scrollRect, false);
+            contentRect.anchorMin = new Vector2(0, 1);
+            contentRect.anchorMax = new Vector2(1, 1);
+            contentRect.pivot = new Vector2(0.5f, 1);
+            contentRect.offsetMin = contentRect.offsetMax = Vector2.zero;
+            var col = content.GetComponent<VerticalLayoutGroup>();
+            col.spacing = 3f;
+            col.childControlWidth = true;
+            col.childControlHeight = true;
+            col.childForceExpandWidth = true;
+            col.childForceExpandHeight = false;
+            content.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var scroll = scrollGo.GetComponent<ScrollRect>();
+            scroll.content = contentRect;
+            scroll.horizontal = false;
+            scroll.scrollSensitivity = 30f;
+            return contentRect;
         }
 
         public void ShowStatus(string text)

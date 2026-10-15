@@ -27,7 +27,7 @@ namespace Game.Core.Server
         private const int ShopOfferCount = 10;
         private const int ShopRemoveBaseCost = 5;
         private const int ShopRemoveCostIncrement = 5;
-        private const int ShopTimeLimitSeconds = 45; // easily changeable
+        private const int ShopTimeLimitSeconds = 60; 
 
         /// <summary>The pause after the rotation's last combat before a shop or
         /// augment screen opens, so its results can be seen. Easily changeable.</summary>
@@ -70,7 +70,11 @@ namespace Game.Core.Server
                 case ForceEndShopCommand fe:        HandleForceEndShop(state, fe, events);         break;
                 case BuyPackCommand bp:             HandleBuyPack(state, bp, events);              break;
                 case ResolvePackCommand rp:         HandleResolvePack(state, rp, events);          break;
+                case SelectPackCardsCommand sp:     HandleSelectPackCards(state, sp, events);      break;
                 case DevCommand dev:                HandleDev(state, dev, events);                 break;
+                case ChooseHandCardCommand ch:      HandleChooseHandCard(state, ch, events);       break;
+                case ChooseTutorCardCommand ct:     HandleChooseTutorCard(state, ct, events);      break;
+                case ForceEndHandChoicesCommand:    HandleForceEndHandChoices(state, events);      break;
                 case SelectAugmentCommand sa:       HandleSelectAugment(state, sa, events);        break;
                 case ForceEndAugmentCommand fa:     HandleForceEndAugment(state, fa, events);      break;
                 case KeepDraftCardCommand kd:       HandleKeepDraftCard(state, kd, events);        break;
@@ -81,7 +85,188 @@ namespace Game.Core.Server
                     break;
             }
 
+            ApplyContinuousEffects(state, events);
+            // The last post-combat choice just got made (or trimmed away): on to the next turn.
+            if (state.AwaitingChoicesAfterCombat && !AnyHandChoiceOwed(state) && !state.IsGameOver)
+            {
+                FinishCombatStep(state, events);
+                ApplyContinuousEffects(state, events);
+            }
             return events;
+        }
+
+        /// <summary>How long a player has to make owed hand choices before they're
+        /// made at random (ForceEndHandChoicesCommand). Easily changeable.</summary>
+        public const int HandChoiceTimeLimitSeconds = 15;
+
+        private static bool AnyHandChoiceOwed(GameState state)
+        {
+            foreach (var p in state.Players)
+                if (p.HasPendingHandChoice) return true;
+            return false;
+        }
+
+        /// <summary>The end of a combat step, once every combat ability and the
+        /// choices it caused have resolved: the new energy block (refill, cap
+        /// growth, draws), then on to the next slot — and if that's a turn, hold
+        /// it back for the short "next turn" beat.</summary>
+        private static void FinishCombatStep(GameState state, List<GameEvent> events)
+        {
+            state.AwaitingChoicesAfterCombat = false;
+            StartNewEnergyBlock(state, events); // combat ends a block: refill + grow cap + draws
+            AdvanceSlot(state, events);
+            // Landed straight on a turn (not a shop/augment, which have their own
+            // pause): hold it back for a beat.
+            if (state.CurrentSlotType == SlotType.Action)
+                state.NewTurnStartsUtc = DateTime.UtcNow.AddSeconds(NewTurnDelaySeconds);
+        }
+
+        /// <summary>Owed hand choices whose time is up are made at random — so a
+        /// player who walks away can't stall the match.</summary>
+        private static void HandleForceEndHandChoices(GameState state, List<GameEvent> events)
+        {
+            foreach (var p in state.Players)
+            {
+                if (!p.HasPendingHandChoice || !p.HandChoiceDeadlineUtc.HasValue) continue;
+                if (DateTime.UtcNow < p.HandChoiceDeadlineUtc.Value) continue;
+
+                for (int guard = 0; p.HasPendingHandChoice && p.cardsInHand.Count > 0 && guard < 50; guard++)
+                    ResolveOneHandChoice(p, state.Rng.Pick(p.cardsInHand), events);
+                MutationHelper.TrimHandChoices(p);
+                events.Add(new HandChoiceTimedOutEvent(p.Id));
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Continuous effects + hand choices
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Runs after every command, so "always true" rules stay true whatever
+        /// changed: bulk-style +X/+X per enemy deck card is brought in line with
+        /// the enemy deck's current size (up or down — losing bonus follows the
+        /// aura rule, it never kills), and owed hand choices are trimmed to what
+        /// the hand can actually pay.
+        /// </summary>
+        private static void ApplyContinuousEffects(GameState state, List<GameEvent> events)
+        {
+            foreach (var player in state.Players)
+            {
+                int enemyDeck = state.Players[1 - player.Id].Deck.Count;
+                foreach (var lane in state.Lanes)
+                    foreach (var card in lane.SublaneOf(player.Id).Cards)
+                        if (card.CurrentHealth > 0) SyncDeckSizeBonus(card, enemyDeck, events);
+                foreach (var card in player.cardsInHand)
+                    SyncDeckSizeBonus(card, enemyDeck, events);
+
+                MutationHelper.TrimHandChoices(player);
+                // Nothing to search, or nowhere to put it: the tutor fizzles.
+                if (player.Deck.Count == 0 || player.cardsInHand.Count >= MaxHandSize) player.PendingTutors = 0;
+            }
+        }
+
+        private static void SyncDeckSizeBonus(CardInstance card, int enemyDeck, List<GameEvent> events)
+        {
+            int per = AbilityRuntime.Sum(card, AbilityTrigger.Passive, AbilityEffect.StatsPerEnemyDeckCard, AbilityTarget.Self);
+            int want = per * enemyDeck;
+            int delta = want - card.DeckSizeBonus;
+            if (delta > 0) MutationHelper.ApplyStatModifier(card, delta, delta, events);
+            else if (delta < 0) MutationHelper.RemoveStatModifier(card, -delta, -delta, events);
+            card.DeckSizeBonus = want;
+        }
+
+        /// <summary>One owed hand choice, in order: discard if a discard is owed,
+        /// else onto the top of the deck, else onto the bottom. Any time, any
+        /// phase — it's the victim's call.</summary>
+        private static void HandleChooseHandCard(GameState state, ChooseHandCardCommand cmd, List<GameEvent> events)
+        {
+            if (cmd.PlayerId < 0 || cmd.PlayerId >= state.Players.Length)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "no such player"));
+                return;
+            }
+            var player = state.Players[cmd.PlayerId];
+            if (!player.HasPendingHandChoice)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "you don't have a card to choose right now"));
+                return;
+            }
+            var card = player.cardsInHand.Find(c => c.InstanceId == cmd.CardInstanceId);
+            if (card == null)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "that card isn't in your hand"));
+                return;
+            }
+
+            ResolveOneHandChoice(player, card, events);
+        }
+
+        /// <summary>Applies the player's next owed choice to <paramref name="card"/>
+        /// (from their hand) — shared by a real pick and the timeout's random one.</summary>
+        private static void ResolveOneHandChoice(Player player, CardInstance card, List<GameEvent> events)
+        {
+            player.cardsInHand.Remove(card);
+            switch (player.NextHandChoice)
+            {
+                case "discard":
+                    player.PendingDiscards--;
+                    events.Add(new CardDiscardedEvent(player.Id, card.InstanceId));
+                    break;
+                case "top":
+                    player.PendingTopDecks--;
+                    player.Deck.Insert(0, card);   // the top: the very next draw
+                    events.Add(new CardPutOnTopOfDeckEvent(player.Id, card.InstanceId));
+                    break;
+                default:
+                    player.PendingBottomDecks--;
+                    player.Deck.Add(card);         // the bottom: drawn last
+                    events.Add(new CardPutOnBottomOfDeckEvent(player.Id, card.InstanceId));
+                    break;
+            }
+            if (!player.HasPendingHandChoice) player.HandChoiceDeadlineUtc = null;
+        }
+
+        /// <summary>One owed tutor pick: the card goes from the deck into the hand,
+        /// then the deck is shuffled (so the search reveals nothing lasting).</summary>
+        private static void HandleChooseTutorCard(GameState state, ChooseTutorCardCommand cmd, List<GameEvent> events)
+        {
+            if (cmd.PlayerId < 0 || cmd.PlayerId >= state.Players.Length)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "no such player"));
+                return;
+            }
+            var player = state.Players[cmd.PlayerId];
+            if (player.PendingTutors <= 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "you're not searching your deck right now"));
+                return;
+            }
+            var card = player.Deck.Find(c => c.InstanceId == cmd.CardInstanceId);
+            if (card == null)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "that card isn't in your deck"));
+                return;
+            }
+
+            player.Deck.Remove(card);
+            player.cardsInHand.Add(card);
+            player.PendingTutors--;
+            state.Rng.Shuffle(player.Deck);
+            events.Add(new CardTutoredEvent(player.Id, card.InstanceId));
+        }
+
+        /// <summary>Rejects a turn action while the player still owes a choice.</summary>
+        private static bool RejectIfChoiceOwed(Player player, Command cmd, List<GameEvent> events)
+        {
+            if (!player.HasPendingChoice) return false;
+            events.Add(new CommandRejectedEvent(cmd, player.NextHandChoice switch
+            {
+                "discard" => "choose a card from your hand to discard first",
+                "top" => "choose a card from your hand to put on top of your deck first",
+                "bottom" => "choose a card from your hand to put on the bottom of your deck first",
+                _ => "choose a card from your deck first",
+            }));
+            return true;
         }
 
         private static void HandleStartGame(GameState state, StartGameCommand cmd, List<GameEvent> events)
@@ -341,6 +526,7 @@ namespace Game.Core.Server
             }
 
             var player = state.Players[cmd.PlayerId];
+            if (RejectIfChoiceOwed(player, cmd, events)) return;
             var card = player.cardsInHand.Find(c => c.InstanceId == cmd.CardInstanceId);
             if (card == null)
             {
@@ -434,6 +620,9 @@ namespace Game.Core.Server
 
             AddCardsToEnemyDeck(state, player, card, events);
 
+            // "When played, the enemy discards / puts back X cards of their choice."
+            MutationHelper.QueueHandChoices(state, card, AbilityTrigger.OnPlay, events);
+
             if (laneDef != null && isGuy && laneDef.DrawOnGuyPlayed > 0)
             {
                 events.Add(new LaneEffectTriggeredEvent(cmd.LaneIndex, laneDef.Id));
@@ -477,7 +666,7 @@ namespace Game.Core.Server
 
             player.cardsInHand.Remove(card);
             events.Add(new SpellCastEvent(
-                player.Id, card.InstanceId, cmd.TargetCardInstanceId, cmd.TargetPlayerId));
+                player.Id, card.InstanceId, cmd.TargetCardInstanceId, cmd.TargetPlayerId, card.DefinitionId));
 
             if (def.DamageAmount > 0)
             {
@@ -512,6 +701,21 @@ namespace Game.Core.Server
             for (int i = 0; i < def.DrawCount; i++)
             {
                 DrawCard(state, player, events);
+            }
+
+            // Life as an extra cost (Devil Tutor): a payment, not damage — same as
+            // Blood Price, so it never trips a "when you take damage" reaction.
+            if (def.LifeCost > 0)
+            {
+                MutationHelper.LosePlayerHealth(player, def.LifeCost, events);
+            }
+
+            // Tutor: the caster now picks cards out of their own deck (see
+            // HandleChooseTutorCard). Nothing to search = nothing owed.
+            if (def.TutorCount > 0 && player.Deck.Count > 0 && player.cardsInHand.Count < MaxHandSize)
+            {
+                player.PendingTutors += def.TutorCount;
+                events.Add(new TutorRequiredEvent(player.Id, player.PendingTutors));
             }
 
             ApplyConjure(state, player, def, events);
@@ -587,6 +791,7 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, "not your action slot"));
                 return;
             }
+            if (RejectIfChoiceOwed(state.Players[cmd.PlayerId], cmd, events)) return;
 
             AdvanceSlot(state, events);
         }
@@ -951,7 +1156,7 @@ namespace Game.Core.Server
 
             if (state.Players[0].ShopReady && state.Players[1].ShopReady)
             {
-                LeaveShop(state);
+                LeaveShop(state, events);
                 AdvanceSlot(state, events);
             }
         }
@@ -968,21 +1173,50 @@ namespace Game.Core.Server
             if (!state.ShopDeadlineUtc.HasValue || DateTime.UtcNow < state.ShopDeadlineUtc.Value) return;
 
             foreach (var p in state.Players) p.ShopReady = true;
-            LeaveShop(state);
+            LeaveShop(state, events);
             AdvanceSlot(state, events);
         }
 
-        private static void LeaveShop(GameState state)
+        private static void LeaveShop(GameState state, List<GameEvent> events)
         {
             state.ShopDeadlineUtc = null;
             state.InterludeOpensUtc = null;
             foreach (var p in state.Players)
             {
                 p.ShopOffers.Clear();
-                // A pack still open when the timer runs out is skipped.
+                // A pack still open when the timer runs out is submitted as it
+                // stands: the cards selected so far go into the deck (none
+                // selected = none added), the rest are discarded.
+                if (p.OpenPack.Count > 0)
+                {
+                    int kept = 0;
+                    foreach (var card in p.OpenPack)
+                        if (p.OpenPackSelected.Contains(card.InstanceId) &&
+                            CardZones.TryAdd(state, card, CardZone.Deck, events, out _))
+                            kept++;
+                    events.Add(new PackResolvedEvent(p.Id, p.OpenPackId, kept));
+                }
                 p.OpenPack.Clear();
+                p.OpenPackSelected.Clear();
                 p.OpenPackId = null;
             }
+        }
+
+        /// <summary>The open pack's current selection, sent on every click, so a
+        /// shop that times out mid-pick still adds what was picked (LeaveShop).
+        /// Ids not in the open pack are dropped.</summary>
+        private static void HandleSelectPackCards(GameState state, SelectPackCardsCommand cmd, List<GameEvent> events)
+        {
+            if (!TryShopGuard(state, cmd, events, out var player)) return;
+            if (player.OpenPack.Count == 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "you don't have a pack open"));
+                return;
+            }
+            player.OpenPackSelected.Clear();
+            foreach (int id in cmd.CardInstanceIds ?? new int[0])
+                if (player.OpenPack.Exists(c => c.InstanceId == id) && !player.OpenPackSelected.Contains(id))
+                    player.OpenPackSelected.Add(id);
         }
 
         // ---------------------------------------------------------------
@@ -1034,6 +1268,7 @@ namespace Game.Core.Server
 
             player.PacksBoughtThisVisit.Add(pack.Id);
             player.OpenPackId = pack.Id;
+            player.OpenPackSelected.Clear();
 
             var defs = new List<CardDefinition>();
             if (pack.FixedRarities != null)
@@ -1089,6 +1324,7 @@ namespace Game.Core.Server
 
             string packId = player.OpenPackId;
             player.OpenPack.Clear();
+            player.OpenPackSelected.Clear();
             player.OpenPackId = null;
             events.Add(new PackResolvedEvent(player.Id, packId, kept));
         }
@@ -1275,7 +1511,13 @@ namespace Game.Core.Server
         private static void DevGoTo(GameState state, SlotType target, List<GameEvent> events)
         {
             if (state.InDraft) DevSkipDraft(state, events);
-            if (state.CurrentSlotType == SlotType.Shop) LeaveShop(state);
+            if (state.AwaitingChoicesAfterCombat)
+            {
+                // Parked on a combat's choices: still give that combat its draws.
+                state.AwaitingChoicesAfterCombat = false;
+                StartNewEnergyBlock(state, events);
+            }
+            if (state.CurrentSlotType == SlotType.Shop) LeaveShop(state, events);
             if (state.CurrentSlotType == SlotType.Augment) LeaveAugmentPhase(state);
             state.NewTurnStartsUtc = null;
 
@@ -1616,12 +1858,18 @@ namespace Game.Core.Server
                 case SlotType.Combat:
                     CombatResolver.Resolve(state, events);
                     if (state.IsGameOver) return;       //stop end game
-                    StartNewEnergyBlock(state, events); // combat ends a block: refill + grow cap + draws
-                    AdvanceSlot(state, events);
-                    // Landed straight on a turn (not a shop/augment, which have
-                    // their own pause): hold it back for a beat.
-                    if (state.CurrentSlotType == SlotType.Action)
-                        state.NewTurnStartsUtc = DateTime.UtcNow.AddSeconds(NewTurnDelaySeconds);
+                    // Order: every combat ability resolves (inside CombatResolver),
+                    // then the choices it caused (the Trasher's trash...) are made,
+                    // and only then the block's draws (FinishCombatStep) — so a card
+                    // put back on top is drawn again right away. Park here until
+                    // the choices are done.
+                    ApplyContinuousEffects(state, events);   // trim anything the hand can't pay
+                    if (AnyHandChoiceOwed(state))
+                    {
+                        state.AwaitingChoicesAfterCombat = true;
+                        return;
+                    }
+                    FinishCombatStep(state, events);
                     break;
 
                 case SlotType.Event:
@@ -1802,6 +2050,7 @@ namespace Game.Core.Server
                 player.ShopRemovalsThisVisit = 0;
                 player.PacksBoughtThisVisit.Clear();   // the free pack is back
                 player.OpenPack.Clear();
+                player.OpenPackSelected.Clear();
                 player.OpenPackId = null;
                 GenerateShopOffers(state, player, events);
             }

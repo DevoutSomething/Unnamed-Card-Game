@@ -109,6 +109,11 @@ namespace Game.Client
             get
             {
                 if (_actingPlayerId.HasValue) return _actingPlayerId.Value;
+                // Hot-seat, combat waiting on a hand choice: show the player who has
+                // to make it (their hand is the one that matters right now).
+                if (_server.State.AwaitingChoicesAfterCombat)
+                    foreach (var p in _server.State.Players)
+                        if (p.HasPendingHandChoice) return p.Id;
                 int active = _server.State.ActivePlayerId;
                 return active >= 0 ? active : 0;
             }
@@ -206,6 +211,10 @@ namespace Game.Client
         private int _devStart;
 
         public bool DevToolsAvailable => DevPanelView.Enabled;
+
+        /// <summary>Every card in the game (for the dev panel's add-card list).</summary>
+        public IReadOnlyCollection<CardDefinition> AllCards =>
+            _db?.All ?? (IReadOnlyCollection<CardDefinition>)Array.Empty<CardDefinition>();
         public string DevStartLabel => DevStarts[_devStart].Label;
         public void CycleDevStart() => _devStart = (_devStart + 1) % DevStarts.Length;
 
@@ -239,7 +248,8 @@ namespace Game.Client
             TeardownNetworking();
             try
             {
-                _hostServer = new NetworkHostServer(port, playerName);
+                // The fingerprint turns away a guest on a different build (see NetProtocol).
+                _hostServer = new NetworkHostServer(port, playerName, NetProtocol.Fingerprint(_db.All));
             }
             catch (Exception e)
             {
@@ -268,7 +278,8 @@ namespace Game.Client
             TeardownNetworking();
             // Online, you play your "Player 1" pick; it rides along with the join.
             EnsureHeroesPicked();
-            _clientServer = new NetworkClientServer(host, joinPort, playerName, _selectedHeroIds[0]);
+            _clientServer = new NetworkClientServer(host, joinPort, playerName, _selectedHeroIds[0],
+                                                    NetProtocol.Fingerprint(_db.All));
             _clientServer.OnWelcomed += _ =>
                 _lobby.SetJoinStatus("Connected! Waiting for host to start the match...");
             _clientServer.OnMatchStarted += () =>
@@ -344,7 +355,9 @@ namespace Game.Client
             {
                 _board = new BoardView();
                 _board.Build(this, _db, _skins, laneCount: 5, slotsPerSide: 2);
+                _board.Animator.SetRedraw(RedrawNow);
             }
+            _board.Animator.Cancel();   // nothing from a previous match plays into this one
             if (_shop == null)
             {
                 _shop = new ShopView();
@@ -460,8 +473,18 @@ namespace Game.Client
         /// but hasn't started, so turn actions are held. Redraws so a hand card
         /// dragged out and dropped during the beat goes back into the hand.
         /// </summary>
+        /// <summary>The board is playing an event batch out (BoardAnimator): it
+        /// still shows the moment before, so turn actions wait until it's done.
+        /// (Clicks are already held; this catches the keyboard shortcuts.)</summary>
+        private bool Animating => _board?.Animator != null && _board.Animator.IsBusy;
+
         private bool RejectDuringNewTurnPause()
         {
+            if (Animating)
+            {
+                Redraw();   // held to the animation's end, which puts a dropped card back
+                return true;
+            }
             if (!_server.State.IsNewTurnPending()) return false;
             Redraw();
             _board.ShowMessage("Next turn is about to start...");
@@ -506,12 +529,37 @@ namespace Game.Client
             Redraw();
         }
 
+        /// <summary>A hand card clicked while a discard / put-back choice is owed.
+        /// Allowed any time (not just on your turn) — it's always your own hand.</summary>
+        public void ChooseHandCard(CardInstance card)
+        {
+            if (card == null || _server.State.IsGameOver) return;
+            _server.Submit(new ChooseHandCardCommand(ActingPlayerId, card.InstanceId));
+            Redraw();
+        }
+
+        /// <summary>A card clicked in the "search your deck" picker (tutor).</summary>
+        public void ChooseTutorCard(CardInstance card)
+        {
+            if (card == null || _server.State.IsGameOver) return;
+            _server.Submit(new ChooseTutorCardCommand(ActingPlayerId, card.InstanceId));
+            Redraw();
+        }
+
         /// <summary>A pack in the shop clicked: buy and open it for ShopViewerId.</summary>
         public void BuyPack(string packId)
         {
             if (_server.State.IsGameOver) return;
             _server.Submit(new BuyPackCommand(ShopViewerId, packId));
             Redraw();
+        }
+
+        /// <summary>A pack card selected/deselected: tell the server the whole
+        /// current selection, so a shop that times out still adds these.</summary>
+        public void SelectPackCards(int[] cardInstanceIds)
+        {
+            if (_server.State.IsGameOver) return;
+            _server.Submit(new SelectPackCardsCommand(ShopViewerId, cardInstanceIds));
         }
 
         /// <summary>The open pack's Add/Skip clicked: keep these cards (empty = skip).</summary>
@@ -607,22 +655,37 @@ namespace Game.Client
 
             if (_server == null || _server.State == null || _server.State.IsGameOver) return;
 
-            // The post-combat beat: count it down in the phase bar, then redraw
-            // once the turn is live so the board and End Phase wake up.
-            bool newTurnPending = _server.State.IsNewTurnPending();
-            if (newTurnPending) _board.TickNewTurnPause(_server.State);
-            else if (_newTurnPauseShown) Redraw();
-            _newTurnPauseShown = newTurnPending;
+            // While the board plays a batch out it's showing the past: no "next
+            // turn" countdown or YOUR TURN popup over a fight still on screen.
+            // Both pick up as normal the moment it finishes.
+            if (!Animating)
+            {
+                // The post-combat beat: count it down in the phase bar, then redraw
+                // once the turn is live so the board and End Phase wake up.
+                bool newTurnPending = _server.State.IsNewTurnPending();
+                if (newTurnPending) _board.TickNewTurnPause(_server.State);
+                else if (_newTurnPauseShown) Redraw();
+                _newTurnPauseShown = newTurnPending;
 
-            UpdateTurnPopup();
+                UpdateTurnPopup();
+            }
+
+            // Owed hand choices that ran out of time: ask the resolver to pick at
+            // random (a no-op until ITS clock agrees; online only the host's poll counts).
+            foreach (var p in _server.State.Players)
+                if (p.HasPendingHandChoice && p.HandChoiceDeadlineUtc.HasValue && DateTime.UtcNow >= p.HandChoiceDeadlineUtc.Value)
+                {
+                    _server.Submit(new ForceEndHandChoicesCommand());
+                    break;
+                }
 
             // A shop/augment still in its short post-combat pause: count it down
             // in the phase bar, then open the screen the moment the pause ends.
             var slotType = _server.State.CurrentSlotType;
             if ((slotType == SlotType.Shop || slotType == SlotType.Augment) && !_interludeShown)
             {
-                if (IsInterludeOpen(_server.State)) Redraw();
-                else _board.TickInterludePause(_server.State);
+                if (IsInterludeOpen(_server.State)) Redraw();   // held until any animation ends
+                else if (!Animating) _board.TickInterludePause(_server.State);
             }
 
             if (_server.State.CurrentSlotType == SlotType.Shop)
@@ -655,10 +718,14 @@ namespace Game.Client
             bool endPhasePressed = keyboard.spaceKey.wasPressedThisFrame;
             bool playFirstPressed = keyboard.pKey.wasPressedThisFrame;
             bool ripPressed = keyboard.rKey.wasPressedThisFrame;
+            bool keepPressed = keyboard.rightArrowKey.wasPressedThisFrame || keyboard.dKey.wasPressedThisFrame;
+            bool cutPressed = keyboard.leftArrowKey.wasPressedThisFrame || keyboard.aKey.wasPressedThisFrame;
 #else
             bool endPhasePressed = Input.GetKeyDown(KeyCode.Space);
             bool playFirstPressed = Input.GetKeyDown(KeyCode.P);
             bool ripPressed = Input.GetKeyDown(KeyCode.R);
+            bool keepPressed = Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D);
+            bool cutPressed = Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A);
 #endif
 
             // Typing in a text box (the dev panel's fields): Space/P are text, not shortcuts.
@@ -667,6 +734,14 @@ namespace Game.Client
 
             // A sealed pack on screen: Space / R rip it open (the instant fallback to swiping).
             if ((endPhasePressed || ripPressed) && _shop != null && _shop.RipIfWaiting()) return;
+
+            // The draft: → / D keep, ← / A cut (same as swiping the card).
+            if (_server.State.CurrentSlotType == SlotType.Draft && _draft != null)
+            {
+                if (keepPressed) _draft.TryKeep();
+                else if (cutPressed) _draft.TryCut();
+                return;
+            }
 
             if (endPhasePressed)
                 EndPhase();
@@ -736,9 +811,10 @@ namespace Game.Client
         // ---------------------------------------------------------------
 
         /// <summary>
-        /// Receives every event batch: surface rejections, then brute-force
-        /// redraw. Per-event handling (animations, sounds) replaces the redraw
-        /// later — the batch is already ordered correctly for that day.
+        /// Receives every event batch: surface rejections, then either hand the
+        /// batch to the BoardAnimator (attacks, deaths, draws, plays... — it plays
+        /// them out on the old board, redraws, then animates what arrived) or, for
+        /// anything with nothing to show, brute-force redraw straight away.
         /// </summary>
         private void HandleEvents(List<GameEvent> events)
         {
@@ -777,6 +853,13 @@ namespace Game.Client
                     $"COMBAT!  {deaths} guy(s) died  |  P0 hero took {p0Hit}  |  P1 hero took {p1Hit}");
             }
 
+            // Only while the board is what's on screen — not under an open shop/augment.
+            if (_board.Animator != null && !_interludeShown && BoardAnimator.IsWorthAnimating(events))
+            {
+                _board.Animator.Enqueue(events);   // shakes heroes itself, on the hit
+                return;
+            }
+
             Redraw();
 
             // A hero that actually took damage this batch jolts its health readout.
@@ -787,8 +870,22 @@ namespace Game.Client
                     _board.ShakeHero(dmg.PlayerId);
         }
 
+        /// <summary>Redraws every screen from state — or, while the board is
+        /// playing an animation, once it finishes (the animation is showing the
+        /// moment before, and a rebuild would cut it off).</summary>
         private void Redraw()
         {
+            if (Animating)
+            {
+                _board.Animator.RequestRedraw();
+                return;
+            }
+            RedrawNow();
+        }
+
+        private void RedrawNow()
+        {
+            if (_server?.State == null) return;
             _board.Redraw(_server.State, ActingPlayerId);
 
             // The shop/augment screens wait out GameState.InterludeOpensUtc, so the

@@ -86,6 +86,20 @@ namespace Game.Core.Packs
             LegendaryWeight = 5,
         };
 
+        public static readonly PackDefinition Legendary = new PackDefinition
+        {
+            Id = "legendary",
+            DisplayName = "Legendary Pack",
+            Description = "4 cards, Rare or better — Mythics and Legendaries live here.",
+            GoldCost = 350,
+            OncePerShopVisit = false,
+            CommonWeight = 0,
+            RareWeight = 25,
+            EpicWeight = 50,
+            MythicWeight = 18,
+            LegendaryWeight = 7,
+        };
+
         /// <summary>Local test matches only: free, unlimited, and always exactly
         /// one Rare, Epic, Mythic and Legendary (shuffled, so the hover tells
         /// still matter), from the placeholder "test" cards — for trying out
@@ -102,7 +116,7 @@ namespace Game.Core.Packs
             FixedRarities = new[] { Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary },
         };
 
-        static readonly List<PackDefinition> _all = new List<PackDefinition> { Free, Rare, Test };
+        static readonly List<PackDefinition> _all = new List<PackDefinition> { Free, Rare, Legendary, Test };
 
         public static IReadOnlyList<PackDefinition> All => _all;
 

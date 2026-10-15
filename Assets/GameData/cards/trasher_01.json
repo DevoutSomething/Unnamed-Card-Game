@@ -1,0 +1,26 @@
+{
+  "cardId": "trasher_01",
+  "type": "guy",
+  "displayName": "Trasher",
+  "energyCost": 6,
+  "goldCost": 150,
+  "description": "Whenever Trasher deals damage to a hero, that player puts a card from their hand on the bottom of their deck. Trasher gets +1/+1 for each card in the opponent's deck.",
+  "rarity": "Legendary",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 1,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "trash_bottom",
+      "x": 1
+    },
+    {
+      "id": "bulk",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 50
+}

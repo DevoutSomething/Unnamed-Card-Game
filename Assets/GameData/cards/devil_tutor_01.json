@@ -1,0 +1,16 @@
+{
+  "cardId": "devil_tutor_01",
+  "type": "spell",
+  "displayName": "Devil Tutor",
+  "energyCost": 2,
+  "goldCost": 60,
+  "description": "As an extra cost, lose 2 life. Search your deck for a card and put it into your hand, then shuffle your deck.",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": ["Colorless"],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "None",
+  "lifeCost": 2,
+  "tutorCount": 1
+}

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Game.Cards;
 using Game.Core.Heroes;
 using Game.Core.Lanes;
@@ -92,11 +93,6 @@ namespace Game.Client.View
         const float HeroPanelW = 150f;
         const float PortraitSize = 108f;
         const float HealthTextH = 40f;     // the red HP number at the bottom of the panel
-        const int MaxEnergyDots = 10;      // display ceiling; see BuildHeroPanel's energy row
-        const float EnergyDotSize = 12f;
-        static readonly Color EnergyAvailColor = new Color(0.35f, 0.68f, 1f);   // available now
-        static readonly Color EnergySpentColor = new Color(0.45f, 0.47f, 0.52f); // spent this turn
-        static readonly Color EnergyLockedColor = new Color(0.07f, 0.08f, 0.11f); // not yet unlocked
         static readonly Color HealthNumberColor = new Color(1f, 0.28f, 0.26f);
 
         GameController _controller;
@@ -138,6 +134,27 @@ namespace Game.Client.View
         GameState _lastState;
         int _lastViewerPlayerId;
         RectTransform _handRoot;
+
+        // For BoardAnimator: the CardView on screen for each instance id (board
+        // and hand kept apart, since a mid-drag redraw skips the hand), a layer
+        // above the board for flying cards / numbers, and a switch that holds
+        // clicks while an animation plays.
+        readonly Dictionary<int, RectTransform> _boardViews = new Dictionary<int, RectTransform>();
+        readonly Dictionary<int, RectTransform> _handViews = new Dictionary<int, RectTransform>();
+        RectTransform _fxLayer;
+        CanvasGroup _inputGroup;
+        BoardAnimator _animator;
+        public BoardAnimator Animator => _animator;
+
+        // The hand-choice prompt (discard / put on top / put on the bottom): the
+        // board dims, and a pulsing plate above the hand says exactly what to do.
+        GameObject _choiceDim;
+        GameObject _choicePlate;
+        GameObject _choiceOutline;
+        Text _choiceTitle;
+        Text _choiceDetail;
+        Text _choiceTimer;
+        Color _choiceColor;
         readonly List<int> _handOrder = new List<int>();   // CardInstance ids, the player's own drag-reorder preference
         bool _handDragInProgress;
         GameObject _gameOverOverlay;
@@ -176,6 +193,8 @@ namespace Game.Client.View
         const float DeckPileScale = 0.42f;
         class DeckPileRefs
         {
+            public RectTransform Root;
+            public RectTransform Top;   // where a card drawn or put back meets the stack
             public readonly List<Image> Layers = new List<Image>();
             public Text Count;
             public GameObject Empty;
@@ -243,8 +262,14 @@ namespace Game.Client.View
             BuildLaneTooltip(canvasGo.transform);
             BuildEventBanner(canvasGo.transform);
             BuildTurnPopup(canvasGo.transform);
+            BuildTutorPicker(canvasGo.transform);   // under the preview, so its cards still enlarge on hover
+            _fxLayer = AddRect(canvasGo.transform, "Fx", Vector2.zero, Vector2.one);   // flying cards, damage numbers
             _preview.Build(canvasGo.transform, _db, _skins);   // above the board, below game-over
             BuildGameOverOverlay(canvasGo.transform);          // last = drawn on top
+
+            _inputGroup = canvasGo.AddComponent<CanvasGroup>();
+            _animator = canvasGo.AddComponent<BoardAnimator>();
+            _animator.Init(this);
         }
 
         static void EnsureEventSystem()
@@ -483,6 +508,8 @@ namespace Game.Client.View
             backing.sizeDelta = new Vector2(0, h + 14);
             backing.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.03f);
 
+            BuildChoicePrompt(canvas, h);
+
             _handRoot = AddRect(canvas, "Hand", new Vector2(0.5f, 0), new Vector2(0.5f, 0));
             _handRoot.pivot = new Vector2(0.5f, 0);
             _handRoot.anchoredPosition = new Vector2(0, 10);
@@ -524,6 +551,175 @@ namespace Game.Client.View
             _endPhaseLabel.fontStyle = FontStyle.Bold;
         }
 
+        /// <summary>
+        /// The hand-choice prompt. A dim layer over the board (built before the
+        /// hand, so the hand stays bright above it — click-through, it's only a
+        /// spotlight) and a plate just above the hand: a big colour-coded title,
+        /// what happens to the card, how many are left, and that nothing else can
+        /// be done until you choose. Its outline pulses (TickAmbient).
+        /// </summary>
+        void BuildChoicePrompt(Transform canvas, float handH)
+        {
+            var dim = AddRect(canvas, "ChoiceDim", Vector2.zero, Vector2.one);
+            var dimImage = dim.gameObject.AddComponent<Image>();
+            dimImage.color = new Color(0f, 0f, 0f, 0.5f);
+            dimImage.raycastTarget = false;
+            _choiceDim = dim.gameObject;
+            _choiceDim.SetActive(false);
+
+            var plate = AddRect(canvas, "ChoicePrompt", new Vector2(0.5f, 0), new Vector2(0.5f, 0));
+            plate.pivot = new Vector2(0.5f, 0);
+            plate.anchoredPosition = new Vector2(0, handH + 34);
+            plate.sizeDelta = new Vector2(900, 106);
+            var plateImage = plate.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(plateImage, new Color(0.06f, 0.07f, 0.11f, 0.97f));
+            plateImage.raycastTarget = false;
+            _choiceOutline = AddOutline(plate, "Edge", 3f, Color.white, inset: 0f);
+
+            _choiceTitle = AddLabel(plate, "Title", new Vector2(0, 0.48f), new Vector2(1, 1), 30, TextAnchor.MiddleCenter);
+            _choiceTitle.fontStyle = FontStyle.Bold;
+            // The 15 s countdown, top-right of the plate (ticked in TickAmbient).
+            _choiceTimer = AddLabel(plate, "Timer", new Vector2(0.86f, 0.5f), new Vector2(0.99f, 1f), 26, TextAnchor.MiddleCenter);
+            _choiceTimer.fontStyle = FontStyle.Bold;
+
+            _choiceDetail = AddLabel(plate, "Detail", new Vector2(0.03f, 0.06f), new Vector2(0.97f, 0.5f), 17, TextAnchor.MiddleCenter);
+            _choiceDetail.color = TextBright;
+            _choiceDetail.horizontalOverflow = HorizontalWrapMode.Wrap;
+
+            _choicePlate = plate.gameObject;
+            _choicePlate.SetActive(false);
+        }
+
+        /// <summary>Shows/hides the prompt for what the viewer owes right now.</summary>
+        void RedrawChoicePrompt(Player player)
+        {
+            string kind = player.NextHandChoice;
+            bool on = kind != null;
+            _choiceDim.SetActive(on);
+            _choicePlate.SetActive(on);
+            if (!on) return;
+
+            int left = player.NextHandChoiceCount;
+            string cards = left == 1 ? "1 card" : $"{left} cards";
+            switch (kind)
+            {
+                case "discard":
+                    _choiceColor = AccentRed;
+                    _choiceTitle.text = "DISCARD A CARD";
+                    _choiceDetail.text = $"Click a card in your hand to discard it — it's gone for good.  ({cards} to go)";
+                    break;
+                case "top":
+                    _choiceColor = AccentGold;
+                    _choiceTitle.text = "PUT A CARD ON TOP OF YOUR DECK";
+                    _choiceDetail.text = $"Click a card in your hand — it becomes your very next draw.  ({cards} to go)";
+                    break;
+                default:
+                    _choiceColor = AccentBlue;
+                    _choiceTitle.text = "PUT A CARD ON THE BOTTOM OF YOUR DECK";
+                    _choiceDetail.text = $"Click a card in your hand — it goes under your whole deck.  ({cards} to go)";
+                    break;
+            }
+            _choiceDetail.text += "\n<color=#A0A8B8>You can't play cards or end your turn until you choose — " +
+                                  "when the timer runs out, a random card is chosen.</color>";
+            _choiceDetail.supportRichText = true;
+            _choiceTitle.color = _choiceColor;
+            SetOutlineColor(_choiceOutline, _choiceColor);
+        }
+
+        // ------------------------------------------------------------------
+        // Tutor picker ("search your deck for a card")
+        // ------------------------------------------------------------------
+
+        GameObject _tutorRoot;
+        RectTransform _tutorGrid;
+        Text _tutorTitle;
+        const float TutorCardScale = 0.55f;
+
+        /// <summary>A full-screen picker over the board: the viewer's deck as a
+        /// scrollable grid, click a card to take it. It blocks the board on purpose
+        /// — the choice has to be made before anything else (the resolver agrees).</summary>
+        void BuildTutorPicker(Transform canvas)
+        {
+            var root = AddRect(canvas, "TutorPicker", Vector2.zero, Vector2.one);
+            root.gameObject.AddComponent<Image>().color = new Color(0.02f, 0.03f, 0.05f, 0.9f);
+            _tutorRoot = root.gameObject;
+
+            _tutorTitle = AddLabel(root, "Title", new Vector2(0, 0.84f), new Vector2(1, 0.96f), 40, TextAnchor.MiddleCenter);
+            _tutorTitle.fontStyle = FontStyle.Bold;
+            _tutorTitle.color = AccentGold;
+            _tutorTitle.supportRichText = true;
+
+            var area = AddRect(root, "Area", new Vector2(0.06f, 0.06f), new Vector2(0.94f, 0.83f));
+            var areaImage = area.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(areaImage, new Color(1f, 1f, 1f, 0.04f));
+
+            var scrollGo = new GameObject("Scroll", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
+            var scrollRect = (RectTransform)scrollGo.transform;
+            scrollRect.SetParent(area, false);
+            scrollRect.anchorMin = Vector2.zero;
+            scrollRect.anchorMax = Vector2.one;
+            scrollRect.offsetMin = scrollRect.offsetMax = Vector2.zero;
+
+            var gridGo = new GameObject("Content", typeof(RectTransform), typeof(GridLayoutGroup), typeof(ContentSizeFitter));
+            _tutorGrid = (RectTransform)gridGo.transform;
+            _tutorGrid.SetParent(scrollRect, false);
+            _tutorGrid.anchorMin = new Vector2(0, 1);
+            _tutorGrid.anchorMax = new Vector2(1, 1);
+            _tutorGrid.pivot = new Vector2(0.5f, 1);
+            _tutorGrid.offsetMin = _tutorGrid.offsetMax = Vector2.zero;
+            var grid = gridGo.GetComponent<GridLayoutGroup>();
+            grid.cellSize = new Vector2(CardW * TutorCardScale, CardH * TutorCardScale);
+            grid.spacing = new Vector2(18, 18);
+            grid.padding = new RectOffset(20, 20, 20, 20);
+            grid.childAlignment = TextAnchor.UpperCenter;
+            gridGo.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var scroll = scrollGo.GetComponent<ScrollRect>();
+            scroll.content = _tutorGrid;
+            scroll.horizontal = false;
+
+            _tutorRoot.SetActive(false);
+        }
+
+        /// <summary>Shows the picker while the viewer owes tutor picks. The deck is
+        /// listed sorted by cost then name — never in draw order, which would give
+        /// away what's coming.</summary>
+        void RedrawTutorPicker(Player player)
+        {
+            bool on = player.PendingTutors > 0;
+            bool wasOn = _tutorRoot.activeSelf;
+            _tutorRoot.SetActive(on);
+            if (!on) return;
+
+            _tutorTitle.text = "SEARCH YOUR DECK\n<size=20><color=#C8CCD8>Pick a card to put into your hand — " +
+                               $"your deck is shuffled afterwards ({player.PendingTutors} to pick)</color></size>";
+            if (wasOn && _tutorGrid.childCount == player.Deck.Count) return;   // same deck: keep scroll position
+
+            ClearChildren(_tutorGrid);
+            foreach (var card in player.Deck
+                         .OrderBy(c => c.CurrentCost)
+                         .ThenBy(c => _db?.Get(c.DefinitionId)?.DisplayName ?? c.DefinitionId))
+            {
+                var cell = new GameObject("Card", typeof(RectTransform), typeof(Image), typeof(Button));
+                var rect = (RectTransform)cell.transform;
+                rect.SetParent(_tutorGrid, false);
+                UiSprites.MakeRounded(cell.GetComponent<Image>(), new Color(1f, 0.82f, 0.35f, 0.18f), 1.4f);
+                var picked = card;
+                cell.GetComponent<Button>().onClick.AddListener(() => _controller.ChooseTutorCard(picked));
+                _preview.Attach(cell, card);
+
+                var view = CardViewFactory.Spawn(card, rect, _db, _skins);
+                if (view != null) PlaceCardView(view, TutorCardScale * 0.95f);
+            }
+        }
+
+        /// <summary>The hand halo colour for a pending choice kind.</summary>
+        static Color ChoiceHaloColor(string kind) => kind switch
+        {
+            "discard" => new Color(1f, 0.35f, 0.30f, 0.85f),
+            "top" => new Color(1f, 0.80f, 0.30f, 0.85f),
+            _ => new Color(0.45f, 0.72f, 1f, 0.85f),
+        };
+
         /// <summary>The opponent's hand: an anchor along the top edge that
         /// RedrawOpponentHand fills with fanned card backs.</summary>
         void BuildOpponentHand(Transform canvas)
@@ -562,6 +758,7 @@ namespace Game.Client.View
             root.pivot = pivot;
             root.anchoredPosition = offset;
             root.sizeDelta = new Vector2(w + 8f, h + 40f);
+            refs.Root = root;
 
             // An outline slot that shows when the pile is empty.
             var empty = AddRect(root, "Empty", new Vector2(0, 0), new Vector2(0, 0));
@@ -573,6 +770,8 @@ namespace Game.Client.View
             emptyLabel.text = "EMPTY";
             emptyLabel.color = TextDim;
             refs.Empty = empty.gameObject;
+            refs.Top = AddRect(root, "TopPoint", new Vector2(0, 0), new Vector2(0, 0));
+            refs.Top.anchoredPosition = new Vector2(w * 0.5f + 5f, 26f + h * 0.5f + 5f);
 
             for (int i = 0; i < 4; i++)
             {
@@ -652,12 +851,46 @@ namespace Game.Client.View
 
             var countRect = (RectTransform)_opponentHandCount.transform;
             countRect.anchoredPosition = new Vector2(Mathf.Max(80f, mid * step + w * 0.5f + 14f), -(PhaseBarH + 8f));
-            _opponentHandCount.text = n == 1 ? "1 CARD" : $"{n} CARDS";
+            string choosing = opponent.NextHandChoice switch
+            {
+                "discard" => "  ·  CHOOSING A DISCARD...",
+                "top" => "  ·  CHOOSING A CARD FOR THEIR DECK TOP...",
+                "bottom" => "  ·  CHOOSING A CARD FOR THEIR DECK BOTTOM...",
+                _ => opponent.PendingTutors > 0 ? "  ·  SEARCHING THEIR DECK..." : "",
+            };
+            _opponentHandCount.text = (n == 1 ? "1 CARD" : $"{n} CARDS") + choosing;
+            _opponentHandCount.color = choosing.Length > 0 ? AccentGold : TextDim;
+            ((RectTransform)_opponentHandCount.transform).sizeDelta = new Vector2(choosing.Length > 0 ? 560 : 120, 24);
         }
 
         /// <summary>Per frame: the End Phase glow breathes while it's live.</summary>
         public void TickAmbient()
         {
+            // The hand-choice plate's outline pulses so it can't be missed.
+            if (_choicePlate != null && _choicePlate.activeSelf)
+            {
+                var edge = _choiceColor;
+                edge.a = 0.55f + 0.45f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4f));
+                SetOutlineColor(_choiceOutline, edge);
+
+                // The countdown: red for the last 5 seconds.
+                var deadline = _lastState?.Players[_lastViewerPlayerId].HandChoiceDeadlineUtc;
+                if (deadline.HasValue)
+                {
+                    double left = System.Math.Max(0, (deadline.Value - System.DateTime.UtcNow).TotalSeconds);
+                    _choiceTimer.text = $"{System.Math.Ceiling(left):0}s";
+                    _choiceTimer.color = left <= 5 ? AccentRed : TextBright;
+                }
+                else _choiceTimer.text = "";
+            }
+
+            // Combat parked on a post-combat choice: keep the phase bar's countdown live.
+            if (_lastState != null && _lastState.AwaitingChoicesAfterCombat)
+            {
+                string waiting = CombatChoiceText(_lastState);
+                if (waiting != null) _phaseLabel.text = waiting;
+            }
+
             if (_endPhaseGlow == null) return;
             _endPhaseGlow.enabled = _endPhaseLive;
             if (!_endPhaseLive) return;
@@ -792,6 +1025,7 @@ namespace Game.Client.View
         /// otherwise still be sitting behind the lobby screen.</summary>
         public void SetVisible(bool visible)
         {
+            if (!visible) _animator.Cancel();   // before the canvas (and its coroutines) switch off
             _canvasRoot.SetActive(visible);
             if (!visible)
             {
@@ -836,6 +1070,7 @@ namespace Game.Client.View
             Color yourTint = viewerActive ? YourSideActiveColor : YourSideColor;
             Color opponentTint = opponentActive ? OpponentSideActiveColor : OpponentSideColor;
 
+            _boardViews.Clear();
             for (int lane = 0; lane < state.Lanes.Length; lane++)
             {
                 RedrawSublane(state.Lanes[lane].SublaneOf(viewerPlayerId), lane, screenRow: 0, yourTint);
@@ -844,6 +1079,7 @@ namespace Game.Client.View
 
             RedrawLaneBanners(state);
             RedrawHand(state, viewerPlayerId);
+            RedrawTutorPicker(state.Players[viewerPlayerId]);
             RedrawLabels(state, viewerPlayerId, viewerActive, opponentActive);
             RedrawGameOver(state, viewerPlayerId);
 
@@ -1098,6 +1334,7 @@ namespace Game.Client.View
                 var view = CardViewFactory.Spawn(card, cardHolder, _db, _skins);
                 if (view == null) continue;
                 PlaceCardView(view, SlotScale);
+                _boardViews[card.InstanceId] = (RectTransform)view.transform;
             }
         }
 
@@ -1128,6 +1365,7 @@ namespace Game.Client.View
             if (_handDragInProgress) return;
 
             ClearChildren(_handRoot);
+            _handViews.Clear();
             var player = state.Players[viewerPlayerId];
 
             bool spellTurn = state.CurrentSlotType == SlotType.Action
@@ -1139,6 +1377,12 @@ namespace Game.Client.View
 
             var hand = OrderedHand(player.cardsInHand);
             float cardW = CardW * HandScale + 8, cardH = CardH * HandScale + 8;
+
+            // Owing a hand choice (Trasher's trash, Discard...): clicking a hand card
+            // makes the choice instead of inspecting it, and the whole hand is
+            // ringed red (discard) or gold (put on top of the deck).
+            bool choosing = player.HasPendingHandChoice;
+            RedrawChoicePrompt(player);
 
             // A held fan, built around the hand cap (CommandResolver.MaxHandSize
             // = 9): every card overlaps the last by the same amount, so the fan
@@ -1180,15 +1424,23 @@ namespace Game.Client.View
                 tilt.localRotation = Quaternion.Euler(0f, 0f, -off * HandFanDegrees);
                 tilt.anchoredPosition = new Vector2(0f, -off * off * HandFanDrop);
 
-                if (playableNow && affordable)
+                if (choosing || (playableNow && affordable))
                 {
-                    // A blue halo on what you can play right now (Arena's glow).
+                    // A blue halo on what you can play right now (Arena's glow); red /
+                    // gold on every card while a discard / put-back choice is owed.
                     var halo = AddRect(tilt, "Halo", Vector2.zero, Vector2.one);
                     halo.offsetMin = new Vector2(-5f, -5f);
                     halo.offsetMax = new Vector2(5f, 5f);
                     var haloImage = halo.gameObject.AddComponent<Image>();
-                    UiSprites.MakeRounded(haloImage, new Color(0.40f, 0.78f, 1f, 0.75f), 1.3f);
+                    var haloColor = !choosing ? new Color(0.40f, 0.78f, 1f, 0.75f)
+                                  : ChoiceHaloColor(player.NextHandChoice);
+                    UiSprites.MakeRounded(haloImage, haloColor, 1.3f);
                     haloImage.raycastTarget = false;
+                }
+                if (choosing)
+                {
+                    var chosen = card;
+                    wrapper.AddComponent<Button>().onClick.AddListener(() => _controller.ChooseHandCard(chosen));
                 }
 
                 var drag = wrapper.GetComponent<DraggableHandCard>();
@@ -1199,7 +1451,7 @@ namespace Game.Client.View
                 // knows the definition, so the drag doesn't have to look it up.
                 drag.IsSpell = isSpell;
 
-                _preview.Attach(wrapper, card, inspectOnClick: true);
+                _preview.Attach(wrapper, card, inspectOnClick: !choosing);   // choosing: the click picks it
 
                 var view = CardViewFactory.Spawn(card, tilt, _db, _skins);
                 if (view != null)
@@ -1207,6 +1459,7 @@ namespace Game.Client.View
                     PlaceCardView(view, HandScale);
                     var group = view.gameObject.AddComponent<CanvasGroup>();
                     group.alpha = playableNow && affordable ? 1f : 0.55f;
+                    _handViews[card.InstanceId] = (RectTransform)view.transform;
                 }
             }
         }
@@ -1303,6 +1556,7 @@ namespace Game.Client.View
             else
             {
                 _phaseLabel.text = InterludePauseText(state)
+                                   ?? CombatChoiceText(state)
                                    ?? NewTurnPauseText(state)
                                    ?? state.CurrentSlotType.ToString().ToUpperInvariant() + "...";
                 _phaseBarImage.color = PhaseNeutralColor;
@@ -1381,6 +1635,22 @@ namespace Game.Client.View
             if (text != null) _phaseLabel.text = text;
         }
 
+        /// <summary>"COMBAT OVER — WAITING FOR P2 TO CHOOSE (12s)" while the rotation
+        /// is parked on a post-combat hand choice; null otherwise.</summary>
+        static string CombatChoiceText(GameState state)
+        {
+            if (!state.AwaitingChoicesAfterCombat) return null;
+            foreach (var p in state.Players)
+            {
+                if (!p.HasPendingHandChoice) continue;
+                string left = p.HandChoiceDeadlineUtc.HasValue
+                    ? $" ({System.Math.Ceiling(System.Math.Max(0, (p.HandChoiceDeadlineUtc.Value - System.DateTime.UtcNow).TotalSeconds)):0}s)"
+                    : "";
+                return $"COMBAT OVER  —  WAITING FOR P{p.Id + 1} TO CHOOSE{left}";
+            }
+            return "COMBAT OVER";
+        }
+
         /// <summary>"COMBAT OVER — NEXT TURN IN 2" while GameState.NewTurnStartsUtc
         /// is still ahead; null otherwise.</summary>
         static string NewTurnPauseText(GameState state)
@@ -1393,9 +1663,12 @@ namespace Game.Client.View
         /// <summary>Pops a big "YOUR TURN" (or, hot-seat, "PLAYER 2'S TURN") in
         /// the middle of the board; it fades by itself (see TickTurnPopup) and
         /// never blocks clicks.</summary>
-        public void ShowTurnPopup(string text)
+        public void ShowTurnPopup(string text) => ShowTurnPopup(text, AccentGreen);
+
+        public void ShowTurnPopup(string text, Color color)
         {
             _turnPopupLabel.text = text;
+            _turnPopupLabel.color = color;
             _turnPopupGroup.alpha = 1f;
             _turnPopup.SetActive(true);
             _turnPopupShownAt = Time.unscaledTime;
@@ -1447,6 +1720,158 @@ namespace Game.Client.View
         }
 
         // ------------------------------------------------------------------
+        // Animation hooks (used by BoardAnimator — positions, views, fx spawns)
+        // ------------------------------------------------------------------
+
+        public int ViewerId => _lastViewerPlayerId;
+        public const float HandCardScale = HandScale;
+        public const float BoardCardScale = SlotScale;
+        public const float OpponentBackScale = OpponentHandScale;
+        public const float DeckBackScale = DeckPileScale;
+
+        int PanelOf(int playerId) => playerId == _lastViewerPlayerId ? 0 : 1;
+
+        /// <summary>The CardView on screen for this instance (board or your hand), or null.</summary>
+        public RectTransform FindCardView(int instanceId)
+        {
+            if (_boardViews.TryGetValue(instanceId, out var rect) && rect != null) return rect;
+            if (_handViews.TryGetValue(instanceId, out rect) && rect != null) return rect;
+            return null;
+        }
+
+        public bool IsInHandView(int instanceId) => _handViews.TryGetValue(instanceId, out var rect) && rect != null;
+
+        public Vector3 HeroPoint(int playerId) => _heroPanels[PanelOf(playerId)].Portrait.position;
+        public Vector3 DeckPoint(int playerId) => _deckPiles[PanelOf(playerId)].Top.position;
+        public RectTransform DeckPile(int playerId) => _deckPiles[PanelOf(playerId)].Root;
+
+        /// <summary>Middle of a player's hand: your fan at the bottom, or the
+        /// opponent's backs along the top.</summary>
+        public Vector3 HandPoint(int playerId)
+        {
+            if (PanelOf(playerId) == 0) return _handRoot.TransformPoint(_handRoot.rect.center);
+            var backs = OpponentHandBacks();
+            return backs.Count > 0 ? backs[backs.Count / 2].position : _opponentHandRoot.position;
+        }
+
+        public Vector3 LanePoint(int lane) =>
+            lane >= 0 && lane < _laneBanners.Length ? _laneBanners[lane].rectTransform.position : _canvasRect.position;
+
+        /// <summary>A point on screen by fraction (0,0 bottom-left .. 1,1 top-right).</summary>
+        public Vector3 ScreenPoint(Vector2 fraction) =>
+            _canvasRect.TransformPoint(_canvasRect.rect.min + Vector2.Scale(_canvasRect.rect.size, fraction));
+
+        /// <summary>The opponent's card backs as laid out by the last redraw, left to right.</summary>
+        public List<RectTransform> OpponentHandBacks()
+        {
+            var backs = new List<RectTransform>();
+            for (int i = 0; i < _opponentHandRoot.childCount; i++)
+            {
+                var child = (RectTransform)_opponentHandRoot.GetChild(i);
+                if (child.gameObject.activeSelf) backs.Add(child);   // inactive = cleared, awaiting Destroy
+            }
+            return backs;
+        }
+
+        /// <summary>Lifts a card's view out of the board/hand onto the fx layer
+        /// (same spot on screen), so the next redraw can't destroy it mid-animation.
+        /// The caller owns it from here and destroys it.</summary>
+        public RectTransform StealCardView(int instanceId)
+        {
+            var rect = FindCardView(instanceId);
+            if (rect == null) return null;
+            _boardViews.Remove(instanceId);
+            _handViews.Remove(instanceId);
+            rect.SetParent(_fxLayer, true);
+            var group = rect.GetComponent<CanvasGroup>();
+            if (group == null) group = rect.gameObject.AddComponent<CanvasGroup>();
+            group.alpha = 1f;
+            group.blocksRaycasts = false;
+            return rect;
+        }
+
+        /// <summary>A face-up copy of a card (by definition) on the fx layer — e.g. the
+        /// opponent's spell, shown as it's cast.</summary>
+        public RectTransform SpawnFxCard(string definitionId, int ownerId, Vector3 worldPos, float scale)
+        {
+            var def = _db?.Get(definitionId);
+            if (def == null) return null;
+            var inst = new CardInstance
+            {
+                InstanceId = -1, DefinitionId = definitionId, OwnerId = ownerId, CurrentCost = def.EnergyCost,
+            };
+            if (def is GuyCardDefinition guy)
+            {
+                inst.CurrentAttack = guy.BaseAttack;
+                inst.CurrentHealth = inst.MaxHealth = guy.BaseHealth;
+            }
+            var view = CardViewFactory.Spawn(inst, _fxLayer, _db, _skins);
+            if (view == null) return null;
+            PlaceCardView(view, scale);
+            var rect = (RectTransform)view.transform;
+            rect.position = worldPos;
+            view.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+            return rect;
+        }
+
+        /// <summary>A loose card back on the fx layer (a card flying to or from a deck / the opponent's hand).</summary>
+        public RectTransform SpawnFxBack(Vector3 worldPos, float scale)
+        {
+            var rect = AddRect(_fxLayer, "FlyingBack", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+            rect.sizeDelta = new Vector2(CardW, CardH);
+            rect.localScale = new Vector3(scale, scale, 1f);
+            rect.position = worldPos;
+            var image = rect.gameObject.AddComponent<Image>();
+            image.sprite = UiSprites.CardBack;
+            image.color = image.sprite != null ? Color.white : new Color(0.12f, 0.14f, 0.24f);
+            image.raycastTarget = false;
+            rect.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+            return rect;
+        }
+
+        /// <summary>A bold outlined number/word on the fx layer ("-3", "+2", "+5g").</summary>
+        public Text SpawnFxText(string text, Color color, int size, Vector3 worldPos)
+        {
+            var label = AddLabel(_fxLayer, "FxText", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), size, TextAnchor.MiddleCenter);
+            var rect = (RectTransform)label.transform;
+            rect.sizeDelta = new Vector2(220f, 60f);
+            rect.position = worldPos;
+            label.text = text;
+            label.color = color;
+            label.fontStyle = FontStyle.Bold;
+            var outline = label.gameObject.AddComponent<Outline>();
+            outline.effectColor = new Color(0f, 0f, 0f, 0.9f);
+            outline.effectDistance = new Vector2(2f, -2f);
+            return label;
+        }
+
+        /// <summary>A rounded colour wash over a card view (hit flash), invisible until faded up.</summary>
+        public Image AddFlash(RectTransform view, Color color)
+        {
+            var rect = AddRect(view, "Flash", Vector2.zero, Vector2.one);
+            var image = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(image, color);
+            image.raycastTarget = false;
+            return image;
+        }
+
+        /// <summary>Lays the hand out now (not at end of frame), so positions read right after a redraw are final.</summary>
+        public void SettleLayout()
+        {
+            Canvas.ForceUpdateCanvases();
+            LayoutRebuilder.ForceRebuildLayoutImmediate(_handRoot);
+        }
+
+        /// <summary>Holds every click and hover on the board while an animation plays.</summary>
+        public void SetInputBlocked(bool blocked)
+        {
+            if (_inputGroup != null) _inputGroup.blocksRaycasts = !blocked;
+            if (blocked) _preview.Hide();
+        }
+
+        public void ClearFx() => ClearChildren(_fxLayer);
+
+        // ------------------------------------------------------------------
         // Hero corner panels
         // ------------------------------------------------------------------
 
@@ -1457,9 +1882,8 @@ namespace Game.Client.View
             public Text HeroName;
             public Text HealthText;
             public Text GoldText;
-            public RectTransform EnergyRow;
             public Text EnergyText;
-            public readonly List<Image> EnergyDots = new List<Image>();
+            public RectTransform Portrait;
             public HeroDropTarget DropTarget;
             public GameObject Highlight;
             public UiShaker HealthShaker;
@@ -1470,8 +1894,8 @@ namespace Game.Client.View
 
         /// <summary>
         /// Builds one corner readout: player name, portrait (which is also the
-        /// spell drop target for aiming at this hero), hero name, energy dots and
-        /// text, gold, and the health total in red.
+        /// spell drop target for aiming at this hero), hero name, energy, gold,
+        /// and the health total in red.
         /// Stacked top-to-bottom by a VerticalLayoutGroup so the pieces keep
         /// their order whichever corner the panel is pinned to.
         /// </summary>
@@ -1482,7 +1906,7 @@ namespace Game.Client.View
             var root = AddRect(canvas, name, anchor, anchor);
             root.pivot = pivot;
             root.anchoredPosition = offset;
-            root.sizeDelta = new Vector2(HeroPanelW, 241f + HealthTextH);
+            root.sizeDelta = new Vector2(HeroPanelW, 224f + HealthTextH);
 
             var col = root.gameObject.AddComponent<VerticalLayoutGroup>();
             col.childAlignment = TextAnchor.UpperCenter;
@@ -1500,6 +1924,7 @@ namespace Game.Client.View
             AddLayoutHeight(portraitRow, PortraitSize);
             var portrait = AddRect(portraitRow, "Portrait", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
             portrait.sizeDelta = new Vector2(PortraitSize, PortraitSize);
+            refs.Portrait = portrait;
             var pImg = portrait.gameObject.AddComponent<Image>();
             pImg.sprite = HeroSprite();
             pImg.preserveAspect = true;
@@ -1511,19 +1936,7 @@ namespace Game.Client.View
             // 3. hero name
             refs.HeroName = AddPanelLabel(root, "HeroName", 15, FontStyle.Normal, TextDim, 20f);
 
-            // 4. energy dots (blue = available, grey = spent, black = locked); rebuilt on refresh
-            var energyRow = AddRect(root, "Energy", Vector2.zero, Vector2.one);
-            AddLayoutHeight(energyRow, EnergyDotSize + 2f);
-            var dots = energyRow.gameObject.AddComponent<HorizontalLayoutGroup>();
-            dots.childAlignment = TextAnchor.MiddleCenter;
-            dots.spacing = 3f;
-            dots.childControlWidth = false;
-            dots.childControlHeight = false;
-            dots.childForceExpandWidth = false;
-            dots.childForceExpandHeight = false;
-            refs.EnergyRow = energyRow;
-
-            // 4b. the same energy as text under the bar, so the exact count reads at a glance
+            // 4. energy as text
             refs.EnergyText = AddPanelLabel(root, "EnergyText", 15, FontStyle.Bold, AccentBlue, 20f);
 
             // 5. gold
@@ -1554,35 +1967,6 @@ namespace Game.Client.View
             refs.HealthText.text = $"{p.Health}/{p.MaxHealth}";
             refs.EnergyText.text = $"Energy {p.CurrentEnergy}/{p.EnergyPerTurn}";
             refs.GoldText.text = $"Gold {p.Gold}";
-
-            RefreshEnergyDots(refs, p);
-        }
-
-        void RefreshEnergyDots(HeroPanelRefs refs, Player p)
-        {
-            int available = Mathf.Max(0, p.CurrentEnergy);
-            int unlocked = Mathf.Max(available, p.EnergyPerTurn);
-            int total = Mathf.Max(MaxEnergyDots, unlocked);
-
-            while (refs.EnergyDots.Count < total)
-            {
-                var dot = AddRect(refs.EnergyRow, "Dot", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-                dot.sizeDelta = new Vector2(EnergyDotSize, EnergyDotSize);
-                var img = dot.gameObject.AddComponent<Image>();
-                img.raycastTarget = false;
-                refs.EnergyDots.Add(img);
-            }
-
-            for (int i = 0; i < refs.EnergyDots.Count; i++)
-            {
-                bool beyond = i >= total;
-                refs.EnergyDots[i].gameObject.SetActive(!beyond);
-                if (beyond) continue;
-                refs.EnergyDots[i].color =
-                    i < available ? EnergyAvailColor :
-                    i < unlocked ? EnergySpentColor :
-                    EnergyLockedColor;
-            }
         }
 
         /// <summary>Jolt a player's health readout — called when they take damage.</summary>

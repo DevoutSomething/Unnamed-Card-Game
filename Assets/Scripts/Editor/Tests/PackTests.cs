@@ -265,15 +265,20 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void ShopTimeout_DiscardsAnOpenPack_AndANewShopResetsTheFreePack()
+        public void ShopTimeout_SubmitsTheOpenPacksSelection_AndANewShopResetsTheFreePack()
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
             Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            var picked = new[] { p0.OpenPack[1].InstanceId, p0.OpenPack[3].InstanceId };
+            AssertNoRejections(Submit(state, new SelectPackCardsCommand(0, picked)));
+            int deckBefore = p0.Deck.Count;
 
             state.ShopDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
             Submit(state, new ForceEndShopCommand());
-            Assert.AreEqual(0, p0.OpenPack.Count, "unpicked pack is skipped");
+            Assert.AreEqual(0, p0.OpenPack.Count, "the pack is closed");
+            Assert.AreEqual(deckBefore + 2, p0.Deck.Count, "the two selected cards were added");
+            Assert.IsTrue(picked.All(id => p0.Deck.Any(c => c.InstanceId == id)));
 
             // Walk to the next shop: the free pack is available again.
             while (state.CurrentSlotType != SlotType.Shop)
@@ -282,6 +287,66 @@ namespace Game.Core.Tests
                 Submit(state, new EndPhaseCommand(state.ActivePlayerId));
             }
             AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id)));
+        }
+
+        /// No card assets needed: a hand-made open pack on the vanilla test decks.
+        private static GameState VanillaShopWithOpenPack(out Player p0, out CardInstance[] pack)
+        {
+            var state = new GameState(5);
+            Submit(state, new StartGameCommand(5));
+            state.RotationIndex = System.Array.IndexOf(Rotation.InterludeCycle, SlotType.Shop);
+            while (state.CurrentSlotType != SlotType.Shop)
+                Submit(state, new EndPhaseCommand(state.ActivePlayerId));
+            p0 = state.Players[0];
+            pack = new CardInstance[4];
+            for (int i = 0; i < 4; i++)
+            {
+                pack[i] = new CardInstance { InstanceId = state.NextCardInstanceId++, DefinitionId = "vanilla_1", OwnerId = 0,
+                                             CurrentAttack = 1, CurrentHealth = 1, MaxHealth = 1 };
+                p0.OpenPack.Add(pack[i]);
+            }
+            p0.OpenPackId = PackCatalog.Free.Id;
+            return state;
+        }
+
+        [Test]
+        public void ShopTimeout_WithCardsSelected_AddsExactlyThose()
+        {
+            var state = VanillaShopWithOpenPack(out var p0, out var pack);
+            int deckBefore = p0.Deck.Count;
+            AssertNoRejections(Submit(state, new SelectPackCardsCommand(0, new[] { pack[0].InstanceId, pack[2].InstanceId, 999999 })));
+            CollectionAssert.AreEquivalent(new[] { pack[0].InstanceId, pack[2].InstanceId }, p0.OpenPackSelected,
+                "ids not in the pack are dropped");
+
+            state.ShopDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
+            var events = Submit(state, new ForceEndShopCommand());
+            Assert.AreEqual(deckBefore + 2, p0.Deck.Count);
+            Assert.IsTrue(p0.Deck.Contains(pack[0]) && p0.Deck.Contains(pack[2]));
+            Assert.IsFalse(p0.Deck.Contains(pack[1]) || p0.Deck.Contains(pack[3]), "unselected ones are discarded");
+            Assert.AreEqual(2, events.OfType<PackResolvedEvent>().Single().KeptCount);
+            Assert.AreEqual(0, p0.OpenPackSelected.Count);
+        }
+
+        [Test]
+        public void ShopTimeout_WithNothingSelected_AddsNothing()
+        {
+            var state = VanillaShopWithOpenPack(out var p0, out _);
+            int deckBefore = p0.Deck.Count;
+            state.ShopDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
+            Submit(state, new ForceEndShopCommand());
+            Assert.AreEqual(deckBefore, p0.Deck.Count);
+            Assert.AreEqual(0, p0.OpenPack.Count);
+        }
+
+        [Test]
+        public void Selecting_ReplacesTheWholeSelection_AndDeselectingWorks()
+        {
+            var state = VanillaShopWithOpenPack(out var p0, out var pack);
+            Submit(state, new SelectPackCardsCommand(0, new[] { pack[0].InstanceId, pack[1].InstanceId }));
+            Submit(state, new SelectPackCardsCommand(0, new[] { pack[1].InstanceId }));   // deselected pack[0]
+            CollectionAssert.AreEquivalent(new[] { pack[1].InstanceId }, p0.OpenPackSelected);
+            Submit(state, new SelectPackCardsCommand(0, new int[0]));
+            Assert.AreEqual(0, p0.OpenPackSelected.Count);
         }
     }
 }

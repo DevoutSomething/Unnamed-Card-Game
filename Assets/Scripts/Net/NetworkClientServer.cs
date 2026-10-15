@@ -32,6 +32,7 @@ namespace Game.Net
 
         private readonly string _playerName;
         private readonly string _heroId;
+        private readonly string _fingerprint;
         private readonly Thread _connectThread;
         private NetChannel _channel;
         private bool _matchStarted;
@@ -40,10 +41,14 @@ namespace Game.Net
 
         /// <param name="heroId">The hero picked in this player's lobby; sent to the
         /// host with the join request so the match is built with it.</param>
-        public NetworkClientServer(string address, int port, string playerName, string heroId = null)
+        /// <param name="fingerprint">NetProtocol.Fingerprint of this build; the
+        /// host refuses the join if it doesn't match its own.</param>
+        public NetworkClientServer(string address, int port, string playerName, string heroId = null,
+                                   string fingerprint = null)
         {
             _playerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName;
             _heroId = heroId;
+            _fingerprint = fingerprint;
             _connectThread = new Thread(() => ConnectAndHandshake(address, port))
                 { IsBackground = true, Name = "NetworkClientServer-Connect" };
             _connectThread.Start();
@@ -60,7 +65,7 @@ namespace Game.Net
                 _channel = new NetChannel(tcp);
                 _channel.OnMessage += HandleMessage;
                 _channel.OnDisconnected += reason => _pendingDisconnectReason = _pendingDisconnectReason ?? reason;
-                _channel.Send(new JoinRequestMessage { PlayerName = _playerName, HeroId = _heroId });
+                _channel.Send(new JoinRequestMessage { PlayerName = _playerName, HeroId = _heroId, Fingerprint = _fingerprint });
             }
             catch (Exception e)
             {

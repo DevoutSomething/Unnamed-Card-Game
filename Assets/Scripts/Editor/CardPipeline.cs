@@ -105,6 +105,8 @@ namespace Game.Cards.EditorTools {
             public int buffAttack;
             public int buffHealth;
             public int drawCount;
+            public int tutorCount;
+            public int lifeCost;
             public string grantAbilityId = "";
             public int grantAbilityX = 1;
         }
@@ -274,6 +276,8 @@ namespace Game.Cards.EditorTools {
                 spell.BuffAttack = dto.buffAttack;
                 spell.BuffHealth = dto.buffHealth;
                 spell.DrawCount = dto.drawCount;
+                spell.TutorCount = dto.tutorCount;
+                spell.LifeCost = dto.lifeCost;
                 spell.GrantAbilityId = dto.grantAbilityId;
                 spell.GrantAbilityX = dto.grantAbilityX;
             }
@@ -411,6 +415,8 @@ namespace Game.Cards.EditorTools {
                     dto.buffAttack = spell.BuffAttack;
                     dto.buffHealth = spell.BuffHealth;
                     dto.drawCount = spell.DrawCount;
+                    dto.tutorCount = spell.TutorCount;
+                    dto.lifeCost = spell.LifeCost;
                     dto.grantAbilityId = spell.GrantAbilityId;
                     dto.grantAbilityX = spell.GrantAbilityX;
                 }

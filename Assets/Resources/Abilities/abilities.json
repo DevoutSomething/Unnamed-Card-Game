@@ -250,6 +250,46 @@
       "cardId": "clutter_01",
       "costPerX": 1.0,
       "flatCost": 0.5
+    },
+    {
+      "abilityId": "trash_top",
+      "displayName": "Trash (Top)",
+      "description": "Whenever this deals damage to the enemy hero, they put {X} card(s) from their hand on top of their deck.",
+      "trigger": "OnDamageHero",
+      "effect": "ForceTopDeck",
+      "target": "EnemyPlayer",
+      "costPerX": 1.0,
+      "flatCost": 0.5
+    },
+    {
+      "abilityId": "trash_bottom",
+      "displayName": "Trash (Bottom)",
+      "description": "Whenever this deals damage to the enemy hero, they put {X} card(s) from their hand on the bottom of their deck.",
+      "trigger": "OnDamageHero",
+      "effect": "ForceBottomDeck",
+      "target": "EnemyPlayer",
+      "costPerX": 1.25,
+      "flatCost": 0.5
+    },
+    {
+      "abilityId": "bulk",
+      "displayName": "Bulk",
+      "description": "Gets +{X}/+{X} for each card in the enemy's deck.",
+      "trigger": "Passive",
+      "effect": "StatsPerEnemyDeckCard",
+      "target": "Self",
+      "costPerX": 3.0,
+      "flatCost": 0.5
+    },
+    {
+      "abilityId": "discard",
+      "displayName": "Discard",
+      "description": "When played, the enemy discards {X} card(s) of their choice.",
+      "trigger": "OnPlay",
+      "effect": "ForceDiscard",
+      "target": "EnemyPlayer",
+      "costPerX": 1.5,
+      "flatCost": 0.25
     }
   ]
 }

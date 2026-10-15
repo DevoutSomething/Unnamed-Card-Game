@@ -81,8 +81,11 @@ namespace Game.Core.Server
                     card, AbilityTrigger.StartOfCombat, AbilityEffect.DealDamage, AbilityTarget.EnemyPlayer);
                 if (heroDamage > 0)
                 {
-                    MutationHelper.DealCombatDamageToPlayer(
-                        state.Players[1 - card.OwnerId], heroDamage, events);
+                    var victim = state.Players[1 - card.OwnerId];
+                    int before = victim.Health;
+                    MutationHelper.DealCombatDamageToPlayer(victim, heroDamage, events);
+                    if (victim.Health < before)
+                        MutationHelper.QueueHandChoices(state, card, AbilityTrigger.OnDamageHero, events);
                 }
             }
         }
@@ -140,8 +143,8 @@ namespace Game.Core.Server
             List<GameEvent> events)
         {
             // Front swings are simultaneous: both fire even if the first one kills.
-            if (p1Front != null) ResolveAttack(state, p1Front, lane.P2, events);
-            if (p2Front != null) ResolveAttack(state, p2Front, lane.P1, events);
+            if (p1Front != null) ResolveAttack(state, lane.Position, p1Front, lane.P2, events);
+            if (p2Front != null) ResolveAttack(state, lane.Position, p2Front, lane.P1, events);
         }
 
         private static void ResolveBackPhase(
@@ -151,8 +154,8 @@ namespace Game.Core.Server
             CardInstance p2Back,
             List<GameEvent> events)
         {
-            if (p1Back != null && p1Back.CurrentHealth > 0) ResolveAttack(state, p1Back, lane.P2, events);
-            if (p2Back != null && p2Back.CurrentHealth > 0) ResolveAttack(state, p2Back, lane.P1, events);
+            if (p1Back != null && p1Back.CurrentHealth > 0) ResolveAttack(state, lane.Position, p1Back, lane.P2, events);
+            if (p2Back != null && p2Back.CurrentHealth > 0) ResolveAttack(state, lane.Position, p2Back, lane.P1, events);
         }
 
         /// <summary>
@@ -169,6 +172,7 @@ namespace Game.Core.Server
         /// </summary>
         private static void ResolveAttack(
             GameState state,
+            int laneIndex,
             CardInstance attacker,
             Sublane opposingSublane,
             List<GameEvent> events)
@@ -200,10 +204,21 @@ namespace Game.Core.Server
                 int healthBefore = opposingPlayer.Health;
                 MutationHelper.DealCombatDamageToPlayer(opposingPlayer, damage, events);
                 lifestealDamage += healthBefore - opposingPlayer.Health;
+                // "Whenever this deals damage to a hero" (the Trasher) — only on a real hit.
+                if (opposingPlayer.Health < healthBefore)
+                    MutationHelper.QueueHandChoices(state, attacker, AbilityTrigger.OnDamageHero, events);
                 if (robPerDamage > 0 && damage > 0)
                 {
                     MutationHelper.StealGold(owner, opposingPlayer, damage * robPerDamage, events);
                 }
+            }
+
+            // The swing itself, for the client's lunge. A 0-attack guy doesn't
+            // visibly swing (and emits nothing, as before).
+            void Swing(int targetCardId, int targetPlayerId)
+            {
+                if (attacker.CurrentAttack > 0)
+                    events.Add(new CardAttackedEvent(attacker.InstanceId, laneIndex, targetCardId, targetPlayerId));
             }
 
             for (int swing = 0; swing < swings; swing++)
@@ -213,6 +228,7 @@ namespace Game.Core.Server
                 // Precision: ignore blockers, hit the hero.
                 if (targetsPlayer)
                 {
+                    Swing(-1, opposingPlayer.Id);
                     HitPlayer(attacker.CurrentAttack);
                     continue;
                 }
@@ -228,6 +244,7 @@ namespace Game.Core.Server
 
                     if (laneTargets.Count > 0)
                     {
+                        Swing(-1, -1);
                         foreach (var laneTarget in laneTargets)
                         {
                             int healthBefore = laneTarget.CurrentHealth;
@@ -242,6 +259,7 @@ namespace Game.Core.Server
                 CardInstance target = FindFrontMostCard(opposingSublane);
                 if (target != null)
                 {
+                    Swing(target.InstanceId, -1);
                     int healthBefore = target.CurrentHealth;
                     int overflow = MutationHelper.DealCombatDamage(target, attacker, events);
                     lifestealDamage += healthBefore - target.CurrentHealth;
@@ -252,6 +270,7 @@ namespace Game.Core.Server
                 }
                 else
                 {
+                    Swing(-1, opposingPlayer.Id);
                     HitPlayer(attacker.CurrentAttack);
                 }
             }

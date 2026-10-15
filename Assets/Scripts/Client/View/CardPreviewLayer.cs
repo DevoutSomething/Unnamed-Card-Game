@@ -366,6 +366,7 @@ namespace Game.Client.View
             AbilityTrigger.StartOfCombat => "at the start of each combat",
             AbilityTrigger.StartOfTurn => "at the start of your turn",
             AbilityTrigger.EndOfTurn => "at the end of your turn",
+            AbilityTrigger.OnDamageHero => "whenever this deals damage to the enemy hero",
             _ => trigger.ToString(),
         };
 

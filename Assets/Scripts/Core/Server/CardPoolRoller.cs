@@ -107,10 +107,10 @@ namespace Game.Core.Server
                     ? Pool.Character
                     : (Pool?)null;
 
-            // Unsigned: offerable via archetype only when it's a clean match for the
-            // hero's class (see ArchetypeMatches). A card carrying an extra archetype
-            // the hero lacks is off-class; a neutral/classless card is no match at
-            // all. Neither is offered.
+            // Unsigned: offerable via archetype when it's a clean match for the
+            // hero's class, or neutral (Colorless / no class — every hero can get
+            // it; see ArchetypeMatches). A card carrying an extra archetype the
+            // hero lacks is off-class and not offered.
             if (ArchetypeMatches(def, player))
                 return Pool.Archetype;
 
@@ -120,8 +120,9 @@ namespace Game.Core.Server
         /// <summary>
         /// The archetype-eligibility rule for an unsigned card. True when the card's
         /// real (non-Colorless) archetypes either:
-        ///   (a) exactly match the hero's archetype set, or
-        ///   (b) are a single archetype the hero possesses.
+        ///   (a) are none at all — a neutral (Colorless) card, open to every hero,
+        ///   (b) exactly match the hero's archetype set, or
+        ///   (c) are a single archetype the hero possesses.
         /// So a card that shares one of the hero's archetypes but ALSO carries one the
         /// hero doesn't have is not a match — only a clean subset-of-one or an exact
         /// full match qualifies.
@@ -129,7 +130,7 @@ namespace Game.Core.Server
         static bool ArchetypeMatches(CardDefinition def, Player player)
         {
             var cardArch = NonColorlessArchetypes(def?.Archetypes);
-            if (cardArch.Count == 0) return false;   // neutral / classless — never an archetype match
+            if (cardArch.Count == 0) return true;    // Colorless / classless = neutral: offered to every hero
 
             var heroArch = NonColorlessArchetypes(player?.Archetypes);
 

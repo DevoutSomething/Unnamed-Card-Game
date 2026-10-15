@@ -10,7 +10,10 @@ namespace Game.Core.Events
     public record SlotChangedEvent(int SlotIndex, string SlotType, int ActivePlayerId) : GameEvent;
 
     public record CardDrawnEvent(int PlayerId, int CardInstanceId) : GameEvent;
-    public record SpellCastEvent(int PlayerId, int CardInstanceId, int TargetCardInstanceId, int TargetPlayerId) : GameEvent;
+    /// <summary>DefinitionId rides along so the client can show the opponent what
+    /// was cast — the card itself has already left every zone.</summary>
+    public record SpellCastEvent(int PlayerId, int CardInstanceId, int TargetCardInstanceId, int TargetPlayerId,
+                                 string DefinitionId = null) : GameEvent;
 
     /// <summary>A card spawned directly into hand from the catalog — distinct
     /// from CardDrawnEvent, which takes one off the top of the owner's deck.</summary>
@@ -36,6 +39,10 @@ namespace Game.Core.Events
     public record GoldLostEvent(int PlayerId, int GoldLost) : GameEvent;
 
     public record CombatResolvedEvent(int LaneIndex) : GameEvent;
+    /// <summary>One combat swing, emitted just before its damage events (so the
+    /// client can play the lunge, then the hit). Target: a guy (TargetCardId), the
+    /// enemy hero (TargetPlayerId), or both -1 for a lane-wide pierce swing.</summary>
+    public record CardAttackedEvent(int AttackerId, int LaneIndex, int TargetCardId, int TargetPlayerId) : GameEvent;
     public record EventTriggeredEvent(string EventId) : GameEvent;
 
     public record LaneAssignedEvent(int LaneIndex, string LaneTypeId) : GameEvent;
@@ -45,6 +52,17 @@ namespace Game.Core.Events
     public record CardGrantedEvent(int PlayerId, int CardInstanceId, string DefinitionId, string Zone) : GameEvent;
     public record CardBoughtEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
     public record CardRemovedFromDeckEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
+    /// <summary>A player now owes hand choices (totals outstanding after this).</summary>
+    public record HandChoiceRequiredEvent(int PlayerId, int Discards, int TopDecks, int BottomDecks) : GameEvent;
+    public record CardDiscardedEvent(int PlayerId, int CardInstanceId) : GameEvent;
+    public record CardPutOnTopOfDeckEvent(int PlayerId, int CardInstanceId) : GameEvent;
+    public record CardPutOnBottomOfDeckEvent(int PlayerId, int CardInstanceId) : GameEvent;
+    /// <summary>A player's hand choices ran out of time and were made at random.</summary>
+    public record HandChoiceTimedOutEvent(int PlayerId) : GameEvent;
+    /// <summary>A player now gets to search their deck (tutor picks outstanding).</summary>
+    public record TutorRequiredEvent(int PlayerId, int Picks) : GameEvent;
+    public record CardTutoredEvent(int PlayerId, int CardInstanceId) : GameEvent;
+
     /// <summary>A dev-tools action went through (see DevCommand); Text says what it did.</summary>
     public record DevActionEvent(string Text) : GameEvent;
     public record PackOpenedEvent(int PlayerId, string PackId, int Cost, int[] CardInstanceIds) : GameEvent;

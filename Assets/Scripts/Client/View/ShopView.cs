@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Game.Cards;
 using Game.Core.Server;
 using Game.Core.State;
@@ -151,6 +152,7 @@ namespace Game.Client.View
                 CardW * OfferScale, CardH * OfferScale + OfferCellPriceBand);
             BuildDeckPanel(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
             BuildPackPanel(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
+            BuildTimerWarnings(canvasGo.transform);
 
             // Built last so it's the final sibling — the hover preview floats
             // above the offers grid AND the deck panel alike.
@@ -381,10 +383,16 @@ namespace Game.Client.View
             ClearChildren(_packColumn);
             bool packOpen = player.OpenPack.Count > 0;
 
-            foreach (var pack in Game.Core.Packs.PackCatalog.All)
-            {
-                if (pack.TestOnly && !state.TestMode) continue;   // test packs: local test matches only
+            // Size the tiles so however many packs are listed fit the column
+            // (up to the full PackTileW x PackTileH when there's room).
+            var shown = Game.Core.Packs.PackCatalog.All.Where(p => !p.TestOnly || state.TestMode).ToList();
+            const float columnH = (0.84f - 0.06f) * 1080f - 44f - 12f;   // panel height minus title + padding
+            float perTile = (columnH - 18f * (shown.Count - 1)) / Mathf.Max(1, shown.Count);
+            float tileH = Mathf.Min(PackTileH, perTile - 34f);
+            float tileW = tileH * (PackTileW / PackTileH);
 
+            foreach (var pack in shown)
+            {
                 bool claimed = pack.OncePerShopVisit && player.PacksBoughtThisVisit.Contains(pack.Id);
                 bool affordable = player.Gold >= pack.GoldCost;
                 bool usable = !locked && !packOpen && !claimed && affordable;
@@ -393,7 +401,7 @@ namespace Game.Client.View
                                           typeof(CanvasGroup));
                 var rect = (RectTransform)tile.transform;
                 rect.SetParent(_packColumn, false);
-                rect.sizeDelta = new Vector2(PackTileW, PackTileH + 34f);
+                rect.sizeDelta = new Vector2(tileW, tileH + 34f);
                 tile.GetComponent<Image>().color = Color.clear;   // the hit area; the art is its child
                 var button = tile.GetComponent<Button>();
                 button.interactable = usable;
@@ -403,7 +411,7 @@ namespace Game.Client.View
 
                 var art = AddRect(rect, "Art", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
                 art.pivot = new Vector2(0.5f, 1);
-                art.sizeDelta = new Vector2(PackTileW, PackTileH);
+                art.sizeDelta = new Vector2(tileW, tileH);
                 var artImage = art.gameObject.AddComponent<Image>();
                 artImage.sprite = PackSprite(pack.Id);
                 artImage.color = artImage.sprite != null ? Color.white : new Color(0.3f, 0.6f, 0.5f);
@@ -461,6 +469,9 @@ namespace Game.Client.View
                 _packSelected.Clear();
                 _packFlipped.Clear();
                 _packSelectionKey = key;
+                // A pack rebuilt mid-pick (hot-seat P1/P2 switch): the server's
+                // selection is the truth — those cards come back flipped and picked.
+                foreach (int id in player.OpenPackSelected) { _packSelected.Add(id); _packFlipped.Add(id); }
                 BuildPackCells(player);
                 StartRip(pack?.Id ?? "free");
             }
@@ -587,6 +598,13 @@ namespace Game.Client.View
                 };
                 _packCells.Add(entry);
 
+                // Already picked before a rebuild: show it face up straight away.
+                if (_packFlipped.Contains(card.InstanceId))
+                {
+                    fx.SetFaceUp();
+                    _preview.Attach(cell, card);
+                }
+
                 fx.Flipped = () =>
                 {
                     _preview.Attach(entry.Cell, entry.Card);   // safe to preview now
@@ -605,6 +623,10 @@ namespace Game.Client.View
                     }
                     if (!_packSelected.Remove(entry.Id)) _packSelected.Add(entry.Id);
                     UpdatePackVisuals();
+                    // Kept on the server too: if the timer runs out, these are what get added.
+                    var ids = new int[_packSelected.Count];
+                    _packSelected.CopyTo(ids);
+                    _controller.SelectPackCards(ids);
                 });
             }
         }
@@ -838,7 +860,90 @@ namespace Game.Client.View
 
             double remaining = Math.Max(0, (state.ShopDeadlineUtc.Value - DateTime.UtcNow).TotalSeconds);
             _timerLabel.text = $"{Math.Ceiling(remaining):0}s";
-            _timerLabel.color = remaining <= 10 ? new Color(1f, 0.4f, 0.35f) : Color.white;
+            _timerLabel.color = remaining <= WarnAtSeconds ? new Color(1f, 0.4f, 0.35f) : Color.white;
+            TickTimerWarnings(remaining, state.ShopDeadlineUtc.Value);
+        }
+
+        // ------------------------------------------------------------------
+        // Last-seconds warnings
+        // ------------------------------------------------------------------
+
+        const int WarnAtSeconds = 15;
+        GameObject _warnBanner;
+        CanvasGroup _warnGroup;
+        Text _bigCount;
+        DateTime _warnedFor;          // the deadline the 15 s banner was already shown for
+        float _warnShownAt = -10f;
+        int _lastWhole = -1;
+        float _secondTickAt = -10f;   // when the timer last ticked over (its pulse)
+
+        /// <summary>The 15-second banner (under the header) and the big 3-2-1
+        /// numbers (centre). Both ignore clicks, so they never get in the way.</summary>
+        void BuildTimerWarnings(Transform canvas)
+        {
+            var banner = AddRect(canvas, "TimeWarning", new Vector2(0.5f, 0.84f), new Vector2(0.5f, 0.84f));
+            banner.pivot = new Vector2(0.5f, 1f);
+            banner.anchoredPosition = new Vector2(0f, -10f);
+            banner.sizeDelta = new Vector2(640f, 74f);
+            var bg = banner.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(bg, new Color(0.35f, 0.07f, 0.06f, 0.94f));
+            bg.raycastTarget = false;
+            _warnGroup = banner.gameObject.AddComponent<CanvasGroup>();
+            _warnGroup.blocksRaycasts = false;
+            _warnGroup.interactable = false;
+
+            var title = AddLabel(banner, "Title", new Vector2(0, 0.45f), new Vector2(1, 1), 28, TextAnchor.MiddleCenter);
+            title.text = $"{WarnAtSeconds} SECONDS LEFT";
+            title.fontStyle = FontStyle.Bold;
+            title.color = new Color(1f, 0.85f, 0.8f);
+            var detail = AddLabel(banner, "Detail", new Vector2(0, 0), new Vector2(1, 0.48f), 15, TextAnchor.MiddleCenter);
+            detail.text = "An open pack will be submitted with the cards you've selected";
+            detail.color = new Color(1f, 0.75f, 0.7f);
+            _warnBanner = banner.gameObject;
+            _warnBanner.SetActive(false);
+
+            _bigCount = AddLabel(canvas, "Countdown", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), 220, TextAnchor.MiddleCenter);
+            _bigCount.rectTransform.sizeDelta = new Vector2(400f, 300f);
+            _bigCount.fontStyle = FontStyle.Bold;
+            _bigCount.gameObject.SetActive(false);
+        }
+
+        void TickTimerWarnings(double remaining, DateTime deadline)
+        {
+            float now = Time.unscaledTime;
+            int whole = (int)Math.Ceiling(remaining);
+
+            // The banner: once per shop visit, as the clock crosses 15 s.
+            if (whole <= WarnAtSeconds && whole > 0 && _warnedFor != deadline)
+            {
+                _warnedFor = deadline;
+                _warnShownAt = now;
+            }
+            float bt = now - _warnShownAt;
+            bool bannerOn = bt < 3.4f;
+            _warnBanner.SetActive(bannerOn);
+            if (bannerOn) _warnGroup.alpha = Mathf.Clamp01(bt / 0.25f) * Mathf.Clamp01((3.4f - bt) / 0.6f);
+
+            // The timer label pulses once a second through the last 15.
+            if (whole != _lastWhole)
+            {
+                _lastWhole = whole;
+                _secondTickAt = now;
+            }
+            float pulse = whole <= WarnAtSeconds && whole > 0 ? Mathf.Clamp01(1f - (now - _secondTickAt) / 0.35f) : 0f;
+            _timerLabel.rectTransform.localScale = Vector3.one * (1f + 0.25f * pulse);
+
+            // 3, 2, 1: a big number pops in the middle and fades — present, but
+            // translucent and short, so it doesn't get in the way of a last click.
+            bool counting = whole >= 1 && whole <= 3 && remaining > 0;
+            _bigCount.gameObject.SetActive(counting);
+            if (counting)
+            {
+                float t = Mathf.Clamp01((now - _secondTickAt) / 0.85f);
+                _bigCount.text = whole.ToString();
+                _bigCount.rectTransform.localScale = Vector3.one * Mathf.Lerp(1.5f, 1f, 1f - Mathf.Pow(1f - t, 3f));
+                _bigCount.color = new Color(1f, 0.45f, 0.40f, 0.55f * (1f - t));
+            }
         }
 
         public void Redraw(GameState state, int viewerPlayerId)

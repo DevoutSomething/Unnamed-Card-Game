@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Game.Cards;
 using Game.Core.State;
 using UnityEngine;
@@ -7,30 +9,30 @@ using UnityEngine.UI;
 namespace Game.Client.View
 {
     /// <summary>
-    /// The keep-4-cut-4 draft screen: a full-screen overlay shown only during the
-    /// one-time opening ceremony (GameState.InDraft), before turn 1. Offers are
-    /// presented one at a time, large, in the center; below the card a green KEEP
-    /// and a red CUT button with the budget left of each. The right panel shows the
-    /// cards currently in the drafting player's deck (hover to enlarge, like the
-    /// hand); the left panel shows the cards cut so far. A countdown sits in the
-    /// header — when it runs out the server auto-keeps the next cards for you.
+    /// The keep-4-cut-4 draft screen, Reels/Shorts style: the card on offer
+    /// sits big in the middle; a red CUT panel on the left and a green KEEP panel
+    /// on the right each hold one slot per pick (4 + 4 by default), filling in
+    /// as you decide — so what you've kept, what you've cut and what's left are
+    /// all visible at a glance. Decide with the big ✕ CUT / KEEP ✓ buttons, by
+    /// swiping the card left (cut) or right (keep), or with ← / A and → / D.
+    /// A countdown sits in the header — when it runs out the server auto-keeps
+    /// the next cards for you.
     ///
-    /// The draft is sequential: player 0 decides on all their offers, then player 1
-    /// (GameState.DraftingPlayerId names who's up). This view always renders for
-    /// whoever the server says is drafting.
+    /// The draft is sequential: player 0 decides on all their offers, then player
+    /// 1 (GameState.DraftingPlayerId). Online, the player who isn't drafting sees a
+    /// waiting message over their own slots — never the opponent's offers.
     ///
-    /// Built once (Build), shown/hidden with SetVisible, rebuilt from scratch every
-    /// Redraw — same brute-force philosophy as ShopView/BoardView.
+    /// Built once (Build), shown/hidden with SetVisible, rebuilt every Redraw.
     /// </summary>
     public class DraftView
     {
         const float CardW = 240f, CardH = 336f;
         const float CenterScale = 1.4f;   // the on-offer card, big enough to read
-        const float SideScale = 0.4f;     // deck / cut side-panel thumbnails
+        const float SlotScale = 0.6f;     // a filled keep/cut slot
 
-        static readonly Color KeepColor = new Color(0.20f, 0.65f, 0.30f);
+        static readonly Color KeepColor = new Color(0.20f, 0.68f, 0.32f);
         static readonly Color KeepColorOff = new Color(0.16f, 0.30f, 0.20f);
-        static readonly Color CutColor = new Color(0.75f, 0.25f, 0.25f);
+        static readonly Color CutColor = new Color(0.82f, 0.26f, 0.24f);
         static readonly Color CutColorOff = new Color(0.34f, 0.18f, 0.18f);
 
         GameController _controller;
@@ -40,23 +42,23 @@ namespace Game.Client.View
         GameObject _canvasRoot;
         Text _timerLabel;
         Text _statusLabel;
-        Text _countsLabel;
         Text _progressLabel;
+        Text _hintLabel;
 
         RectTransform _centerHolder;
+        DraftSwipe _swipe;
         Text _waitingLabel;   // online only: shown in place of the card while the opponent drafts
         Button _keepButton;
         Button _cutButton;
 
-        Text _deckCountLabel;
-        RectTransform _deckGrid;
-        Text _cutCountLabel;
-        RectTransform _cutGrid;
+        RectTransform _keepSlots, _cutSlots;
+        Text _keepTitle, _cutTitle;
 
         /// <summary>The card on offer right now, updated every Redraw. The keep/cut
-        /// buttons are wired once in Build and read this at click time, so they
-        /// always act on whatever is currently centered.</summary>
+        /// buttons, swipe and keys all read this at decision time, so they always
+        /// act on whatever is currently centered.</summary>
         CardInstance _current;
+        bool _canKeep, _canCut;
 
         readonly CardPreviewLayer _preview = new CardPreviewLayer();
 
@@ -82,43 +84,55 @@ namespace Game.Client.View
             scaler.matchWidthOrHeight = 0.5f;
 
             var bg = AddRect(canvasGo.transform, "Background", Vector2.zero, Vector2.one);
-            bg.gameObject.AddComponent<Image>().color = new Color(0.055f, 0.065f, 0.085f, 0.98f);
+            var bgImage = bg.gameObject.AddComponent<Image>();
+            bgImage.sprite = UiSprites.Load("fx/board_bg");
+            bgImage.color = bgImage.sprite != null ? new Color(0.85f, 0.85f, 0.9f) : new Color(0.055f, 0.065f, 0.085f, 0.98f);
 
             BuildHeader(canvasGo.transform);
 
-            _cutGrid = BuildSidePanel(canvasGo.transform, "CutPanel",
-                new Vector2(0.01f, 0.06f), new Vector2(0.24f, 0.89f), out _cutCountLabel);
-            _deckGrid = BuildSidePanel(canvasGo.transform, "DeckPanel",
-                new Vector2(0.76f, 0.06f), new Vector2(0.99f, 0.89f), out _deckCountLabel);
+            _cutSlots = BuildSlotPanel(canvasGo.transform, "CutPanel",
+                new Vector2(0.02f, 0.08f), new Vector2(0.27f, 0.88f), CutColor, out _cutTitle);
+            _keepSlots = BuildSlotPanel(canvasGo.transform, "KeepPanel",
+                new Vector2(0.73f, 0.08f), new Vector2(0.98f, 0.88f), KeepColor, out _keepTitle);
 
+            // The card on offer: a swipe area whose inner rect follows your drag.
             _centerHolder = AddRect(canvasGo.transform, "CenterHolder",
-                new Vector2(0.27f, 0.30f), new Vector2(0.73f, 0.89f));
+                new Vector2(0.29f, 0.26f), new Vector2(0.71f, 0.88f));
+            var catcher = _centerHolder.gameObject.AddComponent<Image>();
+            catcher.color = Color.clear;   // catches the swipe
+            var swipeRect = AddRect(_centerHolder, "Swipe", Vector2.zero, Vector2.one);
+            _swipe = _centerHolder.gameObject.AddComponent<DraftSwipe>();
+            _swipe.Card = swipeRect;
+            _swipe.KeepStamp = AddStamp(_centerHolder, "KEEP ✓", KeepColor, new Vector2(0.75f, 0.85f), -14f);
+            _swipe.CutStamp = AddStamp(_centerHolder, "✕ CUT", CutColor, new Vector2(0.25f, 0.85f), 14f);
+            _swipe.CanKeep = () => _canKeep;
+            _swipe.CanCut = () => _canCut;
+            _swipe.Keep = TryKeep;
+            _swipe.Cut = TryCut;
 
             _waitingLabel = AddLabel(canvasGo.transform, "Waiting",
-                new Vector2(0.27f, 0.30f), new Vector2(0.73f, 0.89f), 30, TextAnchor.MiddleCenter);
+                new Vector2(0.29f, 0.26f), new Vector2(0.71f, 0.88f), 30, TextAnchor.MiddleCenter);
             _waitingLabel.horizontalOverflow = HorizontalWrapMode.Wrap;
             _waitingLabel.color = new Color(0.80f, 0.84f, 0.92f);
             _waitingLabel.gameObject.SetActive(false);
 
-            _keepButton = AddButton(canvasGo.transform, "KeepButton",
-                new Vector2(0.5f, 0.20f), new Vector2(0.5f, 0.20f),
-                new Vector2(-150, 0), new Vector2(240, 64), "KEEP", 24, () => OnKeepClicked());
-            _keepButton.image.color = KeepColor;
-
             _cutButton = AddButton(canvasGo.transform, "CutButton",
-                new Vector2(0.5f, 0.20f), new Vector2(0.5f, 0.20f),
-                new Vector2(150, 0), new Vector2(240, 64), "CUT", 24, () => OnCutClicked());
-            _cutButton.image.color = CutColor;
+                new Vector2(0.5f, 0.17f), new Vector2(0.5f, 0.17f),
+                new Vector2(-175, 0), new Vector2(320, 88), "✕  CUT", 34, () => TryCut());
+            _keepButton = AddButton(canvasGo.transform, "KeepButton",
+                new Vector2(0.5f, 0.17f), new Vector2(0.5f, 0.17f),
+                new Vector2(175, 0), new Vector2(320, 88), "KEEP  ✓", 34, () => TryKeep());
 
-            _countsLabel = AddLabel(canvasGo.transform, "Counts",
-                new Vector2(0.27f, 0.11f), new Vector2(0.73f, 0.16f), 24, TextAnchor.MiddleCenter);
-            _countsLabel.fontStyle = FontStyle.Bold;
+            _hintLabel = AddLabel(canvasGo.transform, "Hint",
+                new Vector2(0.29f, 0.07f), new Vector2(0.71f, 0.11f), 17, TextAnchor.MiddleCenter);
+            _hintLabel.text = "Swipe the card left to cut, right to keep   ·   ← / A  cut     → / D  keep";
+            _hintLabel.color = new Color(0.62f, 0.66f, 0.76f);
 
             _progressLabel = AddLabel(canvasGo.transform, "Progress",
-                new Vector2(0.27f, 0.06f), new Vector2(0.73f, 0.10f), 18, TextAnchor.MiddleCenter);
-            _progressLabel.color = new Color(0.7f, 0.75f, 0.85f);
+                new Vector2(0.29f, 0.03f), new Vector2(0.71f, 0.07f), 17, TextAnchor.MiddleCenter);
+            _progressLabel.color = new Color(0.62f, 0.66f, 0.76f);
 
-            // Built last so the enlarged hover copy floats above both side panels.
+            // Built last so the enlarged hover copy floats above the slots.
             _preview.Build(canvasGo.transform, _db, _skins);
 
             _canvasRoot.SetActive(false);
@@ -128,11 +142,6 @@ namespace Game.Client.View
         {
             var bar = AddRect(canvas, "Header", new Vector2(0, 0.90f), new Vector2(1, 1));
             bar.gameObject.AddComponent<Image>().color = new Color(0.10f, 0.12f, 0.16f, 0.98f);
-
-            var edge = AddRect(bar, "Edge", new Vector2(0, 0), new Vector2(1, 0));
-            edge.pivot = new Vector2(0.5f, 1);
-            edge.sizeDelta = new Vector2(0, 2f);
-            edge.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
 
             var title = AddLabel(bar, "Title", new Vector2(0, 0), new Vector2(0.4f, 1), 28, TextAnchor.MiddleLeft);
             title.text = "DRAFT  —  KEEP 4, CUT 4";
@@ -147,32 +156,45 @@ namespace Game.Client.View
             ((RectTransform)_statusLabel.transform).offsetMax = new Vector2(-24, 0);
         }
 
-        /// <summary>A titled, scrollable card column (the deck / cut lists). Returns
-        /// the grid the caller fills; the count label is handed back to relabel.</summary>
-        RectTransform BuildSidePanel(Transform canvas, string name,
-            Vector2 anchorMin, Vector2 anchorMax, out Text countLabel)
+        /// <summary>A KEEP or CUT panel: a big coloured title with its count, and a
+        /// 2-column grid that Redraw fills with one slot per pick.</summary>
+        RectTransform BuildSlotPanel(Transform canvas, string name, Vector2 anchorMin, Vector2 anchorMax,
+                                     Color color, out Text title)
         {
-            var panelGo = new GameObject(name, typeof(RectTransform), typeof(Image));
-            var rect = (RectTransform)panelGo.transform;
-            rect.SetParent(canvas, false);
-            rect.anchorMin = anchorMin;
-            rect.anchorMax = anchorMax;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-            panelGo.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.04f);
+            var panel = AddRect(canvas, name, anchorMin, anchorMax);
+            var panelImage = panel.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(panelImage, new Color(color.r * 0.25f, color.g * 0.25f, color.b * 0.25f, 0.85f));
 
-            var subHeader = AddRect(rect, "SubHeader", new Vector2(0, 1), new Vector2(1, 1));
-            subHeader.pivot = new Vector2(0.5f, 1);
-            subHeader.sizeDelta = new Vector2(0, 44);
-            subHeader.gameObject.AddComponent<Image>().color = new Color(0.10f, 0.12f, 0.16f, 0.96f);
+            var band = AddRect(panel, "TitleBand", new Vector2(0, 1), new Vector2(1, 1));
+            band.pivot = new Vector2(0.5f, 1);
+            band.sizeDelta = new Vector2(-24, 78);
+            band.anchoredPosition = new Vector2(0, -12);
+            var bandImage = band.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(bandImage, color);
+            title = AddLabel(band, "Title", Vector2.zero, Vector2.one, 40, TextAnchor.MiddleCenter);
+            title.fontStyle = FontStyle.Bold;
 
-            countLabel = AddLabel(subHeader, "Count", Vector2.zero, Vector2.one, 17, TextAnchor.MiddleCenter);
-            countLabel.fontStyle = FontStyle.Bold;
+            var grid = AddRect(panel, "Slots", Vector2.zero, Vector2.one);
+            grid.offsetMax = new Vector2(0, -100);
+            var layout = grid.gameObject.AddComponent<GridLayoutGroup>();
+            layout.cellSize = new Vector2(CardW * SlotScale, CardH * SlotScale);
+            layout.spacing = new Vector2(16, 16);
+            layout.padding = new RectOffset(10, 10, 6, 10);
+            layout.childAlignment = TextAnchor.UpperCenter;
+            layout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+            layout.constraintCount = 2;
+            return grid;
+        }
 
-            var gridArea = AddRect(rect, "GridArea", Vector2.zero, Vector2.one);
-            gridArea.offsetMax = new Vector2(0, -44); // leave room for the sub-header
-
-            return BuildScrollGridContent(gridArea, CardW * SideScale, CardH * SideScale);
+        static Text AddStamp(Transform parent, string text, Color color, Vector2 anchor, float angle)
+        {
+            var stamp = AddLabel(parent, "Stamp", anchor, anchor, 64, TextAnchor.MiddleCenter);
+            stamp.rectTransform.sizeDelta = new Vector2(360, 100);
+            stamp.rectTransform.localRotation = Quaternion.Euler(0, 0, angle);
+            stamp.text = text;
+            stamp.fontStyle = FontStyle.Bold;
+            stamp.color = new Color(color.r, color.g, color.b, 0f);
+            return stamp;
         }
 
         // ------------------------------------------------------------------
@@ -203,7 +225,7 @@ namespace Game.Client.View
         }
 
         /// <param name="viewerPlayerId">Online, this client's fixed player id: while
-        /// it isn't their turn they get a waiting screen over their OWN deck —
+        /// it isn't their turn they get a waiting screen over their OWN slots —
         /// never the opponent's offers. Null in hot-seat, where the screen always
         /// follows whoever is drafting.</param>
         public void Redraw(GameState state, int? viewerPlayerId = null)
@@ -214,102 +236,119 @@ namespace Game.Client.View
             var drafter = state.Players[state.DraftingPlayerId];
             var player = myTurn ? drafter : state.Players[viewerPlayerId.Value];
 
-            // Every cell is about to be torn down, so any hover preview is stale.
             _preview.Hide();
-
             UpdateTimerLabel(state);
-            ClearChildren(_centerHolder);
+            ClearChildren(_swipe.Card);
+            _swipe.ResetCard();
+
+            // Kept so far = the offers already decided on, minus the ones cut.
+            int decided = Mathf.Clamp(player.DraftIndex, 0, player.DraftOffers.Count);
+            var kept = player.DraftOffers.Take(decided).Where(c => !player.DraftCut.Contains(c)).ToList();
+            int keepTotal = kept.Count + player.DraftKeepsRemaining;
+            int cutTotal = player.DraftCut.Count + player.DraftCutsRemaining;
 
             if (myTurn)
             {
-                _statusLabel.text = viewerPlayerId.HasValue
-                    ? "YOUR PICKS"
-                    : $"PLAYER {state.DraftingPlayerId + 1} — choose";
+                _statusLabel.text = viewerPlayerId.HasValue ? "YOUR PICKS" : $"PLAYER {state.DraftingPlayerId + 1} — choose";
 
                 bool hasCard = player.DraftIndex >= 0 && player.DraftIndex < player.DraftOffers.Count;
                 _current = hasCard ? player.DraftOffers[player.DraftIndex] : null;
-
                 if (hasCard)
                 {
-                    var view = CardViewFactory.Spawn(_current, _centerHolder, _db, _skins);
+                    var view = CardViewFactory.Spawn(_current, _swipe.Card, _db, _skins);
                     if (view != null) PlaceCardView(view, CenterScale);
                 }
 
-                _countsLabel.text = $"KEEPS LEFT: {player.DraftKeepsRemaining}     CUTS LEFT: {player.DraftCutsRemaining}";
+                _canKeep = hasCard && player.DraftKeepsRemaining > 0;
+                _canCut = hasCard && player.DraftCutsRemaining > 0;
                 _progressLabel.text = hasCard
-                    ? $"Card {player.DraftIndex + 1} of {player.DraftOffers.Count}"
+                    ? $"Card {player.DraftIndex + 1} of {player.DraftOffers.Count}   ·   your deck: {player.Deck.Count} cards"
                     : "";
-
-                _keepButton.interactable = hasCard && player.DraftKeepsRemaining > 0;
-                _cutButton.interactable = hasCard && player.DraftCutsRemaining > 0;
-                _keepButton.image.color = _keepButton.interactable ? KeepColor : KeepColorOff;
-                _cutButton.image.color = _cutButton.interactable ? CutColor : CutColorOff;
             }
             else
             {
                 // The draft is sequential: the opponent is mid-picks. Show only
                 // their progress, never which cards they're looking at.
                 _current = null;
+                _canKeep = _canCut = false;
                 _statusLabel.text = "OPPONENT IS DRAFTING";
                 _waitingLabel.text = player.DraftReady
                     ? "Your picks are locked in.\nWaiting for your opponent to finish theirs…"
                     : "Your opponent picks first.\nYour cards are up next…";
-                _countsLabel.text = "";
                 _progressLabel.text = drafter.DraftOffers.Count > 0
                     ? $"Opponent: card {Math.Min(drafter.DraftIndex + 1, drafter.DraftOffers.Count)} of {drafter.DraftOffers.Count}"
                     : "";
             }
 
+            _keepButton.interactable = _canKeep;
+            _cutButton.interactable = _canCut;
+            _keepButton.image.color = _canKeep ? KeepColor : KeepColorOff;
+            _cutButton.image.color = _canCut ? CutColor : CutColorOff;
             _waitingLabel.gameObject.SetActive(!myTurn);
             _keepButton.gameObject.SetActive(myTurn);
             _cutButton.gameObject.SetActive(myTurn);
+            _hintLabel.gameObject.SetActive(myTurn);
+            _swipe.enabled = myTurn;
 
-            RedrawCardColumn(_deckGrid, player.Deck);
-            _deckCountLabel.text = $"YOUR DECK ({player.Deck.Count})";
-
-            RedrawCardColumn(_cutGrid, player.DraftCut);
-            _cutCountLabel.text = $"CUT ({player.DraftCut.Count})";
+            RedrawSlots(_keepSlots, kept, keepTotal, KeepColor);
+            RedrawSlots(_cutSlots, player.DraftCut, cutTotal, CutColor);
+            _keepTitle.text = $"KEEP  {kept.Count}/{keepTotal}";
+            _cutTitle.text = $"CUT  {player.DraftCut.Count}/{cutTotal}";
         }
 
-        /// <summary>Fills a side panel with read-only, hover-to-enlarge thumbnails.</summary>
-        void RedrawCardColumn(RectTransform grid, System.Collections.Generic.List<CardInstance> cards)
+        /// <summary>One slot per pick: filled slots show the card (hover to
+        /// enlarge, click to inspect); empty ones are numbered wells, the next one
+        /// to fill brighter so you can see where the card will land.</summary>
+        void RedrawSlots(RectTransform grid, List<CardInstance> cards, int total, Color color)
         {
             ClearChildren(grid);
-            foreach (var card in cards)
+            for (int i = 0; i < total; i++)
             {
-                var wrapper = MakeCardCell(grid, card);
-                var view = CardViewFactory.Spawn(card, wrapper.transform, _db, _skins);
-                if (view != null) PlaceCardView(view, SideScale);
+                var cell = new GameObject($"Slot{i + 1}", typeof(RectTransform), typeof(Image));
+                var rect = (RectTransform)cell.transform;
+                rect.SetParent(grid, false);
+                var image = cell.GetComponent<Image>();
+
+                if (i < cards.Count)
+                {
+                    UiSprites.MakeRounded(image, new Color(color.r, color.g, color.b, 0.55f), 1.4f);
+                    _preview.Attach(cell, cards[i], inspectOnClick: true);
+                    var view = CardViewFactory.Spawn(cards[i], rect, _db, _skins);
+                    if (view != null) PlaceCardView(view, SlotScale * 0.94f);
+                }
+                else
+                {
+                    bool next = i == cards.Count;
+                    UiSprites.MakeRounded(image, new Color(color.r, color.g, color.b, next ? 0.30f : 0.10f), 1.4f);
+                    image.raycastTarget = false;
+                    var number = AddLabel(rect, "Number", Vector2.zero, Vector2.one, 54, TextAnchor.MiddleCenter);
+                    number.text = (i + 1).ToString();
+                    number.fontStyle = FontStyle.Bold;
+                    number.color = new Color(1f, 1f, 1f, next ? 0.45f : 0.15f);
+                }
             }
         }
 
-        void OnKeepClicked()
+        /// <summary>Keep the centered card — button, swipe right, → / D.</summary>
+        public bool TryKeep()
         {
-            if (_current != null) _controller.KeepDraftCard(_current);
+            if (_current == null || !_canKeep) return false;
+            _controller.KeepDraftCard(_current);
+            return true;
         }
 
-        void OnCutClicked()
+        /// <summary>Cut the centered card — button, swipe left, ← / A.</summary>
+        public bool TryCut()
         {
-            if (_current != null) _controller.CutDraftCard(_current);
+            if (_current == null || !_canCut) return false;
+            _controller.CutDraftCard(_current);
+            return true;
         }
 
         // ------------------------------------------------------------------
         // helpers (mirror ShopView's — kept local, the codebase's convention
         // for its from-code views rather than a shared UI toolkit)
         // ------------------------------------------------------------------
-
-        /// <summary>A hoverable card slot: transparent background so the enlarged
-        /// preview reads against the panel, plus hover reporting.</summary>
-        GameObject MakeCardCell(Transform parent, CardInstance card)
-        {
-            var wrapper = new GameObject("Cell", typeof(RectTransform), typeof(Image));
-            var rect = (RectTransform)wrapper.transform;
-            rect.SetParent(parent, false);
-            wrapper.GetComponent<Image>().color = new Color(0, 0, 0, 0.3f);
-
-            _preview.Attach(wrapper, card, inspectOnClick: true);
-            return wrapper;
-        }
 
         static void PlaceCardView(CardView view, float scale)
         {
@@ -320,41 +359,8 @@ namespace Game.Client.View
             rect.sizeDelta = new Vector2(CardW, CardH);
             rect.localScale = new Vector3(scale, scale, 1f);
 
-            var rootImage = view.GetComponent<Image>();
-            if (rootImage != null) rootImage.raycastTarget = false; // hover belongs to the cell
-        }
-
-        static RectTransform BuildScrollGridContent(Transform parent, float cellW, float cellH)
-        {
-            var scrollGo = new GameObject("Scroll", typeof(RectTransform), typeof(ScrollRect), typeof(RectMask2D));
-            var scrollRect = (RectTransform)scrollGo.transform;
-            scrollRect.SetParent(parent, false);
-            scrollRect.anchorMin = Vector2.zero;
-            scrollRect.anchorMax = Vector2.one;
-            scrollRect.offsetMin = Vector2.zero;
-            scrollRect.offsetMax = Vector2.zero;
-
-            var gridGo = new GameObject("Content", typeof(RectTransform), typeof(GridLayoutGroup), typeof(ContentSizeFitter));
-            var gridRect = (RectTransform)gridGo.transform;
-            gridRect.SetParent(scrollRect, false);
-            gridRect.anchorMin = new Vector2(0, 1);
-            gridRect.anchorMax = new Vector2(1, 1);
-            gridRect.pivot = new Vector2(0.5f, 1);
-            gridRect.offsetMin = Vector2.zero;
-            gridRect.offsetMax = Vector2.zero;
-
-            var grid = gridGo.GetComponent<GridLayoutGroup>();
-            grid.cellSize = new Vector2(cellW, cellH);
-            grid.spacing = new Vector2(10, 10);
-            grid.padding = new RectOffset(10, 10, 10, 10);
-            grid.childAlignment = TextAnchor.UpperCenter;
-            gridGo.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-            var scroll = scrollGo.GetComponent<ScrollRect>();
-            scroll.content = gridRect;
-            scroll.horizontal = false;
-
-            return gridRect;
+            foreach (var graphic in view.GetComponentsInChildren<Graphic>(true))
+                graphic.raycastTarget = false;   // hover/swipe belong to the cell or the swipe area
         }
 
         static void ClearChildren(Transform parent)
@@ -406,7 +412,7 @@ namespace Game.Client.View
             rect.anchoredPosition = anchoredPosition;
             rect.sizeDelta = size;
 
-            go.GetComponent<Image>().color = new Color(0.25f, 0.45f, 0.75f);
+            UiSprites.MakeRounded(go.GetComponent<Image>(), new Color(0.25f, 0.45f, 0.75f), 0.8f);
             var button = go.GetComponent<Button>();
             button.onClick.AddListener(onClick);
 

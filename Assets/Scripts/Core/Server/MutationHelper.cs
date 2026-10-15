@@ -213,6 +213,54 @@ namespace Game.Core.Server
                 card.CurrentHealth - healthBefore));
         }
 
+        /// <summary>
+        /// Queues the hand choices a card's <paramref name="trigger"/> abilities
+        /// force: ForceDiscard / ForceTopDeck aimed at the EnemyPlayer (the
+        /// source's opponent) or the Owner (a self-cost). The player then has to
+        /// pick the cards themselves (ChooseHandCardCommand). Shared by every
+        /// trigger — OnPlay (Discard), OnDamageHero (the Trasher's trash) — so a
+        /// new card only needs a new abilities.json entry.
+        /// </summary>
+        public static void QueueHandChoices(GameState state, CardInstance source, AbilityTrigger trigger,
+                                            List<GameEvent> events)
+        {
+            if (source == null) return;
+            foreach (var target in new[] { AbilityTarget.EnemyPlayer, AbilityTarget.Owner })
+            {
+                int discards = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceDiscard, target);
+                int topDecks = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceTopDeck, target);
+                int bottomDecks = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceBottomDeck, target);
+                if (discards <= 0 && topDecks <= 0 && bottomDecks <= 0) continue;
+
+                var player = state.Players[target == AbilityTarget.Owner ? source.OwnerId : 1 - source.OwnerId];
+                if (player.cardsInHand.Count == 0) continue;   // nothing to choose from
+                // The clock starts when choices first become owed (more piling on
+                // doesn't extend it).
+                if (!player.HasPendingHandChoice)
+                    player.HandChoiceDeadlineUtc = DateTime.UtcNow.AddSeconds(CommandResolver.HandChoiceTimeLimitSeconds);
+                player.PendingDiscards += discards;
+                player.PendingTopDecks += topDecks;
+                player.PendingBottomDecks += bottomDecks;
+                TrimHandChoices(player);
+                events.Add(new HandChoiceRequiredEvent(
+                    player.Id, player.PendingDiscards, player.PendingTopDecks, player.PendingBottomDecks));
+            }
+        }
+
+        /// <summary>Owed hand choices can never exceed the cards in hand — trimmed
+        /// in resolution order (discards, then top, then bottom), so an emptying
+        /// hand never leaves the player stuck owing a choice they can't make.</summary>
+        public static void TrimHandChoices(Player player)
+        {
+            int room = player.cardsInHand.Count;
+            player.PendingDiscards = Math.Min(player.PendingDiscards, room);
+            room -= player.PendingDiscards;
+            player.PendingTopDecks = Math.Min(player.PendingTopDecks, room);
+            room -= player.PendingTopDecks;
+            player.PendingBottomDecks = Math.Min(player.PendingBottomDecks, room);
+            if (!player.HasPendingHandChoice) player.HandChoiceDeadlineUtc = null;
+        }
+
         /// <summary>Move gold from victim to thief, capped by what the victim has.</summary>
         public static void StealGold(Player thief, Player victim, int amount, List<GameEvent> events)
         {

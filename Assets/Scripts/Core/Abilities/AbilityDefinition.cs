@@ -15,6 +15,7 @@ namespace Game.Core.Abilities
         StartOfCombat,  // when combat phase beings, prior to attacks
         StartOfTurn,    // when the owner's action slot begins (regen keywords)
         EndOfTurn, // when the owner's action slot ends
+        OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
     }
 
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>
@@ -39,6 +40,10 @@ namespace Game.Core.Abilities
         Instakill,      // any nonzero combat damage this card deals is lethal (instakill)
         GainEnergy,     // raise the owner's energy-per-turn cap by X (augments)
         AddCardToDeck,  // shuffle X fresh copies of CardId into the target player's deck (clutter)
+        ForceTopDeck,   // the target player must choose X cards from hand to put on top of their deck (trash_top)
+        ForceBottomDeck, // the target player must choose X cards from hand to put on the bottom of their deck (trash_bottom)
+        ForceDiscard,   // the target player must choose X cards from hand to discard (discard)
+        StatsPerEnemyDeckCard, // +X/+X for every card in the enemy's deck, kept in step as it changes (bulk)
     }
 
     /// <summary>Who an ability affects.</summary>

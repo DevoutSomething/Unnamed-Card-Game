@@ -1,0 +1,224 @@
+# CLAUDE.md — Unnamed Card Game
+
+A Unity (6000.4, URP) 2-player lane-battler card game. Local hot-seat or online
+(TCP, host-authoritative). Cards are guys (placed in 5 lanes × front/back slots)
+or spells. Heroes have two archetypes that decide which cards they can draft/shop.
+`CHANGELOG.md` is the human-facing history; this file is the working guide.
+
+## Architecture (the one rule: Core decides, Client displays)
+
+- **`Assets/Scripts/Core/`** — pure-ish C# game rules, no scene dependencies.
+  - `Server/CommandResolver.cs` — **the referee**. Every change to the game is a
+    `Command` (`Core/State/Commands.cs`) resolved here into `GameEvent`s
+    (`Core/State/GameEvents.cs`). Rejections are `CommandRejectedEvent`, never exceptions.
+  - `State/GameState.cs`, `State/Player.cs`, `CardInstance.cs` — the whole match state.
+  - `State/RotationDefinition.cs` — the turn table (see Rules).
+  - `Server/CardPoolRoller.cs` — what a hero can be offered (shop/draft/packs).
+  - `State/PackCatalog.cs`, `State/MatchEventCatalog.cs`, `Lanes/LaneCatalog` — hardcoded catalogs.
+  - `Abilities/` — ability definitions + `AbilityRuntime.Sum(...)`.
+- **`Assets/Scripts/Client/`** — `GameController` (MonoBehaviour entry point; submits
+  commands, redraws on every event batch) and `View/*` (all UI **built from code**:
+  `BoardView`, `ShopView`, `DraftView`, `AugmentView`, `LobbyView`, `DevPanelView`).
+  The scene is nearly empty. Views never contain rules.
+- **`Assets/Scripts/Net/`** — online play (see **Networking** below).
+- **`Assets/Scripts/ScriptableObjects/`** — `CardDefinition` (+ Guy/Spell), loaders.
+- **`Assets/Scripts/Editor/`** — `CardPipeline` (Unity menu) + NUnit EditMode tests in `Editor/Tests/`.
+
+## Networking
+
+**Model: host-authoritative, full-state replication, 2 players, plain TCP.**
+- `GameController` picks the `IGameServer`: `LocalGameServer` (hot-seat),
+  `NetworkHostServer` (host = **player 0**, runs the real `CommandResolver`), or
+  `NetworkClientServer` (guest = **player 1**, never resolves anything).
+- Host flow: every command — the host's own clicks and the guest's — goes through
+  `ResolveAndBroadcast`: resolve → raise `OnEvents` locally → send the guest a
+  `StateUpdateMessage { State, Events }` (the **entire** `GameState` + that batch). The
+  guest replaces its state wholesale and raises the same events. No prediction, no
+  deltas — the guest sees its own action after one round trip. Desync is impossible by
+  construction (verified: guest state byte-identical after every step of a 6-rotation match).
+- Guest flow: clicks become `SubmitCommandMessage`. The host **drops any guest command
+  whose `PlayerId != 1`** — so a guest can't act for the host, and guest-sent
+  system commands (`ForceEnd*`, `PlayerId -1`) are ignored; only the host's polls count.
+- Wire: `NetChannel` = length-prefixed (4-byte LE) UTF-8 JSON frames, max 16 MB, a read
+  thread → queue → `Pump()` on the main thread (call every frame; `GameController.Update`
+  does). `NetJson` uses Newtonsoft with `TypeNameHandling.Auto` and a **short-name binder**
+  covering every concrete `Command`/`GameEvent`/`NetMessage` type — new records are
+  wire-ready with no registration. `GameState` deserializes via its `[JsonConstructor]`;
+  any public settable property / public field on `GameState`/`Player`/`CardInstance`
+  rides along automatically (computed get-only properties are written but ignored;
+  use methods like `IsNewTurnPending()` for time-dependent checks).
+  `Player.CardBack` is `[JsonIgnore]` (asset references can't cross the wire).
+- Handshake: guest sends `JoinRequestMessage { PlayerName, HeroId, Fingerprint }` →
+  host replies `WelcomeMessage { YourPlayerId = 1 }` or `JoinRejectedMessage { Reason }`
+  (lobby full, or **build mismatch**). Match starts when the host's first
+  `StateUpdateMessage` arrives. Drops raise `OnDisconnected`/`OnOpponentDisconnected`.
+- **Build fingerprint** (`NetProtocol`): a hash of `NetProtocol.Version` + every card's
+  id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
+  hero archetypes. Needed because the guest renders cards/tooltips from **its own local
+  assets** while the host plays by its own. **Bump `NetProtocol.Version`** when adding a
+  command/event/state field an older build couldn't follow; content changes are hashed
+  automatically (so both players must have run Import All on the same data).
+- Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause) are
+  `DateTime` stamps set by the **host's** clock; both clients display countdowns with
+  their own clock (small skew = slightly off countdown, never a rules difference).
+  Deadlines are enforced by `ForceEnd*Command`s that are no-ops until the resolver's own
+  clock agrees.
+- Per-client identity: online `_actingPlayerId` is fixed (0/1), so `ShopViewerId`,
+  `DrafterId`, the "YOUR TURN" popup and the hand/board perspective all use it; hot-seat
+  (`IsHotSeat`) follows the active player and adds P1/P2 toggles in shop/augment.
+- Online is **never** `TestMode`: no dev tools, no Test Pack (resolver-enforced).
+- Not hidden-info safe: the guest receives both hands/decks (the UI only shows card
+  backs). Fine for friends; a redacted per-player view would be the fix.
+- LAN works directly; over the internet the host must port-forward TCP (default 7777).
+
+**Adding an online-safe feature checklist:** put the rule in `CommandResolver` behind a
+`Command` (never in a view); keep any new state in public fields/settable properties;
+use the acting player's id (`ShopViewerId`/`ActingPlayerId`), never "player 0"; any
+client-side-only gating (like the turn pause) must be safe if skipped; bump
+`NetProtocol.Version` if old builds can't follow; verify with a headless host+guest over
+localhost (both servers are in Assembly-CSharp and run outside Unity — pump both in a
+loop and compare `NetJson.Serialize(host.State)` with the guest's).
+
+## Content pipeline (JSON is the source of truth)
+
+- Cards: `Assets/GameData/cards/<cardId>.json` (filename must equal `cardId`).
+  Abilities: `abilities.json` (trigger/effect/target; magnitude `x` per card).
+  Heroes: `heroes.json` (exactly **2 archetypes** each — `HeroLoader` errors otherwise).
+  Also `augments.json`, `borders.json`, `costing.json` (balance weights).
+- **Nothing is live until the user runs `Cards ▸ Pipeline ▸ Import All` in Unity**
+  (bakes JSON → `Assets/Resources/Cards/*.asset`, copies abilities/heroes/augments into
+  Resources). Always tell the user when a change needs it.
+- Import never deletes: removing/renaming a card JSON leaves an **orphan `.asset` that
+  the game still loads** (this caused a "PLACEHOLDER" card to linger). Delete the old
+  `.asset` + `.meta` when renaming.
+- `python tools/cards.py validate | cost-check | list | new | set` — run `validate` after
+  editing card JSON. Cost budget: `base + perEnergy*cost + rarityBonus`.
+- `python tools/gen_placeholder_art.py` — placeholder card art (guys: stick figure,
+  spells: violet orb), borders, pack art + torn halves, UI fx sprites. Only writes missing
+  files; `--force` regenerates **placeholders only** — it recognises its own output and
+  never touches real art (it once overwrote Giant Ape's real art; restored from git).
+  `giantape_01__base.png` is the only real art so far.
+- `python tools/fire_preview.py out.png [lean=… rise=…]` — numpy port of the fire shader.
+
+### Recipes
+- **New card**: write JSON → `cards.py validate` + `cost-check` → art script → Import All.
+- **New ability effect**: add to `AbilityEffect` enum, wire it in `CommandResolver`
+  (effects are hand-wired, e.g. `AddCardsToEnemyDeck`), add to `abilities.json`
+  (optional `cardId` field for card-creating effects), describe it in
+  `CardPreviewLayer.TriggerText`/`AbilityRow` if it needs a special hover explanation.
+- **Token / non-collectible card**: tag `"token"` → excluded from shop, draft, conjure,
+  random starter decks, empty-deck draws (`CardDefinition.IsToken`). Example: `clutter_01`.
+- **New pack**: add a `PackDefinition` to `PackCatalog` (weights, price, `OncePerShopVisit`,
+  optional `FixedRarities`, `PoolTag`, `TestOnly`), add a theme to `PACK_THEMES` in the
+  art script, run it. Shop lists it automatically.
+- **Rarity**: `Common < Rare < Epic < Mythic < Legendary` — an **ordinal enum** stored as
+  ints in `.asset` files. Inserting one shifts later values; renumber affected assets
+  (borders' `RarityForDefault`, card `Rarity`, conjure filters). Lists of rarities live in
+  CardPoolRoller, CommandResolver (`RaritiesLowToHigh`), PackDefinition, AugmentView,
+  ShopView.RarityColor, `cards.py`, `costing.json`, `borders.json`.
+
+## Rules checkpoints (as of the latest work)
+
+- Rotation: `P0 P1 P1 P0 | Combat | P1 P0 P0 P1 | Combat | interlude`. A player's first
+  action slot in a stretch is guys-only, the second is spells-only.
+- Interlude cycle (`Rotation.InterludeCycle`): **Augment → Shop → Event → Shop**, repeat.
+- After a combat that leads straight into a turn: a **2 s "next turn" pause**
+  (`GameState.NewTurnStartsUtc`; enforced **client-side only** — tests skip through combat).
+  Shop/Augment have their own 3 s reveal pause (`InterludeOpensUtc`).
+- Hand cap `CommandResolver.MaxHandSize = 9` (public). Full hand: draws stay in deck,
+  conjures are lost. Deck size 10; random starter decks hold **at most 3 spells**
+  (Berserker's authored base deck has 5 — intentionally untouched).
+- Draft: keep-4-cut-4 opening ceremony. UI (`DraftView`): big centre card, red CUT /
+  green KEEP panels with one numbered slot per pick (kept = decided offers minus
+  `DraftCut`), big ✕ CUT / KEEP ✓ buttons, swipe left/right (`DraftSwipe`), ← / A and
+  → / D keys. Same Keep/CutDraftCard commands as ever. Augments: 4 total in `augments.json`.
+- Shop: card offers + **packs** (Free: 60/35/5/0/0 Common/Rare/Epic/Mythic/Legendary,
+  once per visit; Rare: 10/75/10/0/5 for 100 gold; Test: one Rare/Epic/Mythic/Legendary,
+  local only; Legendary: 0/25/50/18/7 for 350 gold, repeatable). Pack cards roll from the hero's classes (+ neutral cards), falling back to lower rarities. The pack column sizes its tiles to fit.
+  Must Add/Skip before Done Shopping. Shop timer **90 s** (`ShopTimeLimitSeconds`);
+  last 15 s: red pulsing timer + one-off banner, translucent 3-2-1 pop (`ShopView`).
+  A pack still open at the timeout is **submitted**: the cards selected so far are
+  added (`Player.OpenPackSelected`, synced on every click via `SelectPackCardsCommand`
+  so the host's clock can submit the guest's picks), unselected ones discarded.
+- **Neutral cards**: a card with no real class (Colorless-only, or no archetypes) is offered to **every** hero in shop/draft/packs (`CardPoolRoller.ArchetypeMatches`); tokens never are.
+- **Tutor** (`SpellCardDefinition.TutorCount`, JSON `tutorCount`) + **life cost** (`LifeCost`, `lifeCost`, paid like Blood Price — not damage): the caster owes `Player.PendingTutors`, picks from their own deck in a full-screen picker (`BoardView.RedrawTutorPicker`, deck shown sorted by cost/name so draw order isn't leaked) via `ChooseTutorCardCommand`; the deck is shuffled after. Blocks acting like hand choices (`Player.HasPendingChoice`); fizzles if the deck is empty or the hand full. Card: `devil_tutor_01` (Colorless Mythic spell, 2 energy + 2 life).
+- **Hand choices** (`ForceDiscard` / `ForceTopDeck` / `ForceBottomDeck` effects, queued
+  by `MutationHelper.QueueHandChoices` from any trigger — `OnPlay`, `OnDamageHero`): the
+  victim owes `Player.PendingDiscards/PendingTopDecks/PendingBottomDecks`, picks with
+  `ChooseHandCardCommand` (any time; order = discard → top → bottom, see
+  `Player.NextHandChoice`), and can't `PlayCard`/`EndPhase` until done. Owed choices
+  are trimmed to hand size after every command (`MutationHelper.TrimHandChoices`).
+  UI (`BoardView.RedrawChoicePrompt`): board dims, a pulsing colour-coded plate above
+  the hand (red discard / gold top / blue bottom) says what happens and how many are
+  left, hand cards get the matching halo and clicking one chooses it; the opponent's
+  hand counter says what they're choosing.
+  Abilities: `trash_top` / `trash_bottom` (OnDamageHero), `discard` (OnPlay).
+  **Timer**: 15 s (`CommandResolver.HandChoiceTimeLimitSeconds`, `Player.HandChoiceDeadlineUtc`);
+  then `ForceEndHandChoicesCommand` (polled by clients, host's clock decides) picks random cards.
+  **Post-combat wait**: if a combat leaves choices owed, the rotation parks on the Combat slot
+  (`GameState.AwaitingChoicesAfterCombat`) BEFORE the energy block. Order: combat + every
+  combat ability → owed choices → `FinishCombatStep` = `StartNewEnergyBlock` (refill, cap
+  growth, draws) → next slot. So a top-decked card is drawn straight back; a bottom-decked
+  one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
+  `ActingPlayerId` switches to the chooser.
+- **Continuous effects** run after every command (`CommandResolver.ApplyContinuousEffects`):
+  `bulk` = +X/+X per enemy deck card (`CardInstance.DeckSizeBonus`, on board and in hand;
+  losing bonus uses `RemoveStatModifier`, which never kills). Trasher = trash_bottom + bulk.
+- Packs are **ripped open** (swipe; Space/R/button) → cards dealt face down → flip
+  (hover tell: Epic small shake, Mythic red shake+glow+rays, Legendary escalating fire).
+
+## Test mode & dev tools
+
+- Local matches start with `GameState.TestMode = true`; online never does. Test mode
+  unlocks the **Test Pack** (`test_*_01` cards, tagged `token`+`test`) and **dev tools**.
+- **F1** = dev panel (Editor/dev builds only): set gold/energy/health per player, draw,
+  add any card to hand (searchable list), jump to Shop/Augment/Event/Combat/P1 turn, skip draft. Lobby has a
+  "Dev start" cycle button. All go through `DevCommand`, which the resolver refuses
+  unless TestMode — so cheats can't reach an online game.
+
+## Verifying changes (Unity is usually open and locks the project)
+
+You normally **cannot** run Unity batch mode or the Test Runner. Instead:
+1. **Compile check**: build csc response files from `Assembly-CSharp.csproj` /
+   `Assembly-CSharp-Editor.csproj` (resolve HintPaths, drop `$(…)` defines,
+   `-nostdlib+ -noconfig -langversion:9.0`), **plus every `.cs` under `Assets/Scripts`
+   not yet in the csproj** (new files aren't added until Unity refreshes; `Editor/` folder →
+   editor assembly), and run the .NET SDK Roslyn `csc.dll`. Output to the scratchpad.
+2. **Headless behaviour**: a net10 console app referencing the built `Assembly-CSharp.dll`
+   + `UnityEngine*.dll` + `Newtonsoft.Json.dll` can drive `CommandResolver` for real
+   (rotations, dev commands, network round-trips via `NetJson`). It can't create
+   `ScriptableObject`s, so card catalogs stay unconfigured (vanilla decks); plain-class
+   catalogs (augments, abilities, match events) can be configured.
+   **Running the NUnit tests outside Unity**: reference the built
+   `Assembly-CSharp-Editor.dll` + Unity's `nunit.framework.dll` (HintPath in the editor
+   csproj) and invoke each `[Test]` via reflection with `[SetUp]`/`[TearDown]`, **with
+   the project root as the working directory**. Tests that build cards from plain
+   `CardInstance`s (e.g. `HandChoiceTests`) run fully; the ~177 that call
+   `ScriptableObject.CreateInstance` / `JsonUtility` fail with "ECall" — only Unity's
+   Test Runner can run those, so read them for assumptions your change breaks
+   (e.g. the interlude-order change broke two `AugmentTests` this way).
+3. **Visuals**: shaders (`Assets/Resources/Shaders/*.shader`) only compile inside Unity —
+   prototype the maths in numpy/PIL and look at rendered frames before porting
+   (that's how `CardFire.shader` and the pack-rip storyboard were tuned).
+4. Always tell the user what was **not** run (Unity Test Runner, in-game visuals).
+
+## UI / FX notes
+
+- `UiSprites` loads `Resources/UI/**` PNGs as textures → runtime sprites (works whatever
+  the import type), provides 9-sliced rounded panels and a shared **additive** material.
+- `CardPreviewLayer`: hover enlarge everywhere; click-to-inspect (board, hand, draft —
+  not shop, where click buys) with hoverable effect rows explaining abilities/conjure and
+  picturing created cards.
+- `PackCardFx` (per pack card): flip, rarity tells, `CardFire` shader ring + embers +
+  shockwave for Legendary, deal-out animation. `PackRipFx`: the rip.
+- `BoardView`: Arena/PvZ-Heroes-style board — opponent hand as fanned card backs under
+  the top bar, deck piles with counts, fanned own hand (`HandFan*` consts, tuned for 9),
+  "YOUR TURN" popup, glowing End Phase.
+
+## Conventions
+
+- Match the existing style: generous `///` summaries explaining *why*, plain-English
+  inline comments, `const` knobs at the top of a class labelled "easily changeable".
+- Every state mutation emits an event; client effects key off state/events, not timers.
+- New MonoBehaviours go in their own file named after the class.
+- Don't commit unless asked; the user commits themselves.

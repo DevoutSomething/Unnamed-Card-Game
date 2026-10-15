@@ -25,6 +25,11 @@ namespace Game.Net
         /// host has no other way to learn it. Null if they never picked (the host
         /// then falls back to its default).</summary>
         public string HeroId;
+
+        /// <summary>NetProtocol.Fingerprint of the joining player's build. The
+        /// host refuses a join whose fingerprint differs from its own (or is
+        /// missing — an older build), since the two would play differently.</summary>
+        public string Fingerprint;
     }
 
     /// <summary>A local player action, forwarded to the host for resolution.</summary>

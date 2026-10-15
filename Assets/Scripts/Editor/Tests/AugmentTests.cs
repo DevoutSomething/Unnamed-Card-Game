@@ -144,8 +144,10 @@ namespace Game.Core.Tests
             Assert.AreEqual(1, state.RotationIndex, "straight into the next rotation");
         }
 
+        // The cycle is augment -> shop -> event -> shop (Rotation.InterludeCycle).
+
         [Test]
-        public void SecondRotation_EndsInAnEventAndSkipsTheAugmentAndShop()
+        public void SecondRotation_EndsInAShopAndSkipsTheAugmentAndEvent()
         {
             ConfigureAll(FourAugments());
             var state = NewGameAtAugment();
@@ -157,36 +159,40 @@ namespace Game.Core.Tests
             foreach (int p in new[] { 0, 1, 1, 0, 1, 0, 0, 1 })
                 last = Submit(state, new EndPhaseCommand(p));
 
+            Assert.AreEqual(1, state.RotationIndex);
+            Assert.AreEqual(SlotType.Shop, state.CurrentSlotType, "rotation 1 is a shop rotation");
+            Assert.IsFalse(last.OfType<EventTriggeredEvent>().Any(), "no event on a shop rotation");
+            foreach (var player in state.Players)
+                CollectionAssert.IsEmpty(player.AugmentOffers, "and no augment was put on offer");
+        }
+
+        [Test]
+        public void ThirdRotation_EndsInAnEventAndSkipsTheAugmentAndShop()
+        {
+            ConfigureAll(FourAugments());
+            var state = NewGameAtAugment();
+
+            // Clear rotation 0's augment, walk rotation 1 and close its shop, then walk rotation 2.
+            Submit(state, new SelectAugmentCommand(0, state.Players[0].AugmentOffers[0]));
+            Submit(state, new SelectAugmentCommand(1, state.Players[1].AugmentOffers[0]));
+            foreach (int p in new[] { 0, 1, 1, 0, 1, 0, 0, 1 })
+                Submit(state, new EndPhaseCommand(p));
+            Submit(state, new EndShopCommand(0));
+            Submit(state, new EndShopCommand(1));
+
+            List<GameEvent> last = null;
+            foreach (int p in new[] { 0, 1, 1, 0, 1, 0, 0, 1 })
+                last = Submit(state, new EndPhaseCommand(p));
+
             Assert.AreEqual(1, last.OfType<EventTriggeredEvent>().Count(),
-                "rotation 1 is an event rotation — exactly one event fires");
-            Assert.AreEqual(2, state.RotationIndex, "events need no input, so the match rolls straight on");
+                "rotation 2 is an event rotation — exactly one event fires");
+            Assert.AreEqual(3, state.RotationIndex, "events need no input, so the match rolls straight on");
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType);
             foreach (var player in state.Players)
             {
                 CollectionAssert.IsEmpty(player.AugmentOffers, "no augment was put on offer");
                 CollectionAssert.IsEmpty(player.ShopOffers, "and no shop opened");
             }
-        }
-
-        [Test]
-        public void ThirdRotation_EndsInAShopAndSkipsTheAugmentAndEvent()
-        {
-            ConfigureAll(FourAugments());
-            var state = NewGameAtAugment();
-
-            // Clear rotation 0's augment, then walk rotations 1 (event) and 2.
-            Submit(state, new SelectAugmentCommand(0, state.Players[0].AugmentOffers[0]));
-            Submit(state, new SelectAugmentCommand(1, state.Players[1].AugmentOffers[0]));
-            List<GameEvent> last = null;
-            for (int rotation = 1; rotation <= 2; rotation++)
-                foreach (int p in new[] { 0, 1, 1, 0, 1, 0, 0, 1 })
-                    last = Submit(state, new EndPhaseCommand(p));
-
-            Assert.AreEqual(2, state.RotationIndex);
-            Assert.AreEqual(SlotType.Shop, state.CurrentSlotType, "rotation 2 is a shop rotation");
-            Assert.IsFalse(last.OfType<EventTriggeredEvent>().Any(), "no event on a shop rotation");
-            foreach (var player in state.Players)
-                CollectionAssert.IsEmpty(player.AugmentOffers, "and no augment was put on offer");
         }
 
         [Test]

@@ -67,14 +67,19 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Classify_NeutralOrClasslessCard_IsNotOfferable()
+        public void Classify_NeutralOrColorlessCard_IsOfferedToEveryHero()
         {
-            // No hero, no real archetype -> not offered to anyone anymore.
+            // No hero, no real archetype -> neutral: every hero can be offered it.
             var def = Guy("n", Rarity.Common, null, null);
-            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(def, TwoClassHeroPlayer()));
             // Colorless-only counts as "no class", so it's neutral too.
             var colorless = Guy("cl", Rarity.Common, new[] { Archetype.Colorless }, null);
-            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(colorless, MageHeroPlayer()));
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype, CardPoolRoller.ClassifyForPlayer(colorless, MageHeroPlayer()));
+            // ...but never a token.
+            var token = Guy("tk", Rarity.Common, new[] { Archetype.Colorless }, null);
+            token.Tags = new List<string> { CardDefinition.TokenTag };
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(token, MageHeroPlayer()));
         }
 
         [Test]

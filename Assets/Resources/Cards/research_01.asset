@@ -41,5 +41,7 @@ MonoBehaviour:
   BuffAttack: 0
   BuffHealth: 0
   DrawCount: 2
+  TutorCount: 0
+  LifeCost: 0
   GrantAbilityId: 
   GrantAbilityX: 1

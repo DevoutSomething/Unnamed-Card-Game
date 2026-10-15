@@ -49,6 +49,40 @@ namespace Game.Core.State {
         public List<CardInstance> OpenPack = new List<CardInstance>();
         public string OpenPackId;
         public List<string> PacksBoughtThisVisit = new List<string>();
+        // Which of OpenPack's cards are selected right now (SelectPackCardsCommand,
+        // sent on every click) — what the shop timer submits if it runs out.
+        public List<int> OpenPackSelected = new List<int>();
+
+        // Choices this player owes from their hand (ForceDiscard / ForceTopDeck /
+        // ForceBottomDeck, e.g. the Trasher hitting them). Until they're made
+        // (ChooseHandCardCommand — discards first, then top, then bottom) the
+        // player can't play cards or end their phase. Trimmed to the hand's size,
+        // so an empty hand never leaves them stuck.
+        public int PendingDiscards;
+        public int PendingTopDecks;
+        public int PendingBottomDecks;
+        // When the owed hand choices run out of time (CommandResolver.HandChoiceTimeLimitSeconds,
+        // host's clock): ForceEndHandChoicesCommand then picks random cards. Null when none owed.
+        public System.DateTime? HandChoiceDeadlineUtc;
+        public bool HasPendingHandChoice => PendingDiscards + PendingTopDecks + PendingBottomDecks > 0;
+
+        // Cards this player gets to search out of their own deck into their hand
+        // (a tutor spell like Devil Tutor), picked with ChooseTutorCardCommand.
+        // Blocks playing / ending the phase like a hand choice does; dropped if
+        // the deck is empty or the hand is full.
+        public int PendingTutors;
+
+        /// <summary>Anything owed before this player may act again.</summary>
+        public bool HasPendingChoice => HasPendingHandChoice || PendingTutors > 0;
+
+        /// <summary>The choice the next ChooseHandCardCommand makes: "discard",
+        /// "top", "bottom", or null when nothing is owed.</summary>
+        public string NextHandChoice =>
+            PendingDiscards > 0 ? "discard" : PendingTopDecks > 0 ? "top" : PendingBottomDecks > 0 ? "bottom" : null;
+
+        /// <summary>Owed choices of that next kind (the prompt's "N left").</summary>
+        public int NextHandChoiceCount =>
+            PendingDiscards > 0 ? PendingDiscards : PendingTopDecks > 0 ? PendingTopDecks : PendingBottomDecks;
 
         // Augments this player has taken, by AugmentId. Permanent for the rest
         // of the match — nothing ever removes one. AugmentRuntime reads this to

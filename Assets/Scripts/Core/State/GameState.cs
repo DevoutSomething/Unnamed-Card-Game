@@ -42,6 +42,12 @@ namespace Game.Core.State
         /// testing aids such as the Test Pack in the shop.</summary>
         public bool TestMode { get; set; }
 
+        /// <summary>A combat (and its energy refill + draws) has resolved, but someone
+        /// owes a hand choice it caused (e.g. the Trasher's trash): the rotation is
+        /// parked on the Combat slot until every choice is made — or times out —
+        /// and only then moves on to the next turn.</summary>
+        public bool AwaitingChoicesAfterCombat { get; set; }
+
         /// <summary>True while a post-combat turn start is still being held back
         /// (see NewTurnStartsUtc). A method, not a property, so it isn't sent
         /// over the wire as a stale snapshot.</summary>

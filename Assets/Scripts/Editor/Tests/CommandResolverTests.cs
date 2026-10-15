@@ -403,7 +403,7 @@ namespace Game.Core.Tests
         /// <summary>A minimal catalog whose cards are all signed to <see cref="ShopHero"/>,
         /// so they're offerable to a ShopHero player (see NewShopGame). Registers that
         /// hero too, since starting a match with it reads the hero registry. (Cards
-        /// unsigned/neutral would be offerable to no one under the roller's rules.)</summary>
+        /// signing them keeps the test independent of the archetype/neutral rules.)</summary>
         private static void ConfigureShopCatalog(int count = 12)
         {
             HeroRuntime.Configure(HeroDb(ShopHero));
@@ -502,14 +502,14 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Shop_FiltersToHeroArchetype_ExcludingNeutralsAndOffClass()
+        public void Shop_FiltersToHeroArchetypePlusNeutrals_ExcludingOffClass()
         {
             HeroRuntime.Configure(HeroDb("mage_hero", Archetype.Mage));
             var defs = new List<CardDefinition>();
             for (int i = 0; i < 5; i++)
                 defs.Add(ShopGuy($"mage_{i}", Rarity.Rare, new[] { Archetype.Mage }, null));   // class match
             for (int i = 0; i < 5; i++)
-                defs.Add(ShopGuy($"neutral_{i}", Rarity.Common, null, null));                  // neutral -> excluded
+                defs.Add(ShopGuy($"neutral_{i}", Rarity.Rare, null, null));                    // neutral -> offered
             for (int i = 0; i < 5; i++)
                 defs.Add(ShopGuy($"tank_{i}", Rarity.Rare, new[] { Archetype.Tank }, null));   // off-class -> excluded
             CardCatalogRuntime.Configure(defs);
@@ -521,8 +521,8 @@ namespace Game.Core.Tests
             {
                 Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id}: shop filled");
                 foreach (var offer in p.ShopOffers)
-                    StringAssert.StartsWith("mage_", offer.DefinitionId,
-                        $"P{p.Id}: only the hero's own class cards should be offered, got {offer.DefinitionId}");
+                    Assert.IsTrue(offer.DefinitionId.StartsWith("mage_") || offer.DefinitionId.StartsWith("neutral_"),
+                        $"P{p.Id}: only the hero's own class cards and neutral cards, got {offer.DefinitionId}");
             }
         }
 

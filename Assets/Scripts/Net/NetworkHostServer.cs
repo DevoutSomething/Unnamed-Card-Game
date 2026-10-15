@@ -50,10 +50,15 @@ namespace Game.Net
         private volatile bool _disposed;
         private NetChannel _channel;
 
-        public NetworkHostServer(int port, string hostName)
+        /// <summary>This host's NetProtocol.Fingerprint; a guest must match it to
+        /// join. Null skips the check (tools/tests only).</summary>
+        public string Fingerprint { get; }
+
+        public NetworkHostServer(int port, string hostName, string fingerprint = null)
         {
             Port = port;
             HostName = string.IsNullOrWhiteSpace(hostName) ? "Host" : hostName;
+            Fingerprint = fingerprint;
 
             _listener = new TcpListener(IPAddress.Any, port);
             _listener.Start();
@@ -120,6 +125,21 @@ namespace Game.Net
             switch (msg)
             {
                 case JoinRequestMessage join:
+                    // Different builds would play differently (see NetProtocol): turn
+                    // them away now, with the reason, rather than start a broken match.
+                    if (Fingerprint != null && join.Fingerprint != Fingerprint)
+                    {
+                        var refused = _channel;
+                        _channel = null;
+                        refused.Send(new JoinRejectedMessage
+                        {
+                            Reason = $"Game version mismatch (host {Fingerprint}, you {join.Fingerprint ?? "an older build"}). " +
+                                     "Both players need the same build — pull the latest and run Cards > Pipeline > Import All.",
+                        });
+                        refused.Dispose();
+                        return;
+                    }
+
                     OpponentName = string.IsNullOrWhiteSpace(join.PlayerName) ? "Opponent" : join.PlayerName;
                     OpponentHeroId = string.IsNullOrWhiteSpace(join.HeroId) ? null : join.HeroId;
                     _channel.Send(new WelcomeMessage { YourPlayerId = 1, HostName = HostName });

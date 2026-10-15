@@ -33,6 +33,14 @@ namespace Game.Cards {
         public int BuffHealth;
         public int DrawCount;
 
+        [Header("Tutor — search your deck")]
+        [Tooltip("Cards the caster picks from their own deck into their hand (the deck is shuffled after). 0 = none.")]
+        public int TutorCount;
+
+        [Header("Life cost — paid on cast, on top of the energy")]
+        [Tooltip("Health the caster loses when casting (a payment, not damage — like Blood Price).")]
+        public int LifeCost;
+
         [Header("Grant — gives the target guy a keyword ability")]
         [Tooltip("Ability id to grant to the target guy (e.g. 'lifesteal', 'overkill'). " +
                  "Blank = grant nothing. The target must be a guy, not a hero.")]

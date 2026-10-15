@@ -40,6 +40,11 @@ public record BuyPackCommand(int PlayerId, string PackId) : Command(PlayerId);
 /// an empty list skips the pack) go into the deck, the rest are discarded.</summary>
 public record ResolvePackCommand(int PlayerId, int[] KeepCardInstanceIds) : Command(PlayerId);
 
+/// <summary>The open pack's current selection (the whole set, sent on every
+/// click). Changes nothing yet — but if the shop timer runs out with the pack
+/// still open, exactly these cards are added (see CommandResolver.LeaveShop).</summary>
+public record SelectPackCardsCommand(int PlayerId, int[] CardInstanceIds) : Command(PlayerId);
+
 /// <summary>Picks one of the three augments offered this phase. AugmentId must
 /// be one of the player's own current offers.</summary>
 public record SelectAugmentCommand(int PlayerId, string AugmentId) : Command(PlayerId);
@@ -67,6 +72,20 @@ public record KeepDraftCardCommand(int PlayerId, int CardInstanceId) : Command(P
 /// <summary>Cuts the card currently on offer in the keep-4-cut-4 ceremony — it
 /// is discarded and never enters play. Same guards as KeepDraftCardCommand.</summary>
 public record CutDraftCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
+
+/// <summary>Makes one owed hand choice (see Player.PendingDiscards / PendingTopDecks):
+/// the card is discarded if a discard is owed, otherwise put on top of the deck.
+/// Allowed at any time, not just on your turn.</summary>
+public record ChooseHandCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
+
+/// <summary>Takes one owed tutor pick (Player.PendingTutors): the chosen card moves
+/// from the player's deck to their hand, then the deck is shuffled.</summary>
+public record ChooseTutorCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
+
+/// <summary>Polled by every client while someone owes hand choices; a no-op until
+/// that player's HandChoiceDeadlineUtc has passed by the resolver's own clock, then
+/// it makes their remaining choices at random. No PlayerId (system command).</summary>
+public record ForceEndHandChoicesCommand() : Command(-1);
 
 /// <summary>
 /// Dev tools (the F1 panel). Refused unless GameState.TestMode — local test
