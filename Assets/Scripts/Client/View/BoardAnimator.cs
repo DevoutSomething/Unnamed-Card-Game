@@ -42,15 +42,20 @@ namespace Game.Client.View
         const float DeathTime = 0.38f;
         const float FloatTextTime = 0.85f;
         const float FloatTextRise = 46f;
-        const float SpellFlyTime = 0.22f;
-        const float SpellHoldTime = 0.75f;
-        const float SpellRevealScale = 0.7f;
+        const float SpellFlyTime = 0.22f;        // every spell: out of the caster's hand to the side of the board...
+        const float SpellAimTime = 0.18f;        // ...a line shoots to its target...
+        const float SpellHoldTime = 0.8f;        // ...held this long, then its effects land as it fades
+        const float SpellRevealScale = 0.75f;
+        static readonly Vector2 SpellRevealSpot = new Vector2(0.13f, 0.55f);   // left of the lanes: never covers the target
         const float DrawFlyTime = 0.32f;
         const float DrawStagger = 0.1f;
         const float ToDeckTime = 0.4f;
         const float DiscardTime = 0.45f;
         const float PlayPopTime = 0.22f;
         const float OpponentPlayFlyTime = 0.3f;
+        const float GoldPulseTime = 0.16f;       // the goldgen guy bumps...
+        const float CoinFlyTime = 0.45f;         // ...and a coin arcs to its hero
+        const float GoldStagger = 0.18f;
         const float BacklogSpeedUp = 2.5f;       // batches queued behind this one: hurry
         const int RelaxedSwingCount = 8;         // a combat with more swings than this plays faster...
         const float MaxCombatSpeedUp = 2.5f;     // ...up to this much, so a full board stays a few seconds
@@ -62,6 +67,8 @@ namespace Game.Client.View
         static readonly Color TopColor = new Color(1f, 0.82f, 0.35f);
         static readonly Color BottomColor = new Color(0.45f, 0.72f, 1f);
         static readonly Color CombatColor = new Color(1f, 0.55f, 0.3f);
+        static readonly Color TutorColor = new Color(0.78f, 0.5f, 1f);
+        static readonly Color SpellTargetColor = new Color(1f, 0.85f, 0.3f);
 
         BoardView _board;
         Action _redraw;
@@ -71,6 +78,7 @@ namespace Game.Client.View
         float _batchStartedAt;
         float _batchSpeed = 1f;
         float _parallelUntil;   // when the last fire-and-forget tween finishes
+        readonly List<GameObject> _rings = new List<GameObject>();   // spell-target rings (live on board views, not the fx layer)
 
         public bool IsBusy => _running;
 
@@ -108,6 +116,8 @@ namespace Game.Client.View
                     case CardDiscardedEvent _:
                     case CardAddedToDeckEvent _:
                         return true;
+                    case GoldGainedEvent g when g.SourceCardId >= 0:   // goldgen / goldsteal
+                        return true;
                 }
             }
             return false;
@@ -130,6 +140,8 @@ namespace Game.Client.View
             _running = false;
             _parallelUntil = 0f;
             _board.ClearFx();
+            foreach (var ring in _rings) if (ring != null) Destroy(ring);
+            _rings.Clear();
             _board.SetInputBlocked(false);
             _redrawPending = false;
             if (redraw) _redraw?.Invoke();   // views may be mid-tween / hidden: rebuild them clean
@@ -220,7 +232,7 @@ namespace Game.Client.View
                         yield return Wait(CombatIntroPause);
                         break;
 
-                    case SpellCastEvent sc when sc.PlayerId != viewer && !string.IsNullOrEmpty(sc.DefinitionId):
+                    case SpellCastEvent sc when !string.IsNullOrEmpty(sc.DefinitionId):   // both players see it
                         yield return RevealSpell(sc);
                         break;
 
@@ -258,7 +270,9 @@ namespace Game.Client.View
                         break;
 
                     case GoldGainedEvent g when g.GoldGained > 0:
-                        FloatAt(_board.HeroPoint(g.PlayerId) + Vector3.down * 30f, $"+{g.GoldGained}g", GoldColor, 26);
+                        var source = g.SourceCardId >= 0 ? _board.FindCardView(g.SourceCardId) : null;
+                        if (source != null) yield return GoldGen(source, g.PlayerId, g.GoldGained);
+                        else FloatAt(_board.HeroPoint(g.PlayerId) + Vector3.down * 30f, $"+{g.GoldGained}g", GoldColor, 26);
                         break;
 
                     case CardDiedEvent died:
@@ -350,12 +364,49 @@ namespace Game.Client.View
             });
         }
 
-        /// <summary>The opponent's spell flies up from their hand, holds big
-        /// enough to read, and fades as its effects land.</summary>
+        /// <summary>Goldgen: the guy glints gold and bumps, a coin pops off it and arcs
+        /// to its hero, and "+N g" rises there as it lands.</summary>
+        IEnumerator GoldGen(RectTransform source, int playerId, int amount)
+        {
+            var flash = _board.AddFlash(source, new Color(1f, 0.82f, 0.3f, 0f));
+            Vector3 baseScale = source.localScale;
+            yield return Tween(GoldPulseTime, t =>
+            {
+                if (source != null) source.localScale = baseScale * (1f + 0.12f * Mathf.Sin(t * Mathf.PI));
+                if (flash != null) flash.color = new Color(1f, 0.82f, 0.3f, 0.5f * Mathf.Sin(t * Mathf.PI));
+                if (t >= 1f && flash != null) Destroy(flash.gameObject);
+            });
+            if (source == null) yield break;
+
+            Vector3 from = source.position;
+            Vector3 to = _board.HeroPoint(playerId);
+            var coin = _board.SpawnFxCoin(from);
+            bool landed = false;
+            Parallel(CoinFlyTime, t =>
+            {
+                if (coin == null) return;
+                float k = EaseInOut(t);
+                coin.position = Vector3.Lerp(from, to, k) + Vector3.up * (90f * Mathf.Sin(k * Mathf.PI));
+                coin.localScale = Vector3.one * (1f + 0.35f * Mathf.Sin(k * Mathf.PI));
+                coin.localRotation = Quaternion.Euler(0f, 0f, 360f * k);
+                if (t >= 1f && !landed)
+                {
+                    landed = true;
+                    Destroy(coin.gameObject);
+                    FloatAt(to + Vector3.down * 30f, $"+{amount}g", GoldColor, 28);
+                }
+            });
+            yield return Wait(GoldStagger);
+        }
+
+        /// <summary>Any spell, for both players: it flies out of the caster's hand to
+        /// the side of the board, big enough to read; a line shoots from it to its
+        /// target (a guy or a hero), which gets ringed; a beat later it all fades as
+        /// the spell's effects land.</summary>
         IEnumerator RevealSpell(SpellCastEvent sc)
         {
             Vector3 from = _board.HandPoint(sc.PlayerId);
-            Vector3 to = _board.ScreenPoint(new Vector2(0.5f, 0.56f));
+            Vector3 to = _board.ScreenPoint(SpellRevealSpot);
             var card = _board.SpawnFxCard(sc.DefinitionId, sc.PlayerId, from, SpellRevealScale * 0.4f);
             if (card == null) yield break;
             var group = card.GetComponent<CanvasGroup>();
@@ -367,12 +418,37 @@ namespace Game.Client.View
                 card.position = Vector3.Lerp(from, to, k);
                 card.localScale = Vector3.one * Mathf.Lerp(SpellRevealScale * 0.4f, SpellRevealScale, k);
             });
-            yield return Wait(SpellHoldTime);
-            Parallel(0.25f, t =>
+
+            RectTransform target =
+                sc.TargetCardInstanceId >= 0 ? _board.FindCardView(sc.TargetCardInstanceId) :
+                sc.TargetPlayerId >= 0 ? _board.HeroPortrait(sc.TargetPlayerId) : null;
+            RectTransform line = null;
+            GameObject ring = null;
+            if (target != null && card != null)
             {
-                if (card == null) return;
+                line = _board.SpawnFxLine(card.position, target.position, SpellTargetColor, 5f);
+                line.SetAsFirstSibling();   // under the card
+                ring = _board.AddTargetRing(target, SpellTargetColor);
+                _rings.Add(ring);
+                float length = line.sizeDelta.x;
+                yield return Tween(SpellAimTime, t =>
+                {
+                    if (line != null) line.sizeDelta = new Vector2(length * EaseOut(t), line.sizeDelta.y);
+                });
+            }
+
+            yield return Wait(SpellHoldTime);
+            var lineGroup = line != null ? line.GetComponent<CanvasGroup>() : null;
+            var ringGroup = ring != null ? ring.GetComponent<CanvasGroup>() : null;
+            Parallel(0.3f, t =>
+            {
                 if (group != null) group.alpha = 1f - t;
-                if (t >= 1f) Destroy(card.gameObject);
+                if (lineGroup != null) lineGroup.alpha = 1f - t;
+                if (ringGroup != null) ringGroup.alpha = 1f - t;
+                if (t < 1f) return;
+                if (card != null) Destroy(card.gameObject);
+                if (line != null) Destroy(line.gameObject);
+                if (ring != null) { _rings.Remove(ring); Destroy(ring); }
             });
         }
 
@@ -443,6 +519,9 @@ namespace Game.Client.View
                         yield return Arrive(d.PlayerId, d.CardInstanceId, _board.DeckPoint(d.PlayerId), hidden, arrivingBacks);
                         break;
                     case CardTutoredEvent t:
+                        // The opponent's search is announced; the card arrives like a draw.
+                        if (t.PlayerId != viewer)
+                            FloatAt(_board.DeckPoint(t.PlayerId) + Vector3.up * 60f, "TUTORED A CARD", TutorColor, 22);
                         yield return Arrive(t.PlayerId, t.CardInstanceId, _board.DeckPoint(t.PlayerId), hidden, arrivingBacks);
                         break;
                     case CardConjuredEvent c:

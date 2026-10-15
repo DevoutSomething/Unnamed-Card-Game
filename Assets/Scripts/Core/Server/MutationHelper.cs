@@ -262,7 +262,8 @@ namespace Game.Core.Server
         }
 
         /// <summary>Move gold from victim to thief, capped by what the victim has.</summary>
-        public static void StealGold(Player thief, Player victim, int amount, List<GameEvent> events)
+        public static void StealGold(Player thief, Player victim, int amount, List<GameEvent> events,
+                                     int sourceCardId = -1)
         {
             if (amount <= 0) return;
 
@@ -273,7 +274,7 @@ namespace Game.Core.Server
             thief.Gold += stolen;
 
             events.Add(new GoldLostEvent(victim.Id, stolen));
-            events.Add(new GoldGainedEvent(thief.Id, stolen));
+            events.Add(new GoldGainedEvent(thief.Id, stolen, sourceCardId));
         }
 
         /// <summary>Restore player health, capped at MaxHealth. Emits only on change.</summary>
@@ -324,13 +325,15 @@ namespace Game.Core.Server
             events.Add(new PlayerLostHealthEvent(target.Id, amount, target.Health));
         }
 
-        public static void GiveGold(Player player, int amount, List<GameEvent> events)
+        /// <param name="sourceCardId">The guy whose ability paid this (for the client's
+        /// coin animation), or -1 for anything else.</param>
+        public static void GiveGold(Player player, int amount, List<GameEvent> events, int sourceCardId = -1)
         {
             if (amount <= 0) return;
 
             player.Gold += amount;
 
-            events.Add(new GoldGainedEvent(player.Id, amount));
+            events.Add(new GoldGainedEvent(player.Id, amount, sourceCardId));
         }
 
         /// <summary>

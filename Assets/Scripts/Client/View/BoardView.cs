@@ -213,6 +213,13 @@ namespace Game.Client.View
         Text _turnPopupLabel;
         float _turnPopupShownAt;
 
+        // "OPPONENT IS SEARCHING THEIR DECK..." — a pulsing violet plate under their
+        // hand for as long as they're picking a tutored card, so the wait is explained.
+        static readonly Color SearchingColor = new Color(0.78f, 0.5f, 1f);
+        GameObject _opponentStatus;
+        GameObject _opponentStatusOutline;
+        Text _opponentStatusLabel;
+
         // ------------------------------------------------------------------
         // Build (once)
         // ------------------------------------------------------------------
@@ -262,6 +269,7 @@ namespace Game.Client.View
             BuildLaneTooltip(canvasGo.transform);
             BuildEventBanner(canvasGo.transform);
             BuildTurnPopup(canvasGo.transform);
+            BuildOpponentStatus(canvasGo.transform);
             BuildTutorPicker(canvasGo.transform);   // under the preview, so its cards still enlarge on hover
             _fxLayer = AddRect(canvasGo.transform, "Fx", Vector2.zero, Vector2.one);   // flying cards, damage numbers
             _preview.Build(canvasGo.transform, _db, _skins);   // above the board, below game-over
@@ -884,6 +892,14 @@ namespace Game.Client.View
                 else _choiceTimer.text = "";
             }
 
+            // The opponent-is-searching plate breathes, like the choice plate.
+            if (_opponentStatus != null && _opponentStatus.activeSelf)
+            {
+                var edge = SearchingColor;
+                edge.a = 0.45f + 0.55f * (0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 4f));
+                SetOutlineColor(_opponentStatusOutline, edge);
+            }
+
             // Combat parked on a post-combat choice: keep the phase bar's countdown live.
             if (_lastState != null && _lastState.AwaitingChoicesAfterCombat)
             {
@@ -992,6 +1008,34 @@ namespace Game.Client.View
             _turnPopup.SetActive(false);
         }
 
+        /// <summary>The opponent-is-searching plate. Built hidden; Redraw shows it while they owe a tutor pick.</summary>
+        void BuildOpponentStatus(Transform canvas)
+        {
+            var rect = AddRect(canvas, "OpponentStatus", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
+            rect.pivot = new Vector2(0.5f, 1);
+            rect.anchoredPosition = new Vector2(0, -(PhaseBarH + StatBarH + 40f));
+            rect.sizeDelta = new Vector2(640, 54);
+            var bg = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(bg, new Color(0.07f, 0.06f, 0.12f, 0.95f));
+            bg.raycastTarget = false;
+            _opponentStatusOutline = AddOutline(rect, "Edge", 3f, SearchingColor, inset: 0f);
+
+            _opponentStatusLabel = AddLabel(rect, "Text", Vector2.zero, Vector2.one, 22, TextAnchor.MiddleCenter);
+            _opponentStatusLabel.fontStyle = FontStyle.Bold;
+            _opponentStatusLabel.color = SearchingColor;
+
+            _opponentStatus = rect.gameObject;
+            _opponentStatus.SetActive(false);
+        }
+
+        void RedrawOpponentStatus(Player opponent)
+        {
+            bool searching = opponent.PendingTutors > 0;
+            _opponentStatus.SetActive(searching);
+            if (searching)
+                _opponentStatusLabel.text = $"OPPONENT (P{opponent.Id + 1}) IS SEARCHING THEIR DECK FOR A CARD...";
+        }
+
         void BuildGameOverOverlay(Transform canvas)
         {
             _gameOverOverlay = new GameObject("GameOver", typeof(RectTransform), typeof(Image));
@@ -1091,6 +1135,7 @@ namespace Game.Client.View
             _endPhaseLive = viewerActive;
 
             RedrawOpponentHand(state.Players[opponentId]);
+            RedrawOpponentStatus(state.Players[opponentId]);
             RedrawDeckPile(_deckPiles[0], state.Players[viewerPlayerId].Deck.Count);
             RedrawDeckPile(_deckPiles[1], state.Players[opponentId].Deck.Count);
         }
@@ -1742,6 +1787,7 @@ namespace Game.Client.View
         public bool IsInHandView(int instanceId) => _handViews.TryGetValue(instanceId, out var rect) && rect != null;
 
         public Vector3 HeroPoint(int playerId) => _heroPanels[PanelOf(playerId)].Portrait.position;
+        public RectTransform HeroPortrait(int playerId) => _heroPanels[PanelOf(playerId)].Portrait;
         public Vector3 DeckPoint(int playerId) => _deckPiles[PanelOf(playerId)].Top.position;
         public RectTransform DeckPile(int playerId) => _deckPiles[PanelOf(playerId)].Root;
 
@@ -1843,6 +1889,64 @@ namespace Game.Client.View
             outline.effectColor = new Color(0f, 0f, 0f, 0.9f);
             outline.effectDistance = new Vector2(2f, -2f);
             return label;
+        }
+
+        /// <summary>A gold coin on the fx layer (goldgen): a round gold disc with a soft glow behind it.</summary>
+        public RectTransform SpawnFxCoin(Vector3 worldPos)
+        {
+            var rect = AddRect(_fxLayer, "Coin", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+            rect.sizeDelta = new Vector2(30f, 30f);
+            rect.position = worldPos;
+
+            if (UiSprites.Glow != null)
+            {
+                var glow = AddRect(rect, "Glow", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                glow.sizeDelta = new Vector2(78f, 78f);
+                var glowImage = glow.gameObject.AddComponent<Image>();
+                glowImage.sprite = UiSprites.Glow;
+                glowImage.color = new Color(1f, 0.8f, 0.3f, 0.7f);
+                glowImage.raycastTarget = false;
+                UiSprites.MakeAdditive(glowImage);
+            }
+            var disc = AddRect(rect, "Disc", Vector2.zero, Vector2.one);
+            var discImage = disc.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(discImage, new Color(1f, 0.8f, 0.25f), 0.5f);   // corners wider than the disc = round
+            discImage.raycastTarget = false;
+            var mark = AddLabel(disc, "G", Vector2.zero, Vector2.one, 18, TextAnchor.MiddleCenter);
+            mark.text = "G";
+            mark.fontStyle = FontStyle.Bold;
+            mark.color = new Color(0.55f, 0.36f, 0.05f);
+            return rect;
+        }
+
+        /// <summary>A straight bar on the fx layer from one point to another (a spell
+        /// aiming at its target). Pivoted at `from`, so growing sizeDelta.x draws it out.</summary>
+        public RectTransform SpawnFxLine(Vector3 from, Vector3 to, Color color, float thickness)
+        {
+            Vector3 a = _fxLayer.InverseTransformPoint(from);
+            Vector3 b = _fxLayer.InverseTransformPoint(to);
+            Vector2 d = b - a;
+            var rect = AddRect(_fxLayer, "AimLine", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+            rect.pivot = new Vector2(0f, 0.5f);
+            rect.localPosition = a;
+            rect.sizeDelta = new Vector2(d.magnitude, thickness);
+            rect.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = color;
+            image.raycastTarget = false;
+            rect.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+            return rect;
+        }
+
+        /// <summary>A bright frame around a spell's target (a card view or a hero
+        /// portrait), sized for its scale. The caller destroys it.</summary>
+        public GameObject AddTargetRing(RectTransform target, Color color)
+        {
+            float scale = Mathf.Max(0.05f, target.localScale.x);
+            var ring = AddOutline(target, "SpellTarget", 4f / scale, color, inset: -6f / scale);
+            var group = ring.AddComponent<CanvasGroup>();
+            group.blocksRaycasts = false;
+            return ring;
         }
 
         /// <summary>A rounded colour wash over a card view (hit flash), invisible until faded up.</summary>

@@ -35,7 +35,8 @@ namespace Game.Core.Events
     public record CardHealedEvent(int CardInstanceId, int Amount, int DamageHealed) : GameEvent;
     public record CardBuffedEvent(int CardInstanceId, int AttackChange, int HealthChange) : GameEvent;
     public record CardGainedAbilityEvent(int CardInstanceId, string AbilityId, int X) : GameEvent;
-    public record GoldGainedEvent(int PlayerId, int GoldGained) : GameEvent;
+    /// <summary>SourceCardId: the guy whose ability made the gold (goldgen, goldsteal), or -1.</summary>
+    public record GoldGainedEvent(int PlayerId, int GoldGained, int SourceCardId = -1) : GameEvent;
     public record GoldLostEvent(int PlayerId, int GoldLost) : GameEvent;
 
     public record CombatResolvedEvent(int LaneIndex) : GameEvent;

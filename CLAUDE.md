@@ -17,7 +17,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   - `State/PackCatalog.cs`, `State/MatchEventCatalog.cs`, `Lanes/LaneCatalog` — hardcoded catalogs.
   - `Abilities/` — ability definitions + `AbilityRuntime.Sum(...)`.
 - **`Assets/Scripts/Client/`** — `GameController` (MonoBehaviour entry point; submits
-  commands, redraws on every event batch) and `View/*` (all UI **built from code**:
+  commands, redraws on every event batch — or lets `BoardAnimator` play it out first) and `View/*` (all UI **built from code**:
   `BoardView`, `ShopView`, `DraftView`, `AugmentView`, `LobbyView`, `DevPanelView`).
   The scene is nearly empty. Views never contain rules.
 - **`Assets/Scripts/Net/`** — online play (see **Networking** below).
@@ -161,6 +161,9 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
   growth, draws) → next slot. So a top-decked card is drawn straight back; a bottom-decked
   one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
   `ActingPlayerId` switches to the chooser.
+- **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
+  TargetCardId, TargetPlayerId)` right before its damage (target both -1 = pierce;
+  0-attack guys emit nothing). `NetProtocol.Version` is **8**.
 - **Continuous effects** run after every command (`CommandResolver.ApplyContinuousEffects`):
   `bulk` = +X/+X per enemy deck card (`CardInstance.DeckSizeBonus`, on board and in hand;
   losing bonus uses `RemoveStatModifier`, which never kills). Trasher = trash_bottom + bulk.
@@ -213,7 +216,43 @@ You normally **cannot** run Unity batch mode or the Test Runner. Instead:
   shockwave for Legendary, deal-out animation. `PackRipFx`: the rip.
 - `BoardView`: Arena/PvZ-Heroes-style board — opponent hand as fanned card backs under
   the top bar, deck piles with counts, fanned own hand (`HandFan*` consts, tuned for 9),
-  "YOUR TURN" popup, glowing End Phase.
+  "YOUR TURN" popup, glowing End Phase. Hero panels show energy as text only (the
+  energy dot row was removed as clutter). A pulsing violet "OPPONENT IS SEARCHING
+  THEIR DECK..." plate shows while the opponent owes a tutor pick.
+
+### Board animations (`Client/View/BoardAnimator.cs`)
+Event batches are **played out**, not snapped to. `GameController.HandleEvents` hands a
+batch to `BoardAnimator.Enqueue` when `IsWorthAnimating` (and no shop/augment is
+open); otherwise it redraws instantly as before. Per batch:
+1. **Old board** (before the redraw), walking the events in order: "COMBAT" popup,
+   each swing as a lunge (`CardAttackedEvent`), hit flash + floating damage/heal/buff
+   numbers, hero jolt, deaths fade and tip over, **every spell** (both players)
+   flies from the caster's hand to the left of the lanes with a line + ring on its
+   target (`SpellCastEvent.DefinitionId`/targets), and **goldgen** (a coin arcs from
+   the guy to its hero: `GoldGainedEvent.SourceCardId`).
+2. **Redraw** (the real one, `GameController.RedrawNow`).
+3. **New board**: put-on-top/bottom cards fly to the deck tagged TOP/BOTTOM, discards
+   lift and fade, draws/tutors fly in from the deck (the opponent's as backs, plus a
+   "TUTORED A CARD" tag), conjures fly in from mid-board, own plays pop into the slot,
+   the opponent's fly in from their hand, cards shuffled into a deck (Clutter) land on
+   the pile.
+Rules (all knobs are `const`s at the top of the class):
+- The state is already final; animation is display only, so it's online-safe by
+  construction (the guest animates the same events it receives).
+- While busy: board clicks are blocked (`BoardView.SetInputBlocked`), turn actions
+  are refused (`GameController.Animating`, in `RejectDuringNewTurnPause`), and any
+  `Redraw()` is **deferred** to the end (`RequestRedraw`). The new-turn countdown,
+  "YOUR TURN" popup and the interlude countdown wait for it too.
+- Views are found by instance id (`BoardView.FindCardView`, filled each redraw);
+  cards leaving a hand are lifted onto the fx layer (`StealCardView`) **before** the
+  redraw destroys them. Every tween is null-safe against destroyed views.
+- Backlog: queued batches play `BacklogSpeedUp`× faster; combats with many swings
+  speed up (`RelaxedSwingCount`/`MaxCombatSpeedUp`). A **watchdog** (15 s) cancels and
+  redraws, so the board can't stick. `Cancel()` on leaving the match / new match.
+- Adding an animation: emit (or enrich) an event in Core — positional fields are
+  appended with defaults so old call sites compile — handle it in `PlayOnOldBoard`
+  (needs the pre-change views) or `PlayOnNewBoard` (needs the result), add it to
+  `IsWorthAnimating`, and bump `NetProtocol.Version`.
 
 ## Conventions
 

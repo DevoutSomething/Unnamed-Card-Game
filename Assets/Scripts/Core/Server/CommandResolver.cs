@@ -1944,14 +1944,14 @@ namespace Game.Core.Server
                         card, AbilityTrigger.StartOfTurn, AbilityEffect.GainGold, AbilityTarget.Owner);
                     if (gold > 0)
                     {
-                        MutationHelper.GiveGold(player, gold, events);
+                        MutationHelper.GiveGold(player, gold, events, card.InstanceId);
                     }
 
                     int steal = AbilityRuntime.Sum(
                         card, AbilityTrigger.StartOfTurn, AbilityEffect.StealGold, AbilityTarget.Owner);
                     if (steal > 0)
                     {
-                        MutationHelper.StealGold(player, opponent, steal, events);
+                        MutationHelper.StealGold(player, opponent, steal, events, card.InstanceId);
                     }
                 }
             }
