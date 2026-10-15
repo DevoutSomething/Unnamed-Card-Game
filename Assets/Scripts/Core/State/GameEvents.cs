@@ -45,6 +45,8 @@ namespace Game.Core.Events
     public record CardGrantedEvent(int PlayerId, int CardInstanceId, string DefinitionId, string Zone) : GameEvent;
     public record CardBoughtEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
     public record CardRemovedFromDeckEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
+    /// <summary>A dev-tools action went through (see DevCommand); Text says what it did.</summary>
+    public record DevActionEvent(string Text) : GameEvent;
     public record PackOpenedEvent(int PlayerId, string PackId, int Cost, int[] CardInstanceIds) : GameEvent;
     public record PackResolvedEvent(int PlayerId, string PackId, int KeptCount) : GameEvent;
 

@@ -1,0 +1,22 @@
+{
+  "cardId": "test_epic_01",
+  "type": "guy",
+  "displayName": "TEST Epic",
+  "energyCost": 1,
+  "goldCost": 0,
+  "description": "Placeholder Epic for testing pack animations. Test Pack only.",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": [
+    "Colorless"
+  ],
+  "tribes": [],
+  "tags": [
+    "token",
+    "test"
+  ],
+  "baseAttack": 3,
+  "baseHealth": 3,
+  "abilities": [],
+  "killRewardGold": 0
+}

@@ -6,8 +6,9 @@ public abstract record Command(int PlayerId);
 /// <summary>Draft defaults false: the direct-resolver path (tests, headless
 /// tools) starts straight into turn 1, as it always has. Real matches pass
 /// Draft=true (see LocalGameServer.StartNewGame) to run the keep-4-cut-4
-/// opening ceremony before the first turn.</summary>
-public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = false) : Command(-1);
+/// opening ceremony before the first turn. TestMode (local hot-seat only, see
+/// GameController.StartLocalMatch) unlocks testing aids like the Test Pack.</summary>
+public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = false, bool TestMode = false) : Command(-1);
 
 /// <summary>
 /// Plays a card from hand. Guys use LaneIndex/SlotIndex to pick where they
@@ -66,6 +67,15 @@ public record KeepDraftCardCommand(int PlayerId, int CardInstanceId) : Command(P
 /// <summary>Cuts the card currently on offer in the keep-4-cut-4 ceremony — it
 /// is discarded and never enters play. Same guards as KeepDraftCardCommand.</summary>
 public record CutDraftCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
+
+/// <summary>
+/// Dev tools (the F1 panel). Refused unless GameState.TestMode — local test
+/// matches only, never online. PlayerId -1 = both players. Actions:
+///   "gold"/"addgold" (Value), "energy" (Value = cap, refilled), "health" (Value),
+///   "draw" (Value cards), "give" (Arg = card id, into hand),
+///   "skipdraft", "goto" (Arg = Shop | Augment | Event | Combat | Turn).
+/// </summary>
+public record DevCommand(int PlayerId, string Action, int Value = 0, string Arg = null) : Command(PlayerId);
 
 /// <summary>Polled by every client's GameController.Update() while the draft
 /// timer runs; a no-op unless the resolver's own clock confirms the current

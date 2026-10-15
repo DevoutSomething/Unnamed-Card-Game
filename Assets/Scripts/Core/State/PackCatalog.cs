@@ -22,10 +22,24 @@ namespace Game.Core.Packs
 
         public int CardCount = 4;
 
+        /// <summary>Set = no rarity rolls: exactly one card of each listed
+        /// rarity, dealt in a shuffled order (CardCount and the weights are
+        /// ignored). Used by the Test Pack.</summary>
+        public Rarity[] FixedRarities;
+
+        /// <summary>Only offered (and only buyable) in a local test match —
+        /// GameState.TestMode.</summary>
+        public bool TestOnly;
+
+        /// <summary>Set = roll from every card with this tag instead of the
+        /// player's classes (the Test Pack rolls the "test" cards).</summary>
+        public string PoolTag;
+
         // Relative chances per card, normally out of 100.
         public int CommonWeight;
         public int RareWeight;
         public int EpicWeight;
+        public int MythicWeight;
         public int LegendaryWeight;
 
         public int WeightFor(Rarity rarity) => rarity switch
@@ -33,6 +47,7 @@ namespace Game.Core.Packs
             Rarity.Common => CommonWeight,
             Rarity.Rare => RareWeight,
             Rarity.Epic => EpicWeight,
+            Rarity.Mythic => MythicWeight,
             Rarity.Legendary => LegendaryWeight,
             _ => 0,
         };
@@ -71,7 +86,23 @@ namespace Game.Core.Packs
             LegendaryWeight = 5,
         };
 
-        static readonly List<PackDefinition> _all = new List<PackDefinition> { Free, Rare };
+        /// <summary>Local test matches only: free, unlimited, and always exactly
+        /// one Rare, Epic, Mythic and Legendary (shuffled, so the hover tells
+        /// still matter), from the placeholder "test" cards — for trying out
+        /// the pack animations without grinding for a lucky pull.</summary>
+        public static readonly PackDefinition Test = new PackDefinition
+        {
+            Id = "test",
+            DisplayName = "Test Pack",
+            Description = "Local test matches only. One Rare, Epic, Mythic and Legendary.",
+            GoldCost = 0,
+            OncePerShopVisit = false,
+            TestOnly = true,
+            PoolTag = "test",
+            FixedRarities = new[] { Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary },
+        };
+
+        static readonly List<PackDefinition> _all = new List<PackDefinition> { Free, Rare, Test };
 
         public static IReadOnlyList<PackDefinition> All => _all;
 

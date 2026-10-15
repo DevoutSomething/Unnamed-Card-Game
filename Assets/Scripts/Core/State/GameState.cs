@@ -38,6 +38,10 @@ namespace Game.Core.State
         /// stamps it and clients only wait it out.</summary>
         public DateTime? NewTurnStartsUtc { get; set; }
 
+        /// <summary>A local test match (hot-seat only — never online): unlocks
+        /// testing aids such as the Test Pack in the shop.</summary>
+        public bool TestMode { get; set; }
+
         /// <summary>True while a post-combat turn start is still being held back
         /// (see NewTurnStartsUtc). A method, not a property, so it isn't sent
         /// over the wire as a stale snapshot.</summary>

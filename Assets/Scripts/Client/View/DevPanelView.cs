@@ -1,0 +1,249 @@
+using System;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace Game.Client.View
+{
+    /// <summary>
+    /// The F1 dev tools panel: set gold/energy/health, draw or give cards, and
+    /// jump straight to any phase — for testing quickly. Only exists in the
+    /// Unity Editor or a development build (<see cref="Enabled"/>), and only
+    /// does anything in a local test match: every button sends a DevCommand,
+    /// which the resolver refuses unless GameState.TestMode is on.
+    /// </summary>
+    public class DevPanelView
+    {
+        /// <summary>Editor or development build only — never a release build.</summary>
+        public static bool Enabled => Application.isEditor || Debug.isDebugBuild;
+
+        static readonly Color PanelColor = new Color(0.05f, 0.06f, 0.09f, 0.96f);
+        static readonly Color ButtonColor = new Color(0.25f, 0.30f, 0.42f);
+        static readonly Color TargetOnColor = new Color(0.85f, 0.55f, 0.15f);
+        static readonly Color JumpColor = new Color(0.30f, 0.45f, 0.30f);
+
+        GameController _controller;
+        GameObject _canvasRoot;
+        Text _status;
+        int _target = 0;                       // 0 = P1, 1 = P2, -1 = both
+        readonly Image[] _targetButtons = new Image[3];
+
+        public bool Visible => _canvasRoot != null && _canvasRoot.activeSelf;
+
+        public void Build(GameController controller)
+        {
+            _controller = controller;
+
+            var canvasGo = new GameObject("DevCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            _canvasRoot = canvasGo;
+            var canvas = canvasGo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 50;   // over the board, shop and augment screens
+            var scaler = canvasGo.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.matchWidthOrHeight = 0.5f;
+
+            var panel = Rect(canvasGo.transform, "Panel");
+            panel.anchorMin = panel.anchorMax = new Vector2(1f, 0.5f);
+            panel.pivot = new Vector2(1f, 0.5f);
+            panel.anchoredPosition = new Vector2(-12f, 0f);
+            panel.sizeDelta = new Vector2(400f, 640f);
+            var bg = panel.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(bg, PanelColor);
+
+            var col = panel.gameObject.AddComponent<VerticalLayoutGroup>();
+            col.padding = new RectOffset(16, 16, 14, 14);
+            col.spacing = 8f;
+            col.childControlWidth = true;
+            col.childControlHeight = true;
+            col.childForceExpandWidth = true;
+            col.childForceExpandHeight = false;
+
+            Label(panel, "DEV TOOLS   <size=14><color=#A0A8B8>F1 to hide · local matches only</color></size>", 22, 30);
+
+            // Who the stat/card buttons affect.
+            var targetRow = Row(panel);
+            Label(targetRow, "Affects", 16, 34, width: 70);
+            string[] names = { "P1", "P2", "Both" };
+            int[] ids = { 0, 1, -1 };
+            for (int i = 0; i < 3; i++)
+            {
+                int id = ids[i];
+                _targetButtons[i] = Button(targetRow, names[i], ButtonColor, () => { _target = id; RefreshTargets(); }).image;
+            }
+            RefreshTargets();
+
+            var goldRow = Row(panel);
+            Label(goldRow, "Gold", 16, 34, width: 70);
+            var gold = Input(goldRow, "999");
+            Button(goldRow, "Set", ButtonColor, () => Send("gold", Num(gold, 999)));
+            Button(goldRow, "+100", ButtonColor, () => Send("addgold", 100));
+            Button(goldRow, "+1000", ButtonColor, () => Send("addgold", 1000));
+
+            var energyRow = Row(panel);
+            Label(energyRow, "Energy", 16, 34, width: 70);
+            var energy = Input(energyRow, "10");
+            Button(energyRow, "Set", ButtonColor, () => Send("energy", Num(energy, 10)));
+
+            var healthRow = Row(panel);
+            Label(healthRow, "Health", 16, 34, width: 70);
+            var health = Input(healthRow, "30");
+            Button(healthRow, "Set", ButtonColor, () => Send("health", Num(health, 30)));
+
+            var drawRow = Row(panel);
+            Label(drawRow, "Cards", 16, 34, width: 70);
+            Button(drawRow, "Draw 1", ButtonColor, () => Send("draw", 1));
+            Button(drawRow, "Draw 3", ButtonColor, () => Send("draw", 3));
+
+            var giveRow = Row(panel);
+            Label(giveRow, "Give", 16, 34, width: 70);
+            var give = Input(giveRow, "card id, e.g. clutterer_01", wide: true);
+            Button(giveRow, "Give", ButtonColor, () => Send("give", 0, give.text.Trim()));
+
+            Label(panel, "JUMP TO", 16, 26);
+            var jumpA = Row(panel);
+            Button(jumpA, "Skip Draft", JumpColor, () => Send("skipdraft"));
+            Button(jumpA, "P1 Turn", JumpColor, () => Send("goto", 0, "Turn"));
+            Button(jumpA, "Combat", JumpColor, () => Send("goto", 0, "Combat"));
+            var jumpB = Row(panel);
+            Button(jumpB, "Augment", JumpColor, () => Send("goto", 0, "Augment"));
+            Button(jumpB, "Event", JumpColor, () => Send("goto", 0, "Event"));
+            Button(jumpB, "Shop", JumpColor, () => Send("goto", 0, "Shop"));
+
+            _status = Label(panel, "", 15, 44);
+            _status.color = new Color(1f, 0.82f, 0.35f);
+
+            _canvasRoot.SetActive(false);
+        }
+
+        public void Toggle() => SetVisible(!Visible);
+
+        public void SetVisible(bool visible)
+        {
+            if (_canvasRoot == null) return;
+            _canvasRoot.SetActive(visible);
+            if (visible) ShowStatus(_controller.DevToolsUsable ? "" : "Dev tools only work in a local match.");
+        }
+
+        public void ShowStatus(string text)
+        {
+            if (_status != null) _status.text = text ?? "";
+        }
+
+        void Send(string action, int value = 0, string arg = null)
+        {
+            if (!_controller.DevToolsUsable)
+            {
+                ShowStatus("Dev tools only work in a local match.");
+                return;
+            }
+            _controller.Dev(_target, action, value, arg);
+        }
+
+        void RefreshTargets()
+        {
+            int[] ids = { 0, 1, -1 };
+            for (int i = 0; i < 3; i++)
+                if (_targetButtons[i] != null)
+                    _targetButtons[i].color = ids[i] == _target ? TargetOnColor : ButtonColor;
+        }
+
+        static int Num(InputField field, int fallback) =>
+            int.TryParse(field.text.Trim(), out int v) ? v : fallback;
+
+        // ------------------------------------------------------------------
+        // tiny UI helpers
+        // ------------------------------------------------------------------
+
+        static RectTransform Rect(Transform parent, string name)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            var rect = (RectTransform)go.transform;
+            rect.SetParent(parent, false);
+            return rect;
+        }
+
+        static RectTransform Row(Transform parent)
+        {
+            var rect = Rect(parent, "Row");
+            rect.gameObject.AddComponent<LayoutElement>().preferredHeight = 38f;
+            var row = rect.gameObject.AddComponent<HorizontalLayoutGroup>();
+            row.spacing = 6f;
+            row.childControlWidth = true;
+            row.childControlHeight = true;
+            row.childForceExpandWidth = true;
+            row.childForceExpandHeight = true;
+            return rect;
+        }
+
+        static Text Label(Transform parent, string text, int size, float height, float width = -1f)
+        {
+            var rect = Rect(parent, "Label");
+            var le = rect.gameObject.AddComponent<LayoutElement>();
+            le.preferredHeight = height;
+            if (width > 0) { le.preferredWidth = width; le.flexibleWidth = 0f; }
+            var label = rect.gameObject.AddComponent<Text>();
+            label.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.fontSize = size;
+            label.fontStyle = FontStyle.Bold;
+            label.color = Color.white;
+            label.alignment = TextAnchor.MiddleLeft;
+            label.supportRichText = true;
+            label.horizontalOverflow = HorizontalWrapMode.Wrap;
+            label.raycastTarget = false;
+            label.text = text;
+            return label;
+        }
+
+        static Button Button(Transform parent, string text, Color color, Action onClick)
+        {
+            var rect = Rect(parent, text);
+            var image = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(image, color, 1.6f);
+            var button = rect.gameObject.AddComponent<Button>();
+            button.onClick.AddListener(() => onClick());
+            var label = Label(rect, text, 15, 0f);
+            label.alignment = TextAnchor.MiddleCenter;
+            var lr = label.rectTransform;
+            lr.anchorMin = Vector2.zero;
+            lr.anchorMax = Vector2.one;
+            lr.offsetMin = lr.offsetMax = Vector2.zero;
+            UnityEngine.Object.Destroy(label.GetComponent<LayoutElement>());
+            return button;
+        }
+
+        static InputField Input(Transform parent, string placeholder, bool wide = false)
+        {
+            var rect = Rect(parent, "Input");
+            var le = rect.gameObject.AddComponent<LayoutElement>();
+            le.flexibleWidth = wide ? 3f : 1f;
+            var image = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(image, new Color(1f, 1f, 1f, 0.10f), 1.6f);
+            var input = rect.gameObject.AddComponent<InputField>();
+
+            Text Inner(string name, Color color, FontStyle style)
+            {
+                var t = Rect(rect, name);
+                t.anchorMin = Vector2.zero;
+                t.anchorMax = Vector2.one;
+                t.offsetMin = new Vector2(8f, 0f);
+                t.offsetMax = new Vector2(-8f, 0f);
+                var text = t.gameObject.AddComponent<Text>();
+                text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                text.fontSize = 15;
+                text.fontStyle = style;
+                text.color = color;
+                text.alignment = TextAnchor.MiddleLeft;
+                text.supportRichText = false;
+                text.raycastTarget = false;
+                return text;
+            }
+
+            var ph = Inner("Placeholder", new Color(1f, 1f, 1f, 0.35f), FontStyle.Italic);
+            ph.text = placeholder;
+            input.placeholder = ph;
+            input.textComponent = Inner("Text", Color.white, FontStyle.Normal);
+            return input;
+        }
+    }
+}

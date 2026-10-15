@@ -70,6 +70,7 @@ namespace Game.Client
         private AugmentView _augment;
         private DraftView _draft;
         private LobbyView _lobby;
+        private DevPanelView _dev;   // F1 dev tools; null outside the Editor / dev builds
         private CardDatabase _db;
         private CardSkinLibrary _skins;
 
@@ -178,6 +179,46 @@ namespace Game.Client
 
             _lobby = new LobbyView();
             _lobby.Build(this);
+
+            if (DevPanelView.Enabled)
+            {
+                _dev = new DevPanelView();
+                _dev.Build(this);
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // DEV TOOLS (Editor / dev builds only; local test matches only)
+        // ---------------------------------------------------------------
+
+        /// <summary>What a local match starts on, picked with the lobby's
+        /// "Dev start" button (dev builds only). Each is a DevCommand applied
+        /// right after the match is set up.</summary>
+        private static readonly (string Label, string Action, string Arg)[] DevStarts =
+        {
+            ("Normal", null, null),
+            ("Skip Draft", "skipdraft", null),
+            ("Shop", "goto", "Shop"),
+            ("Augment", "goto", "Augment"),
+            ("Event", "goto", "Event"),
+            ("First Combat", "goto", "Combat"),
+        };
+        private int _devStart;
+
+        public bool DevToolsAvailable => DevPanelView.Enabled;
+        public string DevStartLabel => DevStarts[_devStart].Label;
+        public void CycleDevStart() => _devStart = (_devStart + 1) % DevStarts.Length;
+
+        /// <summary>True when dev commands will actually be accepted: a local match.</summary>
+        public bool DevToolsUsable => _server?.State != null && _server.State.TestMode;
+
+        /// <summary>A dev panel button: send it through the resolver like any
+        /// other action (it refuses dev commands outside test matches).</summary>
+        public void Dev(int targetPlayerId, string action, int value = 0, string arg = null)
+        {
+            if (!DevToolsUsable) return;
+            _server.Submit(new DevCommand(targetPlayerId, action, value, arg));
+            Redraw();
         }
 
         // ---------------------------------------------------------------
@@ -332,7 +373,14 @@ namespace Game.Client
             // Local hot-seat: both players' hero picks come from the lobby picker.
             // draft:true runs the keep-4-cut-4 opening ceremony before turn 1.
             EnsureHeroesPicked();   // "Local Match" may be clicked without ever opening Select Hero
-            ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds, draft: true);   // -> StartGame batch -> HandleEvents -> Redraw
+            // testMode: local matches are the test bed — they unlock the Test Pack
+            // and the F1 dev tools.
+            ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds, draft: true, testMode: true);   // -> StartGame batch -> HandleEvents -> Redraw
+
+            // Dev start: jump straight to the phase picked in the lobby.
+            var start = DevStarts[_devStart];
+            if (DevPanelView.Enabled && start.Action != null)
+                Dev(-1, start.Action, 0, start.Arg);
         }
 
         // ---------------------------------------------------------------
@@ -532,6 +580,7 @@ namespace Game.Client
             _shop.SetVisible(false);
             _augment.SetVisible(false);
             _draft.SetVisible(false);
+            _dev?.SetVisible(false);
             _lobby.ShowMainMenu();
         }
 
@@ -547,6 +596,14 @@ namespace Game.Client
             _clientServer?.Pump();
             _board?.TickEventBanner();
             _board?.TickTurnPopup();
+            _board?.TickAmbient();
+
+#if ENABLE_INPUT_SYSTEM
+            bool devTogglePressed = UnityEngine.InputSystem.Keyboard.current?.f1Key.wasPressedThisFrame ?? false;
+#else
+            bool devTogglePressed = Input.GetKeyDown(KeyCode.F1);
+#endif
+            if (devTogglePressed && _dev != null && _server != null) _dev.Toggle();
 
             if (_server == null || _server.State == null || _server.State.IsGameOver) return;
 
@@ -601,6 +658,10 @@ namespace Game.Client
             bool endPhasePressed = Input.GetKeyDown(KeyCode.Space);
             bool playFirstPressed = Input.GetKeyDown(KeyCode.P);
 #endif
+
+            // Typing in a text box (the dev panel's fields): Space/P are text, not shortcuts.
+            var selected = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
+            if (selected != null && selected.GetComponent<UnityEngine.UI.InputField>() != null) return;
 
             if (endPhasePressed)
                 EndPhase();
@@ -682,7 +743,12 @@ namespace Game.Client
                 {
                     case CommandRejectedEvent r:
                         _board.ShowMessage(r.Reason);
+                        if (r.Command is DevCommand) _dev?.ShowStatus(r.Reason);
                         Debug.LogWarning($"REJECTED: {r.Reason}");
+                        break;
+                    case DevActionEvent d:
+                        _dev?.ShowStatus(d.Text);
+                        Debug.Log($"DEV: {d.Text}");
                         break;
                     case GameEndedEvent g:
                         Debug.Log($"game over, winner: {g.WinnerId}");

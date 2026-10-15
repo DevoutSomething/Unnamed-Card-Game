@@ -21,7 +21,9 @@ namespace Game.Core.Server
         private const int CardsDrawnPerBlock = 1;
         private const int DeckSize = 10;
         private const int MaxStarterSpells = 3;   // cap on spells in a random starter deck
-        private const int MaxHandSize = 10;
+        /// <summary>Cards a hand can hold; draws and conjures past it are lost.
+        /// Public so the hand's fan layout (BoardView) is built around it.</summary>
+        public const int MaxHandSize = 9;
         private const int ShopOfferCount = 10;
         private const int ShopRemoveBaseCost = 5;
         private const int ShopRemoveCostIncrement = 5;
@@ -68,6 +70,7 @@ namespace Game.Core.Server
                 case ForceEndShopCommand fe:        HandleForceEndShop(state, fe, events);         break;
                 case BuyPackCommand bp:             HandleBuyPack(state, bp, events);              break;
                 case ResolvePackCommand rp:         HandleResolvePack(state, rp, events);          break;
+                case DevCommand dev:                HandleDev(state, dev, events);                 break;
                 case SelectAugmentCommand sa:       HandleSelectAugment(state, sa, events);        break;
                 case ForceEndAugmentCommand fa:     HandleForceEndAugment(state, fa, events);      break;
                 case KeepDraftCardCommand kd:       HandleKeepDraftCard(state, kd, events);        break;
@@ -84,6 +87,7 @@ namespace Game.Core.Server
         private static void HandleStartGame(GameState state, StartGameCommand cmd, List<GameEvent> events)
         {
             events.Add(new GameStartedEvent(state.Seed));
+            state.TestMode = cmd.TestMode;
 
             if (!cmd.Draft)
             {
@@ -1009,8 +1013,13 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is once per shop"));
                 return;
             }
+            if (pack.TestOnly && !state.TestMode)
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} only exists in local test matches"));
+                return;
+            }
 
-            var pool = PackPool(player);
+            var pool = PackPool(player, pack);
             if (pool.Count == 0)
             {
                 events.Add(new CommandRejectedEvent(cmd, "there are no cards in your classes to open"));
@@ -1025,12 +1034,24 @@ namespace Game.Core.Server
 
             player.PacksBoughtThisVisit.Add(pack.Id);
             player.OpenPackId = pack.Id;
-            for (int i = 0; i < pack.CardCount; i++)
+
+            var defs = new List<CardDefinition>();
+            if (pack.FixedRarities != null)
             {
-                var def = RollPackCard(state, pack, pool);
+                // One of each listed rarity, then shuffled so the order gives nothing away.
+                foreach (var rarity in pack.FixedRarities)
+                    defs.Add(PickPackCard(state, pool, Array.IndexOf(RaritiesLowToHigh, rarity)));
+                state.Rng.Shuffle(defs);
+            }
+            else
+            {
+                for (int i = 0; i < pack.CardCount; i++)
+                    defs.Add(RollPackCard(state, pack, pool));
+            }
+
+            foreach (var def in defs)
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
                     player.OpenPack.Add(card);
-            }
 
             var ids = new int[player.OpenPack.Count];
             for (int i = 0; i < ids.Length; i++) ids[i] = player.OpenPack[i].InstanceId;
@@ -1074,18 +1095,23 @@ namespace Game.Core.Server
 
         /// <summary>The cards a pack can roll for this player: exactly what
         /// their shop could offer them (their classes, or signed to their hero;
-        /// never a token).</summary>
-        private static List<CardDefinition> PackPool(Player player)
+        /// never a token) — unless the pack names its own PoolTag (the Test
+        /// Pack), in which case every card carrying that tag, class or not.</summary>
+        private static List<CardDefinition> PackPool(Player player, PackDefinition pack)
         {
             var pool = new List<CardDefinition>();
             foreach (var def in CardCatalogRuntime.Pool)
-                if (CardPoolRoller.ClassifyForPlayer(def, player) != null)
-                    pool.Add(def);
+            {
+                bool include = string.IsNullOrEmpty(pack.PoolTag)
+                    ? CardPoolRoller.ClassifyForPlayer(def, player) != null
+                    : def.HasTag(pack.PoolTag);
+                if (include) pool.Add(def);
+            }
             return pool;
         }
 
         private static readonly Rarity[] RaritiesLowToHigh =
-            { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Legendary };
+            { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary };
 
         /// <summary>
         /// One pack card: roll a rarity by the pack's weights, then pick a card
@@ -1109,6 +1135,15 @@ namespace Game.Core.Server
                 }
             }
 
+            return PickPackCard(state, pool, rolled);
+        }
+
+        /// <summary>A card of RaritiesLowToHigh[rarityIndex] from the pool —
+        /// or, if there are none, the next LOWER rarity that has some, then
+        /// higher if nothing lower exists.</summary>
+        private static CardDefinition PickPackCard(GameState state, List<CardDefinition> pool, int rolled)
+        {
+            if (rolled < 0) rolled = 0;
             for (int step = 0; step < RaritiesLowToHigh.Length * 2; step++)
             {
                 // rolled, rolled-1, ..., 0, then rolled+1, rolled+2, ...
@@ -1118,6 +1153,168 @@ namespace Game.Core.Server
                 if (candidates.Count > 0) return state.Rng.Pick(candidates);
             }
             return state.Rng.Pick(pool);
+        }
+
+        // ---------------------------------------------------------------
+        // Dev tools (local test matches only)
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// The F1 dev panel's actions. Refused outright unless the match is in
+        /// TestMode (local only), so none of this can touch an online game.
+        /// </summary>
+        private static void HandleDev(GameState state, DevCommand cmd, List<GameEvent> events)
+        {
+            if (!state.TestMode)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "dev tools only work in local test matches"));
+                return;
+            }
+
+            var targets = new List<Player>();
+            if (cmd.PlayerId < 0) targets.AddRange(state.Players);
+            else if (cmd.PlayerId < state.Players.Length) targets.Add(state.Players[cmd.PlayerId]);
+            string who = cmd.PlayerId < 0 ? "both players" : $"P{cmd.PlayerId + 1}";
+
+            switch ((cmd.Action ?? "").ToLowerInvariant())
+            {
+                case "gold":
+                    foreach (var p in targets) p.Gold = Math.Max(0, cmd.Value);
+                    events.Add(new DevActionEvent($"Gold set to {cmd.Value} for {who}"));
+                    break;
+
+                case "addgold":
+                    foreach (var p in targets) p.Gold = Math.Max(0, p.Gold + cmd.Value);
+                    events.Add(new DevActionEvent($"+{cmd.Value} gold for {who}"));
+                    break;
+
+                case "energy":
+                    foreach (var p in targets)
+                    {
+                        p.EnergyPerTurn = Math.Max(0, cmd.Value);
+                        p.CurrentEnergy = p.EnergyPerTurn;
+                        events.Add(new EnergyChangedEvent(p.Id, p.CurrentEnergy, p.EnergyPerTurn));
+                    }
+                    events.Add(new DevActionEvent($"Energy set to {cmd.Value}/{cmd.Value} for {who}"));
+                    break;
+
+                case "health":
+                    foreach (var p in targets)
+                    {
+                        p.MaxHealth = Math.Max(p.MaxHealth, cmd.Value);
+                        p.Health = Math.Max(1, cmd.Value);
+                    }
+                    events.Add(new DevActionEvent($"Health set to {cmd.Value} for {who}"));
+                    break;
+
+                case "draw":
+                    foreach (var p in targets)
+                        for (int i = 0; i < Math.Max(1, cmd.Value); i++)
+                            DrawCard(state, p, events);
+                    events.Add(new DevActionEvent($"{who} drew {Math.Max(1, cmd.Value)}"));
+                    break;
+
+                case "give":
+                {
+                    var def = FindDefinition(cmd.Arg);
+                    if (def == null)
+                    {
+                        events.Add(new CommandRejectedEvent(cmd, $"no card with id '{cmd.Arg}'"));
+                        return;
+                    }
+                    foreach (var p in targets)
+                    {
+                        if (p.cardsInHand.Count >= MaxHandSize) continue;
+                        if (CardFactory.TryCreate(state, def, p.Id, out var card, out _))
+                            CardZones.TryAdd(state, card, CardZone.Hand, events, out _);
+                    }
+                    events.Add(new DevActionEvent($"Gave {def.DisplayName} to {who}"));
+                    break;
+                }
+
+                case "skipdraft":
+                    DevSkipDraft(state, events);
+                    events.Add(new DevActionEvent("Draft skipped"));
+                    break;
+
+                case "goto":
+                    if (!Enum.TryParse(cmd.Arg, true, out SlotType target) &&
+                        !string.Equals(cmd.Arg, "turn", StringComparison.OrdinalIgnoreCase))
+                    {
+                        events.Add(new CommandRejectedEvent(cmd, $"unknown phase '{cmd.Arg}'"));
+                        return;
+                    }
+                    DevGoTo(state, string.Equals(cmd.Arg, "turn", StringComparison.OrdinalIgnoreCase)
+                        ? SlotType.Action : target, events);
+                    events.Add(new DevActionEvent($"Jumped to {cmd.Arg}"));
+                    break;
+
+                default:
+                    events.Add(new CommandRejectedEvent(cmd, $"unknown dev action '{cmd.Action}'"));
+                    break;
+            }
+        }
+
+        /// <summary>Ends the keep-4-cut-4 draft now, auto-picking for everyone
+        /// exactly as its timer running out would.</summary>
+        private static void DevSkipDraft(GameState state, List<GameEvent> events)
+        {
+            for (int guard = 0; state.InDraft && guard < 8; guard++)
+            {
+                state.DraftDeadlineUtc = DateTime.UtcNow.AddSeconds(-1);
+                HandleForceEndDraft(state, new ForceEndDraftCommand(), events);
+            }
+        }
+
+        /// <summary>
+        /// Jumps the match to a phase: Shop / Augment / Event open now (the
+        /// rotation counter moves to the next rotation that ends in it), Combat
+        /// resolves the next combat now, and Action ("Turn") starts P1's main
+        /// turn of this rotation. Any open draft, shop or augment is closed first.
+        /// </summary>
+        private static void DevGoTo(GameState state, SlotType target, List<GameEvent> events)
+        {
+            if (state.InDraft) DevSkipDraft(state, events);
+            if (state.CurrentSlotType == SlotType.Shop) LeaveShop(state);
+            if (state.CurrentSlotType == SlotType.Augment) LeaveAugmentPhase(state);
+            state.NewTurnStartsUtc = null;
+
+            switch (target)
+            {
+                case SlotType.Shop:
+                case SlotType.Augment:
+                case SlotType.Event:
+                {
+                    // The next rotation (counting this one) whose interlude is the target.
+                    int r = state.RotationIndex;
+                    for (int i = 0; i < Rotation.InterludeCycle.Length && Rotation.InterludeFor(r) != target; i++) r++;
+                    state.RotationIndex = r;
+                    // Park one slot before it, then step in the normal way so it opens properly.
+                    state.SlotIndex = Array.FindIndex(Rotation.Slots, s => s.Type == target) - 1;
+                    AdvanceSlot(state, events);
+                    break;
+                }
+
+                case SlotType.Combat:
+                {
+                    int combat = Array.FindIndex(Rotation.Slots, state.SlotIndex + 1, s => s.Type == SlotType.Combat);
+                    if (combat < 0)
+                    {
+                        // Past this rotation's last combat: the next rotation's first.
+                        state.RotationIndex++;
+                        combat = Array.FindIndex(Rotation.Slots, s => s.Type == SlotType.Combat);
+                    }
+                    state.SlotIndex = combat - 1;
+                    AdvanceSlot(state, events);
+                    break;
+                }
+
+                default:   // Action: P1's main turn, start of this rotation
+                    state.SlotIndex = 0;
+                    EmitSlotChanged(state, events);
+                    ApplyStartOfTurn(state, events);
+                    break;
+            }
         }
 
         /// Advances the rotation pointer by one slot, auto-resolving any system slots

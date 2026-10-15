@@ -37,13 +37,14 @@ namespace Game.Core.Server
         public const int CommonRarityWeight = 60;
         public const int RareRarityWeight = 28;
         public const int EpicRarityWeight = 10;
+        public const int MythicRarityWeight = 4;
         public const int LegendaryRarityWeight = 2;
 
         // Fixed iteration order for both dice, so the weighted pick below is
         // deterministic for a given seed. The pool split's order lines up with
         // the weight consts; rarities go low-to-high.
         static readonly Pool[] AllPools = { Pool.Character, Pool.Archetype };
-        static readonly Rarity[] AllRarities = { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Legendary };
+        static readonly Rarity[] AllRarities = { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary };
 
         /// <summary>
         /// Rolls one card definition for <paramref name="player"/> out of
@@ -178,6 +179,7 @@ namespace Game.Core.Server
             Rarity.Common => CommonRarityWeight,
             Rarity.Rare => RareRarityWeight,
             Rarity.Epic => EpicRarityWeight,
+            Rarity.Mythic => MythicRarityWeight,
             Rarity.Legendary => LegendaryRarityWeight,
             _ => 0,
         };

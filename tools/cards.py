@@ -23,7 +23,7 @@ ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 ABILITIES_PATH = ROOT / "Assets" / "GameData" / "abilities.json"
 COSTING_PATH = ROOT / "Assets" / "GameData" / "costing.json"
 
-RARITIES = ["Common", "Rare", "Epic", "Legendary"]
+RARITIES = ["Common", "Rare", "Epic", "Mythic", "Legendary"]
 ARCHETYPES = ["Colorless", "Tank", "Bruiser", "Assassin", "Mage", "Healer"]
 TYPES = ["guy", "spell"]
 CARD_ID_RE = re.compile(r"^[a-z0-9_]+$")

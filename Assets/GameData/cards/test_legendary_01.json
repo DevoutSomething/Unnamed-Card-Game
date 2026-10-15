@@ -1,0 +1,22 @@
+{
+  "cardId": "test_legendary_01",
+  "type": "guy",
+  "displayName": "TEST Legendary",
+  "energyCost": 1,
+  "goldCost": 0,
+  "description": "Placeholder Legendary for testing pack animations. Test Pack only.",
+  "rarity": "Legendary",
+  "heroes": [],
+  "archetypes": [
+    "Colorless"
+  ],
+  "tribes": [],
+  "tags": [
+    "token",
+    "test"
+  ],
+  "baseAttack": 5,
+  "baseHealth": 5,
+  "abilities": [],
+  "killRewardGold": 0
+}

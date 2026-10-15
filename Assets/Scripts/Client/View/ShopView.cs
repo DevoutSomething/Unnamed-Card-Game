@@ -81,7 +81,7 @@ namespace Game.Client.View
         // Packs: a column of pack tiles left of the offers grid, and the
         // opening panel that takes over the shop while a pack's cards are
         // being picked. The selection is local until Add/Skip sends it.
-        const float PackTileW = 150f, PackTileH = 220f;
+        const float PackTileW = 130f, PackTileH = 190f;   // three tiles fit the column
         const float PackCardScale = 0.9f;
         static readonly Color PackSelectedColor = new Color(0.30f, 0.85f, 0.45f);
         RectTransform _packColumn;
@@ -272,13 +272,15 @@ namespace Game.Client.View
             return sprite;
         }
 
-        void RedrawPackColumn(Player player, bool locked)
+        void RedrawPackColumn(GameState state, Player player, bool locked)
         {
             ClearChildren(_packColumn);
             bool packOpen = player.OpenPack.Count > 0;
 
             foreach (var pack in Game.Core.Packs.PackCatalog.All)
             {
+                if (pack.TestOnly && !state.TestMode) continue;   // test packs: local test matches only
+
                 bool claimed = pack.OncePerShopVisit && player.PacksBoughtThisVisit.Contains(pack.Id);
                 bool affordable = player.Gold >= pack.GoldCost;
                 bool usable = !locked && !packOpen && !claimed && affordable;
@@ -369,7 +371,11 @@ namespace Game.Client.View
             {
                 var def = _db?.Get(card.DefinitionId);
                 var rarity = def?.Rarity ?? Rarity.Common;
-                int tier = rarity == Rarity.Legendary ? 2 : rarity == Rarity.Epic ? 1 : 0;
+                int tier = rarity == Rarity.Legendary ? PackCardFx.TierLegendary
+                         : rarity == Rarity.Mythic ? PackCardFx.TierMythic
+                         : rarity == Rarity.Epic ? PackCardFx.TierEpic
+                         : PackCardFx.TierNone;
+                bool legendary = tier == PackCardFx.TierLegendary;
 
                 // Face down: no hover preview, or it would give the card away.
                 var cell = MakeCardCell(_packCardsRow, null);
@@ -378,6 +384,9 @@ namespace Game.Client.View
 
                 var glow = AddFxImage(cellRect, "Glow", "glow", CardW * PackCardScale * 1.9f, CardH * PackCardScale * 1.6f);
                 var rays = AddFxImage(cellRect, "Rays", "rays", CardH * PackCardScale * 2.2f, CardH * PackCardScale * 2.2f);
+                var rays2 = legendary
+                    ? AddFxImage(cellRect, "Rays2", "rays", CardH * PackCardScale * 1.8f, CardH * PackCardScale * 1.8f)
+                    : null;
 
                 var holder = AddRect(cellRect, "Card", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
                 holder.sizeDelta = new Vector2(CardW, CardH);
@@ -393,6 +402,22 @@ namespace Game.Client.View
                 backImage.raycastTarget = false;
                 front.SetActive(false);
 
+                // Legendary: a light band that sweeps across the back (clipped to it),
+                // and a white flash that goes off on reveal (drawn over everything).
+                RectTransform shine = null;
+                Image flash = null;
+                if (legendary)
+                {
+                    back.gameObject.AddComponent<RectMask2D>();
+                    shine = AddRect(back, "Shine", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                    shine.sizeDelta = new Vector2(CardW * 0.22f, CardH * 1.6f);
+                    shine.localRotation = Quaternion.Euler(0f, 0f, -22f);
+                    var shineImage = shine.gameObject.AddComponent<Image>();
+                    shineImage.sprite = FxSprite("glow");
+                    shineImage.raycastTarget = false;
+                    shine.gameObject.SetActive(false);
+                }
+
                 var rarityLabel = AddLabel(cellRect, "Rarity", new Vector2(0, 1), new Vector2(1, 1), 18, TextAnchor.MiddleCenter);
                 ((RectTransform)rarityLabel.transform).pivot = new Vector2(0.5f, 0);
                 ((RectTransform)rarityLabel.transform).sizeDelta = new Vector2(0, 30);
@@ -405,14 +430,20 @@ namespace Game.Client.View
                 ((RectTransform)tag.transform).sizeDelta = new Vector2(0, 30);
                 tag.fontStyle = FontStyle.Bold;
 
+                if (legendary)
+                    flash = AddFxImage(cellRect, "Flash", "glow", CardW * PackCardScale * 1.4f, CardH * PackCardScale * 1.1f);
+
                 var fx = cell.AddComponent<PackCardFx>();
                 fx.Card = holder;
                 fx.Front = front;
                 fx.Back = back.gameObject;
                 fx.Glow = glow;
                 fx.Rays = rays;
+                fx.Rays2 = rays2;
+                fx.Shine = shine;
+                fx.Flash = flash;
                 fx.Tier = tier;
-                fx.TierColor = tier == 2 ? new Color(1f, 0.72f, 0.2f) : RarityColor(rarity);
+                fx.TierColor = legendary ? new Color(1f, 0.80f, 0.22f) : RarityColor(rarity);
                 fx.BaseScale = PackCardScale;
                 fx.BasePosition = new Vector2(0f, 20f);
 
@@ -509,7 +540,8 @@ namespace Game.Client.View
         {
             Rarity.Rare => new Color(0.35f, 0.62f, 1f),
             Rarity.Epic => new Color(0.75f, 0.45f, 1f),
-            Rarity.Legendary => new Color(1f, 0.62f, 0.18f),
+            Rarity.Mythic => new Color(1f, 0.30f, 0.28f),
+            Rarity.Legendary => new Color(1f, 0.78f, 0.22f),
             _ => new Color(0.75f, 0.77f, 0.80f),
         };
 
@@ -706,7 +738,7 @@ namespace Game.Client.View
             bool packOpen = player.OpenPack.Count > 0;
             _doneButton.interactable = !locked && !packOpen;   // finish the pack first
 
-            RedrawPackColumn(player, locked);
+            RedrawPackColumn(state, player, locked);
             RedrawOffers(player, locked);
             RedrawDeck(player, locked);
             RedrawOpenPack(player);

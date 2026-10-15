@@ -37,6 +37,15 @@ namespace Game.Client.View
         const float SlotScale = 0.43f;
         const float HandScale = 0.62f;
 
+        // The hand fan, tuned for a full hand of CommandResolver.MaxHandSize (9):
+        // each card sits HandFanStep of a card-width after the last (~a quarter
+        // overlapped), tilts HandFanDegrees per step from the middle, and drops
+        // HandFanDrop * (steps from middle)^2 — so a full hand spans about
+        // 1130px, tilts ±10° and dips 24px at the ends.
+        const float HandFanStep = 0.78f;
+        const float HandFanDegrees = 2.5f;
+        const float HandFanDrop = 1.5f;
+
         const float PhaseBarH = 46f;
         const float StatBarH = 74f;
         const float LaneBannerH = 40f;
@@ -156,6 +165,27 @@ namespace Game.Client.View
         Text _eventBannerDesc;
         float _eventBannerShownAt;
 
+        // Opponent's hand: card backs fanned along the top edge, tucked under the
+        // phase bar (Arena / Hearthstone style), plus a count.
+        const float OpponentHandScale = 0.36f;
+        RectTransform _opponentHandRoot;
+        Text _opponentHandCount;
+
+        // Draw piles: a little stack of card backs per player with a count badge,
+        // next to each hero panel. [0] = you, [1] = opponent (same as _heroPanels).
+        const float DeckPileScale = 0.42f;
+        class DeckPileRefs
+        {
+            public readonly List<Image> Layers = new List<Image>();
+            public Text Count;
+            public GameObject Empty;
+        }
+        readonly DeckPileRefs[] _deckPiles = new DeckPileRefs[2];
+
+        // End Phase glows and breathes while it's your turn to press it.
+        Image _endPhaseGlow;
+        bool _endPhaseLive;
+
         // "YOUR TURN" popup: same hold-then-fade plate idea, shorter and louder.
         const float TurnPopupHoldSeconds = 1.0f;
         const float TurnPopupFadeSeconds = 0.5f;
@@ -195,11 +225,18 @@ namespace Game.Client.View
 
             EnsureEventSystem();
 
+            // The table: a lit felt with a vignette (flat colour if the art is missing).
             var bg = AddRect(canvasGo.transform, "Background", Vector2.zero, Vector2.one);
-            bg.gameObject.AddComponent<Image>().color = BgColor;
+            var bgImage = bg.gameObject.AddComponent<Image>();
+            bgImage.sprite = UiSprites.Load("fx/board_bg");
+            bgImage.color = bgImage.sprite != null ? Color.white : BgColor;
 
+            // Before the phase bar, so the bar covers the tops of the opponent's
+            // cards — their hand peeks out from under the top edge, Arena-style.
+            BuildOpponentHand(canvasGo.transform);
             BuildPhaseBar(canvasGo.transform);
             BuildStatBar(canvasGo.transform);
+            BuildDeckPiles(canvasGo.transform);
             BuildLanes(canvasGo.transform, laneCount, slotsPerSide);
             BuildHandStrip(canvasGo.transform);
             BuildEndPhaseButton(canvasGo.transform);
@@ -236,6 +273,15 @@ namespace Game.Client.View
             bar.sizeDelta = new Vector2(0, PhaseBarH);
             _phaseBarImage = bar.gameObject.AddComponent<Image>();
 
+            // A soft shadow under the bar, so it reads as sitting over the table
+            // (and over the tops of the opponent's cards).
+            var shadow = AddRect(bar, "Shadow", new Vector2(0, 0), new Vector2(1, 0));
+            shadow.pivot = new Vector2(0.5f, 1);
+            shadow.sizeDelta = new Vector2(0, 10f);
+            var shadowImage = shadow.gameObject.AddComponent<Image>();
+            shadowImage.color = new Color(0f, 0f, 0f, 0.35f);
+            shadowImage.raycastTarget = false;
+
             _phaseLabel = AddLabel(bar, "PhaseText", Vector2.zero, Vector2.one, 24, TextAnchor.MiddleCenter);
             _phaseLabel.fontStyle = FontStyle.Bold;
 
@@ -252,13 +298,8 @@ namespace Game.Client.View
             bar.pivot = new Vector2(0.5f, 1);
             bar.anchoredPosition = new Vector2(0, -PhaseBarH);
             bar.sizeDelta = new Vector2(0, StatBarH);
-            bar.gameObject.AddComponent<Image>().color = BarColor;
-
-            // A hairline under the bar, so the play area reads as its own region.
-            var edge = AddRect(bar, "Edge", new Vector2(0, 0), new Vector2(1, 0));
-            edge.pivot = new Vector2(0.5f, 1);
-            edge.sizeDelta = new Vector2(0, 2f);
-            edge.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
+            // Left open (no fill) so the opponent's hand of card backs shows
+            // through, hanging down from under the phase bar.
 
             // Player readouts live in the corners: you bottom-left, opponent
             // top-right. Each portrait carries the hero drop target + highlight
@@ -314,7 +355,7 @@ namespace Game.Client.View
                 var colRect = (RectTransform)col.transform;
                 colRect.SetParent(lanesRoot, false);
                 colRect.sizeDelta = new Vector2(colW, colH);
-                col.GetComponent<Image>().color = LanePanelColor;
+                UiSprites.MakeRounded(col.GetComponent<Image>(), LanePanelColor);
                 col.GetComponent<LaneDropTarget>().LaneIndex = lane;
 
                 var stack = col.AddComponent<VerticalLayoutGroup>();
@@ -372,6 +413,7 @@ namespace Game.Client.View
             var rect = AddRect(column, "LaneBanner", Vector2.zero, Vector2.zero);
             rect.sizeDelta = new Vector2(w, h);
             _laneBanners[laneIndex] = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(_laneBanners[laneIndex], LanePlainColor, 1.4f);
 
             var layout = rect.gameObject.AddComponent<LayoutElement>();
             layout.preferredWidth = w;
@@ -408,6 +450,7 @@ namespace Game.Client.View
             var slot = AddRect(parent, name, Vector2.zero, Vector2.zero);
             slot.sizeDelta = new Vector2(w, h);
             var img = slot.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(img, SlotEmptyColor, 1.6f);   // tighter corners for the small wells
             img.raycastTarget = true;   // the precise drop target itself — see SlotDropTarget
             var le = slot.gameObject.AddComponent<LayoutElement>();
             le.preferredWidth = w;
@@ -421,7 +464,7 @@ namespace Game.Client.View
 
             var overlayRect = AddRect(slot, "DropPreview", Vector2.zero, Vector2.one);
             dropPreviewOverlay = overlayRect.gameObject.AddComponent<Image>();
-            dropPreviewOverlay.color = DropPreviewColor;
+            UiSprites.MakeRounded(dropPreviewOverlay, DropPreviewColor, 1.6f);
             dropPreviewOverlay.raycastTarget = false;
             overlayRect.gameObject.SetActive(false);
 
@@ -456,18 +499,173 @@ namespace Game.Client.View
 
         void BuildEndPhaseButton(Transform canvas)
         {
+            // Glow first, so it sits behind the button.
+            var glow = AddRect(canvas, "EndPhaseGlow", new Vector2(1, 0), new Vector2(1, 0));
+            glow.pivot = new Vector2(0.5f, 0.5f);
+            glow.anchoredPosition = new Vector2(-28 - 120, 28 + 37);
+            glow.sizeDelta = new Vector2(340, 170);
+            _endPhaseGlow = glow.gameObject.AddComponent<Image>();
+            _endPhaseGlow.sprite = UiSprites.Glow;
+            _endPhaseGlow.raycastTarget = false;
+            _endPhaseGlow.enabled = false;
+
             var rect = AddRect(canvas, "EndPhase", new Vector2(1, 0), new Vector2(1, 0));
             rect.pivot = new Vector2(1, 0);
             rect.anchoredPosition = new Vector2(-28, 28);
-            rect.sizeDelta = new Vector2(200, 62);
+            rect.sizeDelta = new Vector2(240, 74);
 
             _endPhaseImage = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(_endPhaseImage, Color.white, 0.6f);
             _endPhaseButton = rect.gameObject.AddComponent<Button>();
             _endPhaseButton.onClick.AddListener(() => _controller.EndPhase());
 
-            _endPhaseLabel = AddLabel(rect, "Label", Vector2.zero, Vector2.one, 22, TextAnchor.MiddleCenter);
+            _endPhaseLabel = AddLabel(rect, "Label", Vector2.zero, Vector2.one, 24, TextAnchor.MiddleCenter);
             _endPhaseLabel.text = "END PHASE";
             _endPhaseLabel.fontStyle = FontStyle.Bold;
+        }
+
+        /// <summary>The opponent's hand: an anchor along the top edge that
+        /// RedrawOpponentHand fills with fanned card backs.</summary>
+        void BuildOpponentHand(Transform canvas)
+        {
+            _opponentHandRoot = AddRect(canvas, "OpponentHand", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
+            _opponentHandRoot.pivot = new Vector2(0.5f, 1);
+            // Top ~45% of each card hides under the phase bar.
+            _opponentHandRoot.anchoredPosition = new Vector2(0, -(PhaseBarH - CardH * OpponentHandScale * 0.45f));
+            _opponentHandRoot.sizeDelta = new Vector2(900, CardH * OpponentHandScale);
+
+            _opponentHandCount = AddLabel(canvas, "OpponentHandCount", new Vector2(0.5f, 1), new Vector2(0.5f, 1),
+                                          15, TextAnchor.MiddleLeft);
+            var countRect = (RectTransform)_opponentHandCount.transform;
+            countRect.pivot = new Vector2(0f, 1f);
+            countRect.sizeDelta = new Vector2(120, 24);
+            _opponentHandCount.color = TextDim;
+            _opponentHandCount.fontStyle = FontStyle.Bold;
+        }
+
+        void BuildDeckPiles(Transform canvas)
+        {
+            float gap = HeroPanelW + 36f;
+            _deckPiles[0] = BuildDeckPile(canvas, "YourDeck", new Vector2(0, 0), new Vector2(0, 0), new Vector2(gap, 262f));
+            _deckPiles[1] = BuildDeckPile(canvas, "OpponentDeck", new Vector2(1, 1), new Vector2(1, 1),
+                                          new Vector2(-gap, -(PhaseBarH + StatBarH + 14f)));
+        }
+
+        /// <summary>A small stack of card backs (offset layers give it depth)
+        /// with a count badge and a DECK label, like the library in Arena.</summary>
+        DeckPileRefs BuildDeckPile(Transform canvas, string name, Vector2 anchor, Vector2 pivot, Vector2 offset)
+        {
+            var refs = new DeckPileRefs();
+            float w = CardW * DeckPileScale, h = CardH * DeckPileScale;
+
+            var root = AddRect(canvas, name, anchor, anchor);
+            root.pivot = pivot;
+            root.anchoredPosition = offset;
+            root.sizeDelta = new Vector2(w + 8f, h + 40f);
+
+            // An outline slot that shows when the pile is empty.
+            var empty = AddRect(root, "Empty", new Vector2(0, 0), new Vector2(0, 0));
+            empty.pivot = Vector2.zero;
+            empty.anchoredPosition = new Vector2(0f, 26f);
+            empty.sizeDelta = new Vector2(w, h);
+            AddOutline(empty, "Outline", 2f, new Color(1f, 1f, 1f, 0.18f), inset: 0f);
+            var emptyLabel = AddLabel(empty, "Text", Vector2.zero, Vector2.one, 14, TextAnchor.MiddleCenter);
+            emptyLabel.text = "EMPTY";
+            emptyLabel.color = TextDim;
+            refs.Empty = empty.gameObject;
+
+            for (int i = 0; i < 4; i++)
+            {
+                var layer = AddRect(root, $"Layer{i}", new Vector2(0, 0), new Vector2(0, 0));
+                layer.pivot = Vector2.zero;
+                layer.anchoredPosition = new Vector2(i * 2.5f, 26f + i * 2.5f);
+                layer.sizeDelta = new Vector2(w, h);
+                var image = layer.gameObject.AddComponent<Image>();
+                image.sprite = UiSprites.CardBack;
+                image.color = image.sprite != null ? Color.white : new Color(0.12f, 0.14f, 0.24f);
+                image.raycastTarget = false;
+                refs.Layers.Add(image);
+            }
+
+            // Count badge over the bottom of the stack, label underneath.
+            var badge = AddRect(root, "Badge", new Vector2(0.5f, 0), new Vector2(0.5f, 0));
+            badge.anchoredPosition = new Vector2(0f, 36f);
+            badge.sizeDelta = new Vector2(54f, 34f);
+            var badgeImage = badge.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(badgeImage, new Color(0.05f, 0.06f, 0.09f, 0.92f), 1.2f);
+            badgeImage.raycastTarget = false;
+            refs.Count = AddLabel(badge, "Count", Vector2.zero, Vector2.one, 22, TextAnchor.MiddleCenter);
+            refs.Count.fontStyle = FontStyle.Bold;
+
+            var label = AddLabel(root, "Label", new Vector2(0, 0), new Vector2(1, 0), 13, TextAnchor.MiddleCenter);
+            ((RectTransform)label.transform).pivot = new Vector2(0.5f, 0);
+            ((RectTransform)label.transform).sizeDelta = new Vector2(0, 22);
+            label.text = "DECK";
+            label.color = TextDim;
+            label.fontStyle = FontStyle.Bold;
+
+            return refs;
+        }
+
+        void RedrawDeckPile(DeckPileRefs refs, int count)
+        {
+            // More cards, taller stack: 1 layer for a nearly empty deck, up to 4.
+            int layers = count <= 0 ? 0 : Mathf.Clamp(1 + count / 4, 1, refs.Layers.Count);
+            for (int i = 0; i < refs.Layers.Count; i++)
+            {
+                refs.Layers[i].gameObject.SetActive(i < layers);
+                // Top of the stack bright, each card under it a shade darker.
+                if (refs.Layers[i].sprite != null)
+                    refs.Layers[i].color = Color.Lerp(Color.black, Color.white, 1f - 0.15f * (layers - 1 - i));
+            }
+            refs.Empty.SetActive(count <= 0);
+            refs.Count.text = count.ToString();
+            refs.Count.color = count <= 2 ? AccentRed : TextBright;
+        }
+
+        /// <summary>The opponent's hand as fanned card backs — the whole hand
+        /// mirrored, as if they're holding it across the table from you.</summary>
+        void RedrawOpponentHand(Player opponent)
+        {
+            ClearChildren(_opponentHandRoot);
+            int n = opponent.cardsInHand.Count;
+            float w = CardW * OpponentHandScale, h = CardH * OpponentHandScale;
+            // Same fan as your own hand (HandFan*), mirrored and scaled down.
+            float step = w * HandFanStep;
+            float drop = HandFanDrop * (OpponentHandScale / HandScale);
+            float mid = (n - 1) * 0.5f;
+
+            for (int i = 0; i < n; i++)
+            {
+                float off = i - mid;
+                var rect = AddRect(_opponentHandRoot, "Back", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
+                rect.pivot = new Vector2(0.5f, 0.5f);   // spin around the middle, so 180° keeps it in place
+                rect.sizeDelta = new Vector2(w, h);
+                // Mirror of your own fan: outer cards ride higher and tilt the other way.
+                rect.anchoredPosition = new Vector2(off * step, -h * 0.5f + off * off * drop);
+                rect.localRotation = Quaternion.Euler(0f, 0f, off * HandFanDegrees + 180f);
+                var image = rect.gameObject.AddComponent<Image>();
+                image.sprite = UiSprites.CardBack;
+                image.color = image.sprite != null ? Color.white : new Color(0.12f, 0.14f, 0.24f);
+                image.raycastTarget = false;
+            }
+
+            var countRect = (RectTransform)_opponentHandCount.transform;
+            countRect.anchoredPosition = new Vector2(Mathf.Max(80f, mid * step + w * 0.5f + 14f), -(PhaseBarH + 8f));
+            _opponentHandCount.text = n == 1 ? "1 CARD" : $"{n} CARDS";
+        }
+
+        /// <summary>Per frame: the End Phase glow breathes while it's live.</summary>
+        public void TickAmbient()
+        {
+            if (_endPhaseGlow == null) return;
+            _endPhaseGlow.enabled = _endPhaseLive;
+            if (!_endPhaseLive) return;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 3.2f);
+            var c = AccentBlue;
+            c.a = 0.35f + 0.35f * pulse;
+            _endPhaseGlow.color = c;
+            _endPhaseGlow.rectTransform.localScale = Vector3.one * (0.95f + 0.1f * pulse);
         }
 
         /// <summary>The floating panel a hovered lane plate blows up into —
@@ -654,6 +852,11 @@ namespace Game.Client.View
                 ? new Color(0.22f, 0.45f, 0.78f)
                 : new Color(0.18f, 0.20f, 0.25f);
             _endPhaseLabel.color = viewerActive ? TextBright : TextDim;
+            _endPhaseLive = viewerActive;
+
+            RedrawOpponentHand(state.Players[opponentId]);
+            RedrawDeckPile(_deckPiles[0], state.Players[viewerPlayerId].Deck.Count);
+            RedrawDeckPile(_deckPiles[1], state.Players[opponentId].Deck.Count);
         }
 
         /// <summary>
@@ -934,13 +1137,26 @@ namespace Game.Client.View
                             && state.ActivePlayerId == viewerPlayerId
                             && state.IsMainActionSlot;
 
-            foreach (var card in OrderedHand(player.cardsInHand))
+            var hand = OrderedHand(player.cardsInHand);
+            float cardW = CardW * HandScale + 8, cardH = CardH * HandScale + 8;
+
+            // A held fan, built around the hand cap (CommandResolver.MaxHandSize
+            // = 9): every card overlaps the last by the same amount, so the fan
+            // keeps one shape from 2 cards to a full hand, and a full hand still
+            // fits the strip. See HandFan* for the knobs.
+            var row = _handRoot.GetComponent<HorizontalLayoutGroup>();
+            int n = hand.Count;
+            row.spacing = cardW * HandFanStep - cardW;   // negative = overlap
+            float mid = (n - 1) * 0.5f;
+
+            for (int index = 0; index < n; index++)
             {
+                var card = hand[index];
                 var wrapper = new GameObject("HandCard",
                     typeof(RectTransform), typeof(Image), typeof(DraggableHandCard), typeof(LayoutElement));
                 var rect = (RectTransform)wrapper.transform;
                 rect.SetParent(_handRoot, false);
-                float w = CardW * HandScale + 8, h = CardH * HandScale + 8;
+                float w = cardW, h = cardH;
                 rect.sizeDelta = new Vector2(w, h);
                 var le = wrapper.GetComponent<LayoutElement>();
                 le.preferredWidth = w;
@@ -952,9 +1168,28 @@ namespace Game.Client.View
                 // you can actually do right now instead of a wall of cards.
                 bool playableNow = (isSpell && spellTurn) || (!isSpell && mainTurn);
                 bool affordable = card.CurrentCost <= player.CurrentEnergy;
-                wrapper.GetComponent<Image>().color = playableNow && affordable
-                    ? new Color(0.45f, 0.8f, 1f, 0.22f)
-                    : new Color(0f, 0f, 0f, 0.28f);
+                // The wrapper is the drag/hover hit area only; the visuals live on
+                // a tilted child (below) so the layout group and drag code that
+                // move the wrapper never fight the fan.
+                wrapper.GetComponent<Image>().color = Color.clear;
+
+                // Fan: tilt each card away from the middle and drop the outer
+                // ones a little, so the hand reads as held, not laid in a row.
+                float off = index - mid;
+                var tilt = AddRect(rect, "Tilt", Vector2.zero, Vector2.one);
+                tilt.localRotation = Quaternion.Euler(0f, 0f, -off * HandFanDegrees);
+                tilt.anchoredPosition = new Vector2(0f, -off * off * HandFanDrop);
+
+                if (playableNow && affordable)
+                {
+                    // A blue halo on what you can play right now (Arena's glow).
+                    var halo = AddRect(tilt, "Halo", Vector2.zero, Vector2.one);
+                    halo.offsetMin = new Vector2(-5f, -5f);
+                    halo.offsetMax = new Vector2(5f, 5f);
+                    var haloImage = halo.gameObject.AddComponent<Image>();
+                    UiSprites.MakeRounded(haloImage, new Color(0.40f, 0.78f, 1f, 0.75f), 1.3f);
+                    haloImage.raycastTarget = false;
+                }
 
                 var drag = wrapper.GetComponent<DraggableHandCard>();
                 drag.Card = card;
@@ -966,7 +1201,7 @@ namespace Game.Client.View
 
                 _preview.Attach(wrapper, card, inspectOnClick: true);
 
-                var view = CardViewFactory.Spawn(card, rect, _db, _skins);
+                var view = CardViewFactory.Spawn(card, tilt, _db, _skins);
                 if (view != null)
                 {
                     PlaceCardView(view, HandScale);
@@ -1222,7 +1457,6 @@ namespace Game.Client.View
             public Text HeroName;
             public Text HealthText;
             public Text GoldText;
-            public Text DeckText;
             public RectTransform EnergyRow;
             public Text EnergyText;
             public readonly List<Image> EnergyDots = new List<Image>();
@@ -1248,7 +1482,7 @@ namespace Game.Client.View
             var root = AddRect(canvas, name, anchor, anchor);
             root.pivot = pivot;
             root.anchoredPosition = offset;
-            root.sizeDelta = new Vector2(HeroPanelW, 264f + HealthTextH);   // +23 for the deck line
+            root.sizeDelta = new Vector2(HeroPanelW, 241f + HealthTextH);
 
             var col = root.gameObject.AddComponent<VerticalLayoutGroup>();
             col.childAlignment = TextAnchor.UpperCenter;
@@ -1295,9 +1529,6 @@ namespace Game.Client.View
             // 5. gold
             refs.GoldText = AddPanelLabel(root, "Gold", 15, FontStyle.Bold, AccentGold, 20f);
 
-            // 5b. cards left in the draw pile (yours and the opponent's alike)
-            refs.DeckText = AddPanelLabel(root, "Deck", 15, FontStyle.Bold, TextBright, 20f);
-
             // 6. health total in red, shaken when this hero is hurt
             var healthSlot = AddRect(root, "HealthSlot", Vector2.zero, Vector2.one);
             AddLayoutHeight(healthSlot, HealthTextH);
@@ -1323,7 +1554,6 @@ namespace Game.Client.View
             refs.HealthText.text = $"{p.Health}/{p.MaxHealth}";
             refs.EnergyText.text = $"Energy {p.CurrentEnergy}/{p.EnergyPerTurn}";
             refs.GoldText.text = $"Gold {p.Gold}";
-            refs.DeckText.text = $"Deck {p.Deck.Count}";
 
             RefreshEnergyDots(refs, p);
         }

@@ -69,6 +69,7 @@ namespace Game.Cards {
         Common,
         Rare,
         Epic,
+        Mythic,      // between Epic and Legendary; order matters (rarity filters compare it)
         Legendary,
     }
 

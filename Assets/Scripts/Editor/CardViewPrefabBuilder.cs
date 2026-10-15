@@ -54,6 +54,7 @@ namespace Game.Cards.EditorTools {
                 ("common",    new Color(0.55f, 0.55f, 0.55f)),
                 ("rare",      new Color(0.25f, 0.55f, 0.90f)),
                 ("epic",      new Color(0.60f, 0.30f, 0.85f)),
+                ("mythic",    new Color(0.85f, 0.18f, 0.22f)),
                 ("legendary", new Color(0.95f, 0.60f, 0.15f)),
             };
             foreach (var (id, color) in colors) {

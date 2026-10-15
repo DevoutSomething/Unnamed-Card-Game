@@ -85,7 +85,7 @@ namespace Game.Cards {
             if (Kind == ConjureKind.Guy && isSpell) return false;
             if (Kind == ConjureKind.Spell && !isSpell) return false;
 
-            // Rarity is an ordered enum (Common < Rare < Epic < Legendary), so
+            // Rarity is an ordered enum (Common < Rare < Epic < Mythic < Legendary), so
             // AtLeast/AtMost are plain comparisons.
             switch (RarityFilter) {
                 case ConjureRarityFilter.Exactly: if (def.Rarity != Rarity) return false; break;

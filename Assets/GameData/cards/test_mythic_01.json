@@ -1,0 +1,22 @@
+{
+  "cardId": "test_mythic_01",
+  "type": "guy",
+  "displayName": "TEST Mythic",
+  "energyCost": 1,
+  "goldCost": 0,
+  "description": "Placeholder Mythic for testing pack animations. Test Pack only.",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": [
+    "Colorless"
+  ],
+  "tribes": [],
+  "tags": [
+    "token",
+    "test"
+  ],
+  "baseAttack": 4,
+  "baseHealth": 4,
+  "abilities": [],
+  "killRewardGold": 0
+}

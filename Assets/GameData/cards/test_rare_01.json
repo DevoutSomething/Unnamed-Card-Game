@@ -1,0 +1,22 @@
+{
+  "cardId": "test_rare_01",
+  "type": "guy",
+  "displayName": "TEST Rare",
+  "energyCost": 1,
+  "goldCost": 0,
+  "description": "Placeholder Rare for testing pack animations. Test Pack only.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": [
+    "Colorless"
+  ],
+  "tribes": [],
+  "tags": [
+    "token",
+    "test"
+  ],
+  "baseAttack": 2,
+  "baseHealth": 2,
+  "abilities": [],
+  "killRewardGold": 0
+}

@@ -37,12 +37,14 @@ namespace Game.Client.View
         static readonly Color CommonColor = new Color(0.62f, 0.66f, 0.76f);
         static readonly Color RareColor = new Color(0.36f, 0.66f, 1f);
         static readonly Color EpicColor = new Color(0.72f, 0.45f, 1f);
+        static readonly Color MythicColor = new Color(1f, 0.32f, 0.30f);
         static readonly Color LegendaryColor = new Color(1f, 0.72f, 0.28f);
 
         static Color RarityColor(Rarity rarity) => rarity switch
         {
             Rarity.Rare => RareColor,
             Rarity.Epic => EpicColor,
+            Rarity.Mythic => MythicColor,
             Rarity.Legendary => LegendaryColor,
             _ => CommonColor,
         };

@@ -3,6 +3,7 @@
         { "borderId": "common", "unlock": "Rarity", "rarityForDefault": "Common", "requiredArtTags": [], "requiredCardTags": [] },
         { "borderId": "rare", "unlock": "Rarity", "rarityForDefault": "Rare", "requiredArtTags": [], "requiredCardTags": [] },
         { "borderId": "epic", "unlock": "Rarity", "rarityForDefault": "Epic", "requiredArtTags": [], "requiredCardTags": [] },
+        { "borderId": "mythic", "unlock": "Rarity", "rarityForDefault": "Mythic", "requiredArtTags": [], "requiredCardTags": [] },
         { "borderId": "legendary", "unlock": "Rarity", "rarityForDefault": "Legendary", "requiredArtTags": [], "requiredCardTags": [] },
         { "borderId": "tank", "unlock": "Rarity", "rarityForDefault": "Common", "requiredArtTags": [], "requiredCardTags": ["tank"] },
         { "borderId": "bruiser", "unlock": "Rarity", "rarityForDefault": "Common", "requiredArtTags": [], "requiredCardTags": ["bruiser"] },

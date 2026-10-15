@@ -38,6 +38,7 @@ BORDER_COLORS = {
     "common":    (140, 140, 140),
     "rare":      (64, 140, 230),
     "epic":      (153, 76, 217),
+    "mythic":    (215, 45, 55),
     "legendary": (242, 153, 38),
 }
 
@@ -148,6 +149,7 @@ PACK_DIR = ROOT / "Assets" / "Resources" / "UI" / "packs"
 PACK_THEMES = {
     "free": ((60, 200, 140), (18, 105, 75), (255, 255, 255), False),
     "rare": ((150, 70, 220), (55, 18, 105), (255, 205, 60), True),
+    "test": ((120, 128, 140), (45, 50, 60), (80, 230, 255), False),
 }
 
 
@@ -274,6 +276,72 @@ def rays() -> Canvas:
     return c
 
 
+def ring() -> Canvas:
+    """A soft white ring: the shockwave that bursts out of a Legendary reveal."""
+    n = 256
+    c = Canvas(n, n, fill=(255, 255, 255, 0))
+    for y in range(n):
+        for x in range(n):
+            r = math.hypot(x - n / 2 + 0.5, y - n / 2 + 0.5) / (n / 2)
+            a = math.exp(-((r - 0.82) / 0.07) ** 2) + 0.35 * math.exp(-((r - 0.82) / 0.2) ** 2)
+            c.set(x, y, (255, 255, 255, int(255 * min(1.0, a))))
+    return c
+
+
+def flame() -> Canvas:
+    """One tongue of fire, pointing up, white-hot at the base and fading to a
+    soft tip; tinted gold/orange in-game. Base at the bottom edge so it can
+    grow outward from a card's rim."""
+    w, h = 64, 128
+    c = Canvas(w, h, fill=(255, 255, 255, 0))
+    for y in range(h):
+        t = 1.0 - y / (h - 1)                  # 0 at the bottom (base) .. 1 at the top (tip)
+        # Teardrop half-width: swells just above the base, tapers to a point.
+        half = (w / 2 - 2) * (math.sin(math.pi * min(1.0, (t + 0.08) ** 0.75)) ** 1.2)
+        for x in range(w):
+            d = abs(x + 0.5 - w / 2)
+            if d >= half:
+                continue
+            edge = 1.0 - d / max(half, 0.001)  # 1 at the centre line, 0 at the edge
+            a = (edge ** 0.8) * (1.0 - t ** 1.6)
+            core = int(255 * min(1.0, 0.75 + 0.25 * edge))
+            c.set(x, y, (255, core, core, int(255 * max(0.0, min(1.0, a)))))
+    return c
+
+
+def board_bg() -> Canvas:
+    """The table: a deep teal-slate felt lit from the middle, with a vignette.
+    Small on purpose — it's a soft gradient, so Unity stretching it is fine."""
+    w, h = 480, 270
+    c = Canvas(w, h)
+    for y in range(h):
+        for x in range(w):
+            nx, ny = (x - w / 2) / (w / 2), (y - h / 2) / (h / 2)
+            light = max(0.0, 1.0 - math.hypot(nx * 0.85, ny * 1.1))       # pool of light mid-table
+            vignette = min(1.0, (nx * nx + ny * ny) ** 1.4 * 0.55)
+            grain = ((x * 7 + y * 13) % 5) * 0.6                             # faint felt texture
+            r = 14 + 26 * light - 12 * vignette + grain
+            g = 20 + 36 * light - 14 * vignette + grain
+            b = 28 + 40 * light - 16 * vignette + grain
+            c.set(x, y, (max(0, int(r)), max(0, int(g)), max(0, int(b)), 255))
+    return c
+
+
+def rounded() -> Canvas:
+    """A white anti-aliased rounded square, 9-sliced in-game (16px corners)
+    for every panel, slot, plate and button."""
+    n, rad = 64, 16
+    c = Canvas(n, n, fill=(255, 255, 255, 0))
+    for y in range(n):
+        for x in range(n):
+            cx = min(max(x + 0.5, rad), n - rad)
+            cy = min(max(y + 0.5, rad), n - rad)
+            d = math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+            a = max(0.0, min(1.0, rad - d + 0.5))
+            c.set(x, y, (255, 255, 255, int(255 * a)))
+    return c
+
+
 def border_frame(color, width=480, height=672, edge=26) -> Canvas:
     """Colored frame with a transparent center and a thin inner accent line."""
     c = Canvas(width, height, fill=(0, 0, 0, 0))
@@ -339,7 +407,8 @@ def main() -> None:
     print(f"wrote {made} pack PNG(s) to {PACK_DIR}")
 
     made = 0
-    for name, make in (("card_back", card_back), ("glow", glow), ("rays", rays)):
+    for name, make in (("card_back", card_back), ("glow", glow), ("rays", rays),
+                       ("board_bg", board_bg), ("rounded", rounded), ("flame", flame), ("ring", ring)):
         out = FX_DIR / f"{name}.png"
         if out.exists() and not force:
             continue

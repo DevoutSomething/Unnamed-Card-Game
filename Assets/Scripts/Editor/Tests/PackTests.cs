@@ -206,6 +206,64 @@ namespace Game.Core.Tests
                            "a Rare pack is mostly Rares");
         }
 
+        /// The five placeholder test cards, one per rarity — tagged like the real ones.
+        private static void AddTestCards()
+        {
+            var defs = new List<CardDefinition>(CardCatalogRuntime.Pool);
+            foreach (var rarity in new[] { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary })
+            {
+                var def = Guy($"test_{rarity.ToString().ToLowerInvariant()}", rarity, Archetype.Colorless);
+                def.Tags = new List<string> { CardDefinition.TokenTag, "test" };
+                defs.Add(def);
+            }
+            CardCatalogRuntime.Configure(defs);
+        }
+
+        [Test]
+        public void TestPack_IsRefusedOutsideTestMode()
+        {
+            var state = NewGameInShop();
+            AddTestCards();
+            Assert.IsFalse(state.TestMode, "a match started without TestMode (e.g. online)");
+
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Test.Id)));
+            Assert.AreEqual(0, state.Players[0].OpenPack.Count);
+        }
+
+        [Test]
+        public void TestPack_InTestMode_IsFreeUnlimited_AndAlwaysOneRareEpicMythicLegendary()
+        {
+            var state = NewGameInShop();
+            AddTestCards();
+            state.TestMode = true;
+            var p0 = state.Players[0];
+            int gold = p0.Gold;
+
+            var orders = new HashSet<string>();
+            for (int i = 0; i < 20; i++)
+            {
+                AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Test.Id)));
+                var ids = p0.OpenPack.Select(c => c.DefinitionId).ToList();
+                CollectionAssert.AreEquivalent(new[] { "test_rare", "test_epic", "test_mythic", "test_legendary" }, ids,
+                    "exactly one of each — never a Common");
+                orders.Add(string.Join(",", ids));
+                Submit(state, new ResolvePackCommand(0, new int[0]));
+            }
+
+            Assert.AreEqual(gold, p0.Gold, "free");
+            Assert.Greater(orders.Count, 1, "dealt in a shuffled order, so the tells still matter");
+        }
+
+        [Test]
+        public void TestCards_NeverAppearInTheShop()
+        {
+            var state = NewGameInShop();
+            AddTestCards();
+            foreach (var p in state.Players)
+                Assert.IsTrue(CardCatalogRuntime.Pool.Where(d => d.HasTag("test"))
+                    .All(d => CardPoolRoller.ClassifyForPlayer(d, p) == null));
+        }
+
         [Test]
         public void ShopTimeout_DiscardsAnOpenPack_AndANewShopResetsTheFreePack()
         {

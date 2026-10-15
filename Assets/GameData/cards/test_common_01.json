@@ -1,0 +1,22 @@
+{
+  "cardId": "test_common_01",
+  "type": "guy",
+  "displayName": "TEST Common",
+  "energyCost": 1,
+  "goldCost": 0,
+  "description": "Placeholder Common for testing pack animations. Test Pack only.",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Colorless"
+  ],
+  "tribes": [],
+  "tags": [
+    "token",
+    "test"
+  ],
+  "baseAttack": 1,
+  "baseHealth": 1,
+  "abilities": [],
+  "killRewardGold": 0
+}

@@ -109,6 +109,21 @@ namespace Game.Client.View
             AddButton(content, "LocalButton", "Local Match (Hot-seat)", new Color(0.3f, 0.5f, 0.3f), 56,
                 () => _controller.OnLocalMatchClicked());
 
+            // Dev builds only: what a local match starts on (cycles on click).
+            // In the match, F1 opens the full dev tools panel.
+            if (_controller.DevToolsAvailable)
+            {
+                Text devLabel = null;
+                var devButton = AddButton(content, "DevStartButton", "", new Color(0.55f, 0.40f, 0.12f), 40, () =>
+                {
+                    _controller.CycleDevStart();
+                    devLabel.text = $"Dev start: {_controller.DevStartLabel}   (F1 in match = dev tools)";
+                });
+                devLabel = devButton.GetComponentInChildren<Text>(true);
+                devLabel.fontSize = 16;
+                devLabel.text = $"Dev start: {_controller.DevStartLabel}   (F1 in match = dev tools)";
+            }
+
             AddSpacer(content, 6f);
             AddButton(content, "SelectHeroButton", "Select Hero", new Color(0.45f, 0.35f, 0.6f), 56,
                 () => ShowHeroSelect());
