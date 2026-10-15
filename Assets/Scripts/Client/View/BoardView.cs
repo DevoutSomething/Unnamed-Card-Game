@@ -3,6 +3,7 @@ using System.Linq;
 using Game.Cards;
 using Game.Core.Heroes;
 using Game.Core.Lanes;
+using Game.Core.Server;
 using Game.Core.State;
 using UnityEngine;
 using UnityEngine.UI;
@@ -220,6 +221,20 @@ namespace Game.Client.View
         GameObject _opponentStatusOutline;
         Text _opponentStatusLabel;
 
+        // Augments: a small chip top-left ("AUGMENTS · YOU 2 · OPP 1"). Hovering it
+        // drops down a fixed-size box listing both players' augments, which
+        // scrolls once there are more than fit. Stays open while the pointer is
+        // over the chip or the box (so you can scroll it). Sizes easily changeable.
+        const float AugmentChipW = 300f, AugmentChipH = 34f;
+        const float AugmentBoxW = 380f, AugmentBoxH = 300f;
+        const float AugmentHoverGrace = 0.15f;   // seconds the box survives the pointer leaving
+        Text _augmentChipLabel;
+        GameObject _augmentBox;
+        RectTransform _augmentContent;
+        string _augmentListKey;   // what's listed now, so the box only rebuilds when it changes
+        bool _overAugmentChip, _overAugmentBox;
+        float _augmentHoverLostAt = -1f;
+
         // ------------------------------------------------------------------
         // Build (once)
         // ------------------------------------------------------------------
@@ -270,6 +285,7 @@ namespace Game.Client.View
             BuildEventBanner(canvasGo.transform);
             BuildTurnPopup(canvasGo.transform);
             BuildOpponentStatus(canvasGo.transform);
+            BuildAugmentList(canvasGo.transform);
             BuildTutorPicker(canvasGo.transform);   // under the preview, so its cards still enlarge on hover
             _fxLayer = AddRect(canvasGo.transform, "Fx", Vector2.zero, Vector2.one);   // flying cards, damage numbers
             _preview.Build(canvasGo.transform, _db, _skins);   // above the board, below game-over
@@ -892,6 +908,16 @@ namespace Game.Client.View
                 else _choiceTimer.text = "";
             }
 
+            // The augment box: open while hovering the chip or the box, with a short grace.
+            if (_augmentBox != null)
+            {
+                bool over = _overAugmentChip || _overAugmentBox;
+                if (over) _augmentHoverLostAt = -1f;
+                else if (_augmentHoverLostAt < 0f) _augmentHoverLostAt = Time.unscaledTime;
+                bool show = over || (_augmentHoverLostAt >= 0f && Time.unscaledTime - _augmentHoverLostAt < AugmentHoverGrace);
+                if (_augmentBox.activeSelf != show) _augmentBox.SetActive(show);
+            }
+
             // The opponent-is-searching plate breathes, like the choice plate.
             if (_opponentStatus != null && _opponentStatus.activeSelf)
             {
@@ -1036,6 +1062,119 @@ namespace Game.Client.View
                 _opponentStatusLabel.text = $"OPPONENT (P{opponent.Id + 1}) IS SEARCHING THEIR DECK FOR A CARD...";
         }
 
+        /// <summary>The augment chip + its hover box (hidden until hovered; see TickAmbient).</summary>
+        void BuildAugmentList(Transform canvas)
+        {
+            float top = -(PhaseBarH + 10f);
+
+            var chip = AddRect(canvas, "AugmentChip", new Vector2(0, 1), new Vector2(0, 1));
+            chip.pivot = new Vector2(0, 1);
+            chip.anchoredPosition = new Vector2(20f, top);
+            chip.sizeDelta = new Vector2(AugmentChipW, AugmentChipH);
+            var chipImage = chip.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(chipImage, new Color(0.08f, 0.09f, 0.14f, 0.92f), 1.4f);
+            chipImage.raycastTarget = true;   // the hover target
+            AddOutline(chip, "Edge", 2f, new Color(1f, 1f, 1f, 0.12f), inset: 0f);
+            _augmentChipLabel = AddLabel(chip, "Label", Vector2.zero, Vector2.one, 15, TextAnchor.MiddleCenter);
+            _augmentChipLabel.fontStyle = FontStyle.Bold;
+            _augmentChipLabel.color = TextDim;
+            var chipHover = chip.gameObject.AddComponent<PointerHoverRelay>();
+            chipHover.Enter = () => _overAugmentChip = true;
+            chipHover.Exit = () => _overAugmentChip = false;
+
+            // The box hangs right under the chip (touching it, so moving the pointer
+            // down into it never closes it).
+            var box = AddRect(canvas, "AugmentBox", new Vector2(0, 1), new Vector2(0, 1));
+            box.pivot = new Vector2(0, 1);
+            box.anchoredPosition = new Vector2(20f, top - AugmentChipH + 2f);
+            box.sizeDelta = new Vector2(AugmentBoxW, AugmentBoxH);
+            var boxImage = box.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(boxImage, new Color(0.06f, 0.07f, 0.11f, 0.97f), 1.4f);
+            boxImage.raycastTarget = true;
+            AddOutline(box, "Edge", 2f, AccentGold * new Color(1f, 1f, 1f, 0.6f), inset: 0f);
+            var boxHover = box.gameObject.AddComponent<PointerHoverRelay>();
+            boxHover.Enter = () => _overAugmentBox = true;
+            boxHover.Exit = () => _overAugmentBox = false;
+
+            // Scroll area (RectMask2D clips; see ShopView on why not Mask).
+            var scrollGo = new GameObject("Scroll", typeof(RectTransform), typeof(Image), typeof(ScrollRect), typeof(RectMask2D));
+            var scrollRect = (RectTransform)scrollGo.transform;
+            scrollRect.SetParent(box, false);
+            scrollRect.anchorMin = Vector2.zero;
+            scrollRect.anchorMax = Vector2.one;
+            scrollRect.offsetMin = new Vector2(10f, 10f);
+            scrollRect.offsetMax = new Vector2(-10f, -10f);
+            scrollGo.GetComponent<Image>().color = Color.clear;   // invisible, but catches the scroll wheel
+
+            var content = new GameObject("Content", typeof(RectTransform), typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            _augmentContent = (RectTransform)content.transform;
+            _augmentContent.SetParent(scrollRect, false);
+            _augmentContent.anchorMin = new Vector2(0, 1);
+            _augmentContent.anchorMax = new Vector2(1, 1);
+            _augmentContent.pivot = new Vector2(0.5f, 1);
+            _augmentContent.offsetMin = _augmentContent.offsetMax = Vector2.zero;
+            var col = content.GetComponent<VerticalLayoutGroup>();
+            col.spacing = 6f;
+            col.childControlWidth = true;
+            col.childControlHeight = true;
+            col.childForceExpandWidth = true;
+            col.childForceExpandHeight = false;
+            content.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            var scroll = scrollGo.GetComponent<ScrollRect>();
+            scroll.content = _augmentContent;
+            scroll.viewport = scrollRect;
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 30f;
+
+            _augmentBox = box.gameObject;
+            _augmentBox.SetActive(false);
+        }
+
+        /// <summary>The chip's counts, and (only when they change) the box's two lists.</summary>
+        void RedrawAugmentList(GameState state, int viewerPlayerId)
+        {
+            var you = state.Players[viewerPlayerId];
+            var opponent = state.Players[1 - viewerPlayerId];
+            _augmentChipLabel.text = $"AUGMENTS  ·  YOU {you.Augments.Count}  ·  OPP {opponent.Augments.Count}";
+
+            string key = viewerPlayerId + "|" + string.Join(",", you.Augments) + "|" + string.Join(",", opponent.Augments);
+            if (key == _augmentListKey) return;
+            _augmentListKey = key;
+
+            ClearChildren(_augmentContent);
+            AddAugmentSection($"YOU (P{you.Id + 1})", you, AccentBlue);
+            AddAugmentSection($"OPPONENT (P{opponent.Id + 1})", opponent, AccentRed);
+        }
+
+        void AddAugmentSection(string title, Player player, Color titleColor)
+        {
+            var header = AddLabel(_augmentContent, "Header", Vector2.zero, Vector2.one, 15, TextAnchor.MiddleLeft);
+            header.text = title;
+            header.color = titleColor;
+            header.fontStyle = FontStyle.Bold;
+
+            if (player.Augments.Count == 0)
+            {
+                var none = AddLabel(_augmentContent, "None", Vector2.zero, Vector2.one, 14, TextAnchor.MiddleLeft);
+                none.text = "   none yet";
+                none.color = TextDim;
+                return;
+            }
+
+            foreach (var augmentId in player.Augments)
+            {
+                var def = AugmentCatalogRuntime.Get(augmentId);
+                string name = def?.DisplayName ?? augmentId;
+                string color = Hex(def != null ? AugmentView.RarityColor(def.Rarity) : TextBright);
+                var entry = AddLabel(_augmentContent, "Augment", Vector2.zero, Vector2.one, 14, TextAnchor.UpperLeft);
+                entry.horizontalOverflow = HorizontalWrapMode.Wrap;
+                entry.text = $"<b><color=#{color}>{name.ToUpperInvariant()}</color></b>\n" +
+                             $"<color=#{Hex(TextDim)}>{def?.Description ?? ""}</color>";
+            }
+        }
+
         void BuildGameOverOverlay(Transform canvas)
         {
             _gameOverOverlay = new GameObject("GameOver", typeof(RectTransform), typeof(Image));
@@ -1078,6 +1217,7 @@ namespace Game.Client.View
                 ClearSpellTargets();
                 _eventBanner.SetActive(false);
                 _turnPopup.SetActive(false);
+                _announcements.Clear();
                 _preview.CloseInspect();
             }
         }
@@ -1136,6 +1276,7 @@ namespace Game.Client.View
 
             RedrawOpponentHand(state.Players[opponentId]);
             RedrawOpponentStatus(state.Players[opponentId]);
+            RedrawAugmentList(state, viewerPlayerId);
             RedrawDeckPile(_deckPiles[0], state.Players[viewerPlayerId].Deck.Count);
             RedrawDeckPile(_deckPiles[1], state.Players[opponentId].Deck.Count);
         }
@@ -1705,23 +1846,70 @@ namespace Game.Client.View
             return $"COMBAT OVER  —  NEXT TURN IN {Mathf.CeilToInt((float)left)}";
         }
 
+        // ------------------------------------------------------------------
+        // Announcements: one at a time
+        // ------------------------------------------------------------------
+
+        // Everything that takes the middle of the screen — "COMBAT", "YOUR TURN",
+        // a match event's banner — goes through one queue and plays strictly one
+        // after another, in the order it was raised, with a short gap between, so
+        // two never overlap. (Easily changeable.)
+        const float AnnouncementGap = 0.15f;
+        readonly Queue<System.Action> _announcements = new Queue<System.Action>();
+        float _announcementFreeAt;
+
+        /// <summary>Something is showing or waiting to show.</summary>
+        public bool AnnouncementsBusy =>
+            _announcements.Count > 0 || _turnPopup.activeSelf || _eventBanner.activeSelf;
+
+        /// <summary>Something is still waiting its turn (not yet on screen).</summary>
+        public bool AnnouncementsWaiting => _announcements.Count > 0;
+
+        void Announce(System.Action show)
+        {
+            _announcements.Enqueue(show);
+            TickAnnouncements();   // shows at once if the stage is free
+        }
+
+        /// <summary>Per frame (from TickTurnPopup): the next announcement goes up
+        /// once the current one has faded and the gap has passed.</summary>
+        void TickAnnouncements()
+        {
+            if (_announcements.Count == 0) return;
+            if (_turnPopup.activeSelf || _eventBanner.activeSelf)
+            {
+                _announcementFreeAt = Time.unscaledTime + AnnouncementGap;
+                return;
+            }
+            if (Time.unscaledTime < _announcementFreeAt) return;
+            _announcements.Dequeue()();
+        }
+
+        /// <summary>Queues a match event's banner by id (no-op for an unknown id).</summary>
+        public void AnnounceMatchEvent(string eventId)
+        {
+            var matchEvent = Game.Core.MatchEvents.MatchEventCatalog.Get(eventId);
+            if (matchEvent != null) ShowEventBanner(matchEvent.DisplayName, matchEvent.Description);
+        }
+
         /// <summary>Pops a big "YOUR TURN" (or, hot-seat, "PLAYER 2'S TURN") in
-        /// the middle of the board; it fades by itself (see TickTurnPopup) and
-        /// never blocks clicks.</summary>
+        /// the middle of the board — queued behind any announcement already up; it
+        /// fades by itself (see TickTurnPopup) and never blocks clicks.</summary>
         public void ShowTurnPopup(string text) => ShowTurnPopup(text, AccentGreen);
 
-        public void ShowTurnPopup(string text, Color color)
+        public void ShowTurnPopup(string text, Color color) => Announce(() =>
         {
             _turnPopupLabel.text = text;
             _turnPopupLabel.color = color;
             _turnPopupGroup.alpha = 1f;
             _turnPopup.SetActive(true);
             _turnPopupShownAt = Time.unscaledTime;
-        }
+        });
 
-        /// <summary>Per frame: hold the turn popup briefly, then fade it out.</summary>
+        /// <summary>Per frame: the announcement queue, then hold the turn popup briefly and fade it out.</summary>
         public void TickTurnPopup()
         {
+            TickAnnouncements();
             if (_turnPopup == null || !_turnPopup.activeSelf) return;
 
             float fading = Time.unscaledTime - _turnPopupShownAt - TurnPopupHoldSeconds;
@@ -1737,15 +1925,16 @@ namespace Game.Client.View
         }
 
         /// <summary>Announces a match event: its name and rules text on a
-        /// centered plate that fades out by itself (see TickEventBanner).</summary>
-        public void ShowEventBanner(string title, string description)
+        /// centered plate (queued like every announcement) that fades out by itself
+        /// (see TickEventBanner).</summary>
+        public void ShowEventBanner(string title, string description) => Announce(() =>
         {
             _eventBannerTitle.text = (title ?? "").ToUpperInvariant();
             _eventBannerDesc.text = description ?? "";
             _eventBannerGroup.alpha = 1f;
             _eventBanner.SetActive(true);
             _eventBannerShownAt = Time.unscaledTime;
-        }
+        });
 
         /// <summary>Per frame: hold the event banner, then fade it out and hide it.</summary>
         public void TickEventBanner()
@@ -1892,9 +2081,14 @@ namespace Game.Client.View
         }
 
         /// <summary>A gold coin on the fx layer (goldgen): a round gold disc with a soft glow behind it.</summary>
-        public RectTransform SpawnFxCoin(Vector3 worldPos)
+        public RectTransform SpawnFxCoin(Vector3 worldPos) =>
+            SpawnFxOrb(worldPos, new Color(1f, 0.8f, 0.25f), new Color(1f, 0.8f, 0.3f, 0.7f), "G");
+
+        /// <summary>A glowing disc on the fx layer, optionally marked with a letter
+        /// (the goldgen coin; the overkill spill-over flying to the hero).</summary>
+        public RectTransform SpawnFxOrb(Vector3 worldPos, Color discColor, Color glowColor, string mark = null)
         {
-            var rect = AddRect(_fxLayer, "Coin", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+            var rect = AddRect(_fxLayer, "Orb", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
             rect.sizeDelta = new Vector2(30f, 30f);
             rect.position = worldPos;
 
@@ -1904,18 +2098,21 @@ namespace Game.Client.View
                 glow.sizeDelta = new Vector2(78f, 78f);
                 var glowImage = glow.gameObject.AddComponent<Image>();
                 glowImage.sprite = UiSprites.Glow;
-                glowImage.color = new Color(1f, 0.8f, 0.3f, 0.7f);
+                glowImage.color = glowColor;
                 glowImage.raycastTarget = false;
                 UiSprites.MakeAdditive(glowImage);
             }
             var disc = AddRect(rect, "Disc", Vector2.zero, Vector2.one);
             var discImage = disc.gameObject.AddComponent<Image>();
-            UiSprites.MakeRounded(discImage, new Color(1f, 0.8f, 0.25f), 0.5f);   // corners wider than the disc = round
+            UiSprites.MakeRounded(discImage, discColor, 0.5f);   // corners wider than the disc = round
             discImage.raycastTarget = false;
-            var mark = AddLabel(disc, "G", Vector2.zero, Vector2.one, 18, TextAnchor.MiddleCenter);
-            mark.text = "G";
-            mark.fontStyle = FontStyle.Bold;
-            mark.color = new Color(0.55f, 0.36f, 0.05f);
+            if (!string.IsNullOrEmpty(mark))
+            {
+                var label = AddLabel(disc, "Mark", Vector2.zero, Vector2.one, 18, TextAnchor.MiddleCenter);
+                label.text = mark;
+                label.fontStyle = FontStyle.Bold;
+                label.color = discColor * new Color(0.55f, 0.45f, 0.2f, 1f);   // a dark shade of the disc
+            }
             return rect;
         }
 

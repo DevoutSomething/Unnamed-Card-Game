@@ -1906,13 +1906,7 @@ namespace Game.Core.Server
 
             // Augments fire on the same beat a guy's StartOfTurn keywords do —
             // this is the codebase's definition of a turn (one action slot).
-            int augmentDraws = AugmentRuntime.Sum(
-                player, AbilityTrigger.StartOfTurn, AbilityEffect.DrawCard, AbilityTarget.Owner);
-            for (int i = 0; i < augmentDraws; i++)
-            {
-                DrawCard(state, player, events);
-            }
-
+            // (Extra draws are NOT here: they ride the regular draw, see StartNewEnergyBlock.)
             int augmentGold = AugmentRuntime.Sum(
                 player, AbilityTrigger.StartOfTurn, AbilityEffect.GainGold, AbilityTarget.Owner);
             if (augmentGold > 0)
@@ -1960,7 +1954,9 @@ namespace Game.Core.Server
         /// <summary>
         /// Combat ends a block: both players draw together here (not per-turn —
         /// this is the only place cards are drawn during a match, aside from
-        /// the opening deal) and energy caps grow and refill.
+        /// the opening deal) and energy caps grow and refill. A DrawStep augment
+        /// (Study Habit) adds its extra cards to this draw — only when you'd
+        /// normally draw, not every turn.
         /// </summary>
         private static void StartNewEnergyBlock(GameState state, List<GameEvent> events)
         {
@@ -1970,7 +1966,9 @@ namespace Game.Core.Server
                 player.CurrentEnergy = player.EnergyPerTurn;
                 events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
 
-                for (int i = 0; i < CardsDrawnPerBlock; i++)
+                int draws = CardsDrawnPerBlock + AugmentRuntime.Sum(
+                    player, AbilityTrigger.DrawStep, AbilityEffect.DrawCard, AbilityTarget.Owner);
+                for (int i = 0; i < draws; i++)
                 {
                     DrawCard(state, player, events);
                 }

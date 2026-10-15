@@ -212,9 +212,9 @@
     },
     {
       "abilityId": "turndraw",
-      "displayName": "Turn Draw",
-      "description": "Draw {X} extra card(s) at the start of your turn.",
-      "trigger": "StartOfTurn",
+      "displayName": "Extra Draw",
+      "description": "Whenever you draw for the round, draw {X} extra card(s).",
+      "trigger": "DrawStep",
       "effect": "DrawCard",
       "target": "Owner",
       "costPerX": 1.5,

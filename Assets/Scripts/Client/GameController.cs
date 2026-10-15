@@ -684,7 +684,9 @@ namespace Game.Client
             var slotType = _server.State.CurrentSlotType;
             if ((slotType == SlotType.Shop || slotType == SlotType.Augment) && !_interludeShown)
             {
-                if (IsInterludeOpen(_server.State)) Redraw();   // held until any animation ends
+                // Opens once its pause is over AND the board has finished saying its
+                // piece (the fight, "COMBAT", an event banner) — never over the top of it.
+                if (IsInterludeOpen(_server.State)) { if (!_board.AnnouncementsBusy) Redraw(); }
                 else if (!Animating) _board.TickInterludePause(_server.State);
             }
 
@@ -818,6 +820,9 @@ namespace Game.Client
         /// </summary>
         private void HandleEvents(List<GameEvent> events)
         {
+            // Only while the board is what's on screen — not under an open shop/augment.
+            bool animate = _board.Animator != null && !_interludeShown && BoardAnimator.IsWorthAnimating(events);
+
             foreach (var e in events)
             {
                 switch (e)
@@ -834,32 +839,33 @@ namespace Game.Client
                     case GameEndedEvent g:
                         Debug.Log($"game over, winner: {g.WinnerId}");
                         break;
-                    case EventTriggeredEvent ev:
-                        var matchEvent = MatchEventCatalog.Get(ev.EventId);
-                        if (matchEvent != null)
-                            _board.ShowEventBanner(matchEvent.DisplayName, matchEvent.Description);
+                    case EventTriggeredEvent ev when !animate:
+                        // (Animated batches announce it themselves, in order, after the fight.)
+                        _board.AnnounceMatchEvent(ev.EventId);   // queued: never over another announcement
                         break;
                 }
             }
 
             // Combat resolves instantly inside an End Phase batch — without this
-            // summary the only trace is numbers quietly changing.
+            // summary the only trace is numbers quietly changing. Animated, it's
+            // written once the fight has played, not ahead of it.
+            string combatSummary = null;
             if (events.OfType<SlotChangedEvent>().Any(s => s.SlotType == nameof(SlotType.Combat)))
             {
                 int deaths = events.OfType<CardDiedEvent>().Count();
                 int p0Hit = events.OfType<PlayerDamagedEvent>().Where(p => p.PlayerId == 0).Sum(p => p.Amount);
                 int p1Hit = events.OfType<PlayerDamagedEvent>().Where(p => p.PlayerId == 1).Sum(p => p.Amount);
-                _board.ShowMessage(
-                    $"COMBAT!  {deaths} guy(s) died  |  P0 hero took {p0Hit}  |  P1 hero took {p1Hit}");
+                combatSummary = $"COMBAT!  {deaths} guy(s) died  |  P0 hero took {p0Hit}  |  P1 hero took {p1Hit}";
             }
 
-            // Only while the board is what's on screen — not under an open shop/augment.
-            if (_board.Animator != null && !_interludeShown && BoardAnimator.IsWorthAnimating(events))
+            if (animate)
             {
-                _board.Animator.Enqueue(events);   // shakes heroes itself, on the hit
+                // Shakes heroes itself, on the hit.
+                _board.Animator.Enqueue(events, combatSummary == null ? null : () => _board.ShowMessage(combatSummary));
                 return;
             }
 
+            if (combatSummary != null) _board.ShowMessage(combatSummary);
             Redraw();
 
             // A hero that actually took damage this batch jolts its health readout.
@@ -890,7 +896,8 @@ namespace Game.Client
 
             // The shop/augment screens wait out GameState.InterludeOpensUtc, so the
             // board (and the combat that just resolved) stays up for a moment.
-            bool interludeOpen = IsInterludeOpen(_server.State);
+            bool interludeOpen = IsInterludeOpen(_server.State)
+                                 && (_interludeShown || !_board.AnnouncementsBusy);   // see Update
 
             bool inShop = _server.State.CurrentSlotType == SlotType.Shop && interludeOpen;
             _shop.SetVisible(inShop);

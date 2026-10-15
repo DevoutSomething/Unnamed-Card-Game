@@ -42,8 +42,11 @@ namespace Game.Core.Events
     public record CombatResolvedEvent(int LaneIndex) : GameEvent;
     /// <summary>One combat swing, emitted just before its damage events (so the
     /// client can play the lunge, then the hit). Target: a guy (TargetCardId), the
-    /// enemy hero (TargetPlayerId), or both -1 for a lane-wide pierce swing.</summary>
-    public record CardAttackedEvent(int AttackerId, int LaneIndex, int TargetCardId, int TargetPlayerId) : GameEvent;
+    /// enemy hero (TargetPlayerId), or both -1 for a lane-wide pierce swing.
+    /// Wave: 0 = front phase, 1 = back phase — swings in the same lane + wave (one
+    /// per side per round) land simultaneously, and the client lunges them together.</summary>
+    public record CardAttackedEvent(int AttackerId, int LaneIndex, int TargetCardId, int TargetPlayerId,
+                                    int Wave = 0) : GameEvent;
     public record EventTriggeredEvent(string EventId) : GameEvent;
 
     public record LaneAssignedEvent(int LaneIndex, string LaneTypeId) : GameEvent;

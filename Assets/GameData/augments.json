@@ -3,7 +3,7 @@
     {
       "augmentId": "study_habit",
       "displayName": "Study Habit",
-      "description": "Draw an extra card at the start of each of your turns.",
+      "description": "Whenever you draw for the round (after each combat), draw an extra card.",
       "rarity": "Rare",
       "tags": [],
       "abilities": [

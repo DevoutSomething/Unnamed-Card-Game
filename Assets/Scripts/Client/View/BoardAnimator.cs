@@ -32,7 +32,9 @@ namespace Game.Client.View
     {
         // ---- Timings in seconds (easily changeable) ----
         const float CombatIntroPause = 0.45f;   // "COMBAT" popup before the first swing
+        const float EventReadPause = 0.6f;       // a match event's banner, before its effects land
         const float LungeOutTime = 0.13f;
+        const float SpillTime = 0.3f;            // overkill's excess flying from the guy to the hero
         const float LungeBackTime = 0.16f;
         const float LungeReach = 0.35f;          // fraction of the way to the target...
         const float LungeMaxPx = 70f;            // ...but never further than this
@@ -68,11 +70,12 @@ namespace Game.Client.View
         static readonly Color BottomColor = new Color(0.45f, 0.72f, 1f);
         static readonly Color CombatColor = new Color(1f, 0.55f, 0.3f);
         static readonly Color TutorColor = new Color(0.78f, 0.5f, 1f);
+        static readonly Color OverkillColor = new Color(1f, 0.45f, 0.2f);
         static readonly Color SpellTargetColor = new Color(1f, 0.85f, 0.3f);
 
         BoardView _board;
         Action _redraw;
-        readonly Queue<List<GameEvent>> _queue = new Queue<List<GameEvent>>();
+        readonly Queue<(List<GameEvent> events, Action afterFight)> _queue = new Queue<(List<GameEvent>, Action)>();
         bool _running;
         bool _redrawPending;
         float _batchStartedAt;
@@ -123,9 +126,11 @@ namespace Game.Client.View
             return false;
         }
 
-        public void Enqueue(List<GameEvent> events)
+        /// <param name="afterFight">Runs once the old-board part (the fight, the spell)
+        /// has played — e.g. the combat summary line, so it never reads ahead of the fight.</param>
+        public void Enqueue(List<GameEvent> events, Action afterFight = null)
         {
-            _queue.Enqueue(events);
+            _queue.Enqueue((events, afterFight));
             if (_running) return;
             _running = true;   // before StartCoroutine: it runs up to its first yield right now
             _board.SetInputBlocked(true);
@@ -161,7 +166,8 @@ namespace Game.Client.View
             while (_queue.Count > 0)
             {
                 _batchStartedAt = Time.unscaledTime;
-                yield return PlayBatch(_queue.Dequeue());
+                var (events, afterFight) = _queue.Dequeue();
+                yield return PlayBatch(events, afterFight);
             }
             _running = false;
             _board.SetInputBlocked(false);
@@ -172,7 +178,7 @@ namespace Game.Client.View
             }
         }
 
-        IEnumerator PlayBatch(List<GameEvent> events)
+        IEnumerator PlayBatch(List<GameEvent> events, Action afterFight)
         {
             int swings = 0;
             foreach (var e in events) if (e is CardAttackedEvent) swings++;
@@ -193,6 +199,7 @@ namespace Game.Client.View
 
             yield return PlayOnOldBoard(events);
             yield return WaitForParallel();
+            afterFight?.Invoke();
 
             _redrawPending = false;
             _redraw?.Invoke();
@@ -211,13 +218,14 @@ namespace Game.Client.View
 
         IEnumerator PlayOnOldBoard(List<GameEvent> events)
         {
-            int viewer = _board.ViewerId;
             bool swung = false;
             int lastLane = -1;
             bool deathsPending = false;
 
-            foreach (var e in events)
+            for (int i = 0; i < events.Count; i++)
             {
+                var e = events[i];
+
                 // A run of deaths (simultaneous trades) fades together, then one beat.
                 if (deathsPending && !(e is CardDiedEvent) && !(e is GoldGainedEvent))
                 {
@@ -229,7 +237,15 @@ namespace Game.Client.View
                 {
                     case SlotChangedEvent s when s.SlotType == "Combat" && HasCombat(events):
                         _board.ShowTurnPopup("COMBAT", CombatColor);
+                        while (_board.AnnouncementsWaiting) yield return null;   // our popup's turn
                         yield return Wait(CombatIntroPause);
+                        break;
+
+                    case EventTriggeredEvent ev:
+                        // In order: after the fight that led here, before its effects land.
+                        _board.AnnounceMatchEvent(ev.EventId);
+                        while (_board.AnnouncementsWaiting) yield return null;
+                        yield return Wait(EventReadPause);
                         break;
 
                     case SpellCastEvent sc when !string.IsNullOrEmpty(sc.DefinitionId):   // both players see it
@@ -237,53 +253,170 @@ namespace Game.Client.View
                         break;
 
                     case CardAttackedEvent a:
-                        if (swung) yield return Wait(LungeBackTime + BetweenSwingsPause + (a.LaneIndex != lastLane ? NewLanePause : 0f));
+                        if (swung) yield return Wait(BetweenSwingsPause + (a.LaneIndex != lastLane ? NewLanePause : 0f));
                         swung = true;
                         lastLane = a.LaneIndex;
-                        yield return Lunge(a);
+                        // Every swing that lands at the same moment (both sides of one
+                        // round) lunges together, and all their hits land together.
+                        int end = VolleyEnd(events, i);
+                        yield return Volley(events, i, end);
+                        i = end - 1;
                         break;
 
-                    case CardDamagedEvent d when d.Amount > 0:
-                        Hit(_board.FindCardView(d.CardInstanceId), d.Amount);
-                        break;
-
-                    case CardHealedEvent h when h.Amount > 0:
-                        FloatOnCard(h.CardInstanceId, $"+{h.Amount}", HealColor);
-                        break;
-
-                    case CardBuffedEvent b when b.AttackChange != 0 || b.HealthChange != 0:
-                        bool up = b.AttackChange + b.HealthChange > 0;
-                        FloatOnCard(b.CardInstanceId, $"{Signed(b.AttackChange)}/{Signed(b.HealthChange)}", up ? HealColor : DamageColor);
-                        break;
-
-                    case PlayerDamagedEvent pd when pd.Amount > 0:
-                        _board.ShakeHero(pd.PlayerId);
-                        FloatAt(_board.HeroPoint(pd.PlayerId), $"-{pd.Amount}", DamageColor, 40);
-                        break;
-
-                    case PlayerLostHealthEvent pl when pl.Amount > 0:
-                        FloatAt(_board.HeroPoint(pl.PlayerId), $"-{pl.Amount}", DamageColor, 34);
-                        break;
-
-                    case PlayerHealedEvent ph when ph.Amount > 0:
-                        FloatAt(_board.HeroPoint(ph.PlayerId), $"+{ph.Amount}", HealColor, 36);
-                        break;
-
-                    case GoldGainedEvent g when g.GoldGained > 0:
-                        var source = g.SourceCardId >= 0 ? _board.FindCardView(g.SourceCardId) : null;
-                        if (source != null) yield return GoldGen(source, g.PlayerId, g.GoldGained);
-                        else FloatAt(_board.HeroPoint(g.PlayerId) + Vector3.down * 30f, $"+{g.GoldGained}g", GoldColor, 26);
+                    case GoldGainedEvent g when g.GoldGained > 0 && g.SourceCardId >= 0
+                                                && _board.FindCardView(g.SourceCardId) != null:
+                        yield return GoldGen(_board.FindCardView(g.SourceCardId), g.PlayerId, g.GoldGained);
                         break;
 
                     case CardDiedEvent died:
                         Die(_board.FindCardView(died.CardInstanceId));
                         deathsPending = true;
                         break;
+
+                    default:
+                        Instant(e);
+                        break;
                 }
             }
 
             if (deathsPending) yield return Wait(DeathTime);
-            if (swung) yield return Wait(LungeBackTime);
+        }
+
+        /// <summary>The effects that just show where they land, no waiting:
+        /// numbers, flashes, hero jolts.</summary>
+        void Instant(GameEvent e)
+        {
+            switch (e)
+            {
+                case CardDamagedEvent d when d.Amount > 0:
+                    Hit(_board.FindCardView(d.CardInstanceId), d.Amount);
+                    break;
+                case CardHealedEvent h when h.Amount > 0:
+                    FloatOnCard(h.CardInstanceId, $"+{h.Amount}", HealColor);
+                    break;
+                case CardBuffedEvent b when b.AttackChange != 0 || b.HealthChange != 0:
+                    bool up = b.AttackChange + b.HealthChange > 0;
+                    FloatOnCard(b.CardInstanceId, $"{Signed(b.AttackChange)}/{Signed(b.HealthChange)}", up ? HealColor : DamageColor);
+                    break;
+                case PlayerDamagedEvent pd when pd.Amount > 0:
+                    _board.ShakeHero(pd.PlayerId);
+                    FloatAt(_board.HeroPoint(pd.PlayerId), $"-{pd.Amount}", DamageColor, 40);
+                    break;
+                case PlayerLostHealthEvent pl when pl.Amount > 0:
+                    FloatAt(_board.HeroPoint(pl.PlayerId), $"-{pl.Amount}", DamageColor, 34);
+                    break;
+                case PlayerHealedEvent ph when ph.Amount > 0:
+                    FloatAt(_board.HeroPoint(ph.PlayerId), $"+{ph.Amount}", HealColor, 36);
+                    break;
+                case GoldGainedEvent g when g.GoldGained > 0:
+                    FloatAt(_board.HeroPoint(g.PlayerId) + Vector3.down * 30f, $"+{g.GoldGained}g", GoldColor, 26);
+                    break;
+            }
+        }
+
+        /// <summary>One past the last event of the volley starting at `start`: the
+        /// swings of one lane + wave that land together (each attacker once — its
+        /// next swing is the next round), plus the hits they cause. Ends at a death,
+        /// another lane/wave, or anything else.</summary>
+        static int VolleyEnd(List<GameEvent> events, int start)
+        {
+            var first = (CardAttackedEvent)events[start];
+            var attackers = new HashSet<int> { first.AttackerId };
+            int k = start + 1;
+            for (; k < events.Count; k++)
+            {
+                var e = events[k];
+                if (e is CardAttackedEvent a)
+                {
+                    if (a.LaneIndex != first.LaneIndex || a.Wave != first.Wave || !attackers.Add(a.AttackerId)) break;
+                    continue;
+                }
+                if (e is CardDamagedEvent || e is PlayerDamagedEvent || e is CardHealedEvent || e is GoldGainedEvent
+                    || e is GoldLostEvent || e is CardBuffedEvent || e is HandChoiceRequiredEvent) continue;
+                break;
+            }
+            return k;
+        }
+
+        /// <summary>Everyone in the volley jabs toward their target at once; at the
+        /// moment of impact every hit in the volley lands; then they all spring back.</summary>
+        IEnumerator Volley(List<GameEvent> events, int start, int end)
+        {
+            var lunges = new List<(RectTransform view, Vector3 home, Vector3 offset)>();
+            for (int k = start; k < end; k++)
+            {
+                if (!(events[k] is CardAttackedEvent a)) continue;
+                var attacker = _board.FindCardView(a.AttackerId);
+                if (attacker == null) continue;
+
+                Vector3 target;
+                var targetView = a.TargetCardId >= 0 ? _board.FindCardView(a.TargetCardId) : null;
+                if (targetView != null) target = targetView.position;
+                else if (a.TargetPlayerId >= 0) target = _board.HeroPoint(a.TargetPlayerId);
+                else target = _board.LanePoint(a.LaneIndex);   // a pierce swing: at the whole lane
+
+                Vector3 home = attacker.localPosition;
+                Vector3 toTarget = attacker.parent.InverseTransformPoint(target) - home;
+                lunges.Add((attacker, home, toTarget.normalized * Mathf.Min(toTarget.magnitude * LungeReach, LungeMaxPx)));
+            }
+
+            yield return Tween(LungeOutTime, t =>
+            {
+                foreach (var l in lunges)
+                    if (l.view != null) l.view.localPosition = l.home + l.offset * EaseOut(t);
+            });
+
+            CardAttackedEvent current = null;
+            for (int k = start; k < end; k++)
+            {
+                switch (events[k])
+                {
+                    case CardAttackedEvent a:
+                        current = a;
+                        break;
+                    // Overkill: this swing was aimed at a guy, yet the hero got hit —
+                    // the excess carried through. Show it flying from the guy into the hero.
+                    case PlayerDamagedEvent pd when pd.Amount > 0 && current != null && current.TargetCardId >= 0:
+                        Spill(current.TargetCardId, current.LaneIndex, pd);
+                        break;
+                    default:
+                        Instant(events[k]);
+                        break;
+                }
+            }
+
+            yield return Tween(LungeBackTime, t =>
+            {
+                foreach (var l in lunges)
+                    if (l.view != null) l.view.localPosition = l.home + l.offset * (1f - EaseInOut(t));
+            });
+        }
+
+        /// <summary>Overkill's excess: "OVERKILL" pops on the guy it went through and a
+        /// fiery orb streaks from there into the enemy hero, who takes the hit as it lands.</summary>
+        void Spill(int throughCardId, int laneIndex, PlayerDamagedEvent hit)
+        {
+            var through = _board.FindCardView(throughCardId);
+            Vector3 from = through != null ? through.position : _board.LanePoint(laneIndex);
+            Vector3 to = _board.HeroPoint(hit.PlayerId);
+            FloatAt(from + Vector3.up * 44f, "OVERKILL", OverkillColor, 24);
+
+            var orb = _board.SpawnFxOrb(from, OverkillColor, new Color(1f, 0.35f, 0.15f, 0.8f));
+            bool landed = false;
+            Parallel(SpillTime, t =>
+            {
+                if (orb != null)
+                {
+                    float k = EaseIn(t);
+                    orb.position = Vector3.Lerp(from, to, k) + Vector3.up * (50f * Mathf.Sin(k * Mathf.PI));
+                    orb.localScale = Vector3.one * (1f + 0.4f * t);
+                }
+                if (t < 1f || landed) return;
+                landed = true;
+                if (orb != null) Destroy(orb.gameObject);
+                _board.ShakeHero(hit.PlayerId);
+                FloatAt(to, $"-{hit.Amount}", DamageColor, 40);
+            });
         }
 
         static bool HasCombat(List<GameEvent> events)
@@ -294,34 +427,6 @@ namespace Game.Client.View
         }
 
         static string Signed(int n) => n >= 0 ? $"+{n}" : n.ToString();
-
-        /// <summary>The attacker jabs toward its target and springs back; returns at
-        /// the moment of impact, so the hit that follows lands on cue.</summary>
-        IEnumerator Lunge(CardAttackedEvent a)
-        {
-            var attacker = _board.FindCardView(a.AttackerId);
-            if (attacker == null) yield break;
-
-            Vector3 target;
-            var targetView = a.TargetCardId >= 0 ? _board.FindCardView(a.TargetCardId) : null;
-            if (targetView != null) target = targetView.position;
-            else if (a.TargetPlayerId >= 0) target = _board.HeroPoint(a.TargetPlayerId);
-            else target = _board.LanePoint(a.LaneIndex);   // a pierce swing: at the whole lane
-
-            var parent = attacker.parent;
-            Vector3 home = attacker.localPosition;
-            Vector3 toTarget = parent.InverseTransformPoint(target) - home;
-            Vector3 offset = toTarget.normalized * Mathf.Min(toTarget.magnitude * LungeReach, LungeMaxPx);
-
-            yield return Tween(LungeOutTime, t =>
-            {
-                if (attacker != null) attacker.localPosition = home + offset * EaseOut(t);
-            });
-            Parallel(LungeBackTime, t =>
-            {
-                if (attacker != null) attacker.localPosition = home + offset * (1f - EaseInOut(t));
-            });
-        }
 
         /// <summary>A red flash, a squash, and the number.</summary>
         void Hit(RectTransform view, int amount)

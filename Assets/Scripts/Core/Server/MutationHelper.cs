@@ -13,11 +13,16 @@ namespace Game.Core.Server
         /// retaliation. Returns the overkill overflow — damage beyond what the
         /// target's remaining health absorbed (0 unless the hit was lethal);
         /// the caller decides what to do with it.
+        /// <paramref name="deferredThorns"/>: when given, thorns is queued there
+        /// instead of dealt now — combat collects a round's reflections and deals
+        /// them after every swing has landed, so the order swings are applied in
+        /// never matters.
         /// </summary>
         public static int DealCombatDamage(
             CardInstance damagedCard,
             CardInstance attackingCard,
-            List<GameEvent> events)
+            List<GameEvent> events,
+            List<(CardInstance target, int amount, int sourceId)> deferredThorns = null)
         {
             int incomingDamage = attackingCard.CurrentAttack;
 
@@ -59,7 +64,8 @@ namespace Game.Core.Server
                 damagedCard, AbilityTrigger.OnDamaged, AbilityEffect.DealDamage, AbilityTarget.Attacker);
             if (thorns > 0)
             {
-                DealDirectDamage(attackingCard, thorns, damagedCard.InstanceId, events);
+                if (deferredThorns != null) deferredThorns.Add((attackingCard, thorns, damagedCard.InstanceId));
+                else DealDirectDamage(attackingCard, thorns, damagedCard.InstanceId, events);
             }
 
             return Math.Max(0, incomingDamage - healthBefore);

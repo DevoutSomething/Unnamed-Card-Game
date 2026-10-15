@@ -19,12 +19,9 @@ namespace Game.Core.Server
                 ProcessDeaths(state, lane, events);
                 if (CheckGameEnd(state, events)) return;
 
-                var (p1Front, p1Back) = GetFrontAndBack(lane.P1);
-                var (p2Front, p2Back) = GetFrontAndBack(lane.P2);
-
-                ResolveFrontPhase(state, lane, p1Front, p2Front, events);
-                ProcessDeaths(state, lane, events);
-                ResolveBackPhase(state, lane, p1Back, p2Back, events);
+                // The whole lane fights at once: every guy swings, THEN the dead
+                // are cleared — nobody is gone before everyone has hit.
+                ResolveLaneFight(state, lane, events);
                 ProcessDeaths(state, lane, events);
                 if (CheckGameEnd(state, events)) return;
             }
@@ -116,171 +113,176 @@ namespace Game.Core.Server
         // ------------------------------------------------------------------
 
         /// <summary>
-        /// Returns the front-most card (first non-null slot) and the back card
-        /// (next non-null slot after the front). Either may be null.
+        /// One lane's fight, SIMULTANEOUS for the whole lane: front and back guys on
+        /// both sides all swing before anyone is removed, so no seat and no row ever
+        /// hits first. It runs in rounds (round 0 = everyone's first swing, round 1 =
+        /// double tap's second...). Each round:
+        ///   1. everyone still owed a swing picks their target from the lane as it
+        ///      stands at the START of the round (front-most living enemy, the whole
+        ///      lane for pierce, the hero if nothing's in the way / precision);
+        ///   2. every swing lands (a guy already dropped to 0 this round still takes
+        ///      the hit — it was standing when the round began);
+        ///   3. thorns bounce back, all at once, after every swing has landed.
+        /// A guy killed in round 0 still gets its round-0 swing; extra swings need it
+        /// alive. Lifesteal pays out once at the end; the caller then clears the dead.
         /// </summary>
-        private static (CardInstance front, CardInstance back) GetFrontAndBack(Sublane sublane)
+        private static void ResolveLaneFight(GameState state, Lane lane, List<GameEvent> events)
         {
-            CardInstance front = null;
-            CardInstance back = null;
+            var attacks = new List<Attack>();
+            foreach (var card in lane.P1.Slots)
+                if (card != null && card.CurrentHealth > 0) attacks.Add(new Attack(state, lane.Position, card, lane.P2, events));
+            foreach (var card in lane.P2.Slots)
+                if (card != null && card.CurrentHealth > 0) attacks.Add(new Attack(state, lane.Position, card, lane.P1, events));
 
-            for (int i = 0; i < sublane.Slots.Length; i++)
+            int rounds = 0;
+            foreach (var attack in attacks) rounds = System.Math.Max(rounds, attack.Swings);
+
+            var thorns = new List<(CardInstance target, int amount, int sourceId)>();
+            for (int round = 0; round < rounds; round++)
             {
-                if (sublane.Slots[i] == null) continue;
-                if (front == null) { front = sublane.Slots[i]; continue; }
-                back = sublane.Slots[i];
-                break;
+                var swinging = new List<Attack>();
+                var targets = new List<List<CardInstance>>();
+                foreach (var attack in attacks)
+                {
+                    if (!attack.CanSwing(round)) continue;
+                    swinging.Add(attack);
+                    targets.Add(attack.PickTargets());   // all picked before any swing lands
+                }
+
+                for (int i = 0; i < swinging.Count; i++)
+                    swinging[i].Swing(targets[i], round, thorns);
+
+                foreach (var (target, amount, sourceId) in thorns)
+                    MutationHelper.DealDirectDamage(target, amount, sourceId, events);
+                thorns.Clear();
             }
 
-            return (front, back);
-        }
-
-        private static void ResolveFrontPhase(
-            GameState state,
-            Lane lane,
-            CardInstance p1Front,
-            CardInstance p2Front,
-            List<GameEvent> events)
-        {
-            // Front swings are simultaneous: both fire even if the first one kills.
-            if (p1Front != null) ResolveAttack(state, lane.Position, p1Front, lane.P2, events);
-            if (p2Front != null) ResolveAttack(state, lane.Position, p2Front, lane.P1, events);
-        }
-
-        private static void ResolveBackPhase(
-            GameState state,
-            Lane lane,
-            CardInstance p1Back,
-            CardInstance p2Back,
-            List<GameEvent> events)
-        {
-            if (p1Back != null && p1Back.CurrentHealth > 0) ResolveAttack(state, lane.Position, p1Back, lane.P2, events);
-            if (p2Back != null && p2Back.CurrentHealth > 0) ResolveAttack(state, lane.Position, p2Back, lane.P1, events);
+            foreach (var attack in attacks) attack.Finish();
         }
 
         /// <summary>
-        /// One card takes its attack turn: 1 + ExtraAttack swings. Precision
-        /// swings go straight at the enemy player; pierce swings hit every living
-        /// enemy guy in the lane; otherwise the front-most guy takes it, with
-        /// overkill overflow spilling onto the player. Rob steals gold scaled by
-        /// any damage this attack deals to the player. Lifesteal heals the attacker
-        /// for X per point of combat damage it dealt this attack (guys + player),
-        /// applied once at the end so a surviving attacker is topped up but a corpse
-        /// (e.g. killed by thorns) is not resurrected. Extra swings stop if the
-        /// attacker died (e.g. to thorns) — only the first swing is owed by the
-        /// simultaneity rule.
+        /// One card's attack: 1 + ExtraAttack swings. Precision swings go straight
+        /// at the enemy player; pierce swings hit every living enemy guy in the lane;
+        /// otherwise the front-most guy takes it, with overkill overflow spilling onto
+        /// the player. Rob steals gold scaled by any damage this attack deals to the
+        /// player. Lifesteal heals the attacker for X per point of combat damage it
+        /// dealt (guys + player), applied once in Finish so a surviving attacker is
+        /// topped up but a corpse is not resurrected.
         /// </summary>
-        private static void ResolveAttack(
-            GameState state,
-            int laneIndex,
-            CardInstance attacker,
-            Sublane opposingSublane,
-            List<GameEvent> events)
+        private sealed class Attack
         {
-            int swings = 1 + AbilityRuntime.Sum(
-                attacker, AbilityTrigger.Passive, AbilityEffect.ExtraAttack, AbilityTarget.Self);
-            bool targetsPlayer = AbilityRuntime.Sum(
-                attacker, AbilityTrigger.Passive, AbilityEffect.TargetPlayer, AbilityTarget.Self) > 0;
-            bool hitsWholeLane = AbilityRuntime.Sum(
-                attacker, AbilityTrigger.OnAttack, AbilityEffect.HitAllInLane, AbilityTarget.EnemiesInLane) > 0;
-            int robPerDamage = AbilityRuntime.Sum(
-                attacker, AbilityTrigger.OnAttack, AbilityEffect.StealGold, AbilityTarget.Owner);
-            bool overkill = AbilityRuntime.Sum(
-                attacker, AbilityTrigger.OnAttack, AbilityEffect.Overkill, AbilityTarget.EnemyPlayer) > 0;
-            int lifestealPerX = AbilityRuntime.Sum(
-                attacker, AbilityTrigger.OnAttack, AbilityEffect.LifeSteal, AbilityTarget.Self);
-
-            Player opposingPlayer = state.Players[opposingSublane.PlayerId];
-            Player owner = state.Players[attacker.OwnerId];
+            readonly GameState _state;
+            readonly int _laneIndex;
+            readonly CardInstance _attacker;
+            readonly Sublane _foes;
+            readonly List<GameEvent> _events;
+            readonly Player _foe;
+            readonly Player _owner;
+            readonly bool _targetsPlayer;
+            readonly bool _hitsWholeLane;
+            readonly bool _overkill;
+            readonly int _robPerDamage;
+            readonly int _lifestealPerX;
 
             // Combat damage this attack actually put on health pools (guys + player),
             // summed across every swing — the base lifesteal heals from.
-            int lifestealDamage = 0;
+            int _lifestealDamage;
+
+            public readonly int Swings;
+
+            public Attack(GameState state, int laneIndex, CardInstance attacker, Sublane foes, List<GameEvent> events)
+            {
+                _state = state;
+                _laneIndex = laneIndex;
+                _attacker = attacker;
+                _foes = foes;
+                _events = events;
+                _foe = state.Players[foes.PlayerId];
+                _owner = state.Players[attacker.OwnerId];
+
+                Swings = 1 + AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.Passive, AbilityEffect.ExtraAttack, AbilityTarget.Self);
+                _targetsPlayer = AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.Passive, AbilityEffect.TargetPlayer, AbilityTarget.Self) > 0;
+                _hitsWholeLane = AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.OnAttack, AbilityEffect.HitAllInLane, AbilityTarget.EnemiesInLane) > 0;
+                _robPerDamage = AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.OnAttack, AbilityEffect.StealGold, AbilityTarget.Owner);
+                _overkill = AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.OnAttack, AbilityEffect.Overkill, AbilityTarget.EnemyPlayer) > 0;
+                _lifestealPerX = AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.OnAttack, AbilityEffect.LifeSteal, AbilityTarget.Self);
+            }
+
+            /// <summary>First swing always (even from a guy dropped this round); later swings only while alive.</summary>
+            public bool CanSwing(int round) => round < Swings && (round == 0 || _attacker.CurrentHealth > 0);
+
+            /// <summary>Who this swing hits, from the lane as it stands at the start of
+            /// the round. Empty = the enemy hero (precision, or nothing in the way).</summary>
+            public List<CardInstance> PickTargets()
+            {
+                var targets = new List<CardInstance>();
+                if (_targetsPlayer) return targets;
+                if (_hitsWholeLane)
+                {
+                    foreach (var card in _foes.Slots)
+                        if (card != null && card.CurrentHealth > 0) targets.Add(card);
+                    if (targets.Count > 0) return targets;
+                    // empty lane: the normal face hit
+                }
+                var front = FindFrontMostCard(_foes);
+                if (front != null) targets.Add(front);
+                return targets;
+            }
+
+            public void Swing(List<CardInstance> targets, int round,
+                              List<(CardInstance target, int amount, int sourceId)> thorns)
+            {
+                if (targets.Count == 0)
+                {
+                    Announce(-1, _foe.Id, round);
+                    HitPlayer(_attacker.CurrentAttack);
+                    return;
+                }
+
+                Announce(_hitsWholeLane ? -1 : targets[0].InstanceId, -1, round);
+                foreach (var target in targets)
+                {
+                    int healthBefore = target.CurrentHealth;
+                    int overflow = MutationHelper.DealCombatDamage(target, _attacker, _events, thorns);
+                    _lifestealDamage += healthBefore - target.CurrentHealth;
+                    if (_overkill && !_hitsWholeLane && overflow > 0)
+                        HitPlayer(overflow);   // HitPlayer also folds the overflow into lifesteal
+                }
+            }
+
+            /// <summary>Lifesteal, once, after every round — and never onto a corpse.</summary>
+            public void Finish()
+            {
+                if (_lifestealPerX > 0 && _lifestealDamage > 0 && _attacker.CurrentHealth > 0)
+                    MutationHelper.HealCard(_attacker, _lifestealDamage * _lifestealPerX, _events);
+            }
+
+            // The swing itself, for the client's lunge (Wave = round: a round's swings
+            // land together). A 0-attack guy doesn't visibly swing (and emits nothing).
+            void Announce(int targetCardId, int targetPlayerId, int round)
+            {
+                if (_attacker.CurrentAttack > 0)
+                    _events.Add(new CardAttackedEvent(_attacker.InstanceId, _laneIndex, targetCardId, targetPlayerId, round));
+            }
 
             // Every point of combat damage this attack puts on the player also
             // triggers rob: steal damage * X gold (capped by the victim's purse).
             void HitPlayer(int damage)
             {
-                int healthBefore = opposingPlayer.Health;
-                MutationHelper.DealCombatDamageToPlayer(opposingPlayer, damage, events);
-                lifestealDamage += healthBefore - opposingPlayer.Health;
+                int healthBefore = _foe.Health;
+                MutationHelper.DealCombatDamageToPlayer(_foe, damage, _events);
+                _lifestealDamage += healthBefore - _foe.Health;
                 // "Whenever this deals damage to a hero" (the Trasher) — only on a real hit.
-                if (opposingPlayer.Health < healthBefore)
-                    MutationHelper.QueueHandChoices(state, attacker, AbilityTrigger.OnDamageHero, events);
-                if (robPerDamage > 0 && damage > 0)
-                {
-                    MutationHelper.StealGold(owner, opposingPlayer, damage * robPerDamage, events);
-                }
-            }
-
-            // The swing itself, for the client's lunge. A 0-attack guy doesn't
-            // visibly swing (and emits nothing, as before).
-            void Swing(int targetCardId, int targetPlayerId)
-            {
-                if (attacker.CurrentAttack > 0)
-                    events.Add(new CardAttackedEvent(attacker.InstanceId, laneIndex, targetCardId, targetPlayerId));
-            }
-
-            for (int swing = 0; swing < swings; swing++)
-            {
-                if (swing > 0 && attacker.CurrentHealth <= 0) break;
-
-                // Precision: ignore blockers, hit the hero.
-                if (targetsPlayer)
-                {
-                    Swing(-1, opposingPlayer.Id);
-                    HitPlayer(attacker.CurrentAttack);
-                    continue;
-                }
-
-                // Pierce: the swing hits every living enemy guy in the lane at
-                // once (snapshot first — thorns/deaths mutate the slots).
-                if (hitsWholeLane)
-                {
-                    var laneTargets = new List<CardInstance>();
-                    foreach (var card in opposingSublane.Slots)
-                        if (card != null && card.CurrentHealth > 0)
-                            laneTargets.Add(card);
-
-                    if (laneTargets.Count > 0)
-                    {
-                        Swing(-1, -1);
-                        foreach (var laneTarget in laneTargets)
-                        {
-                            int healthBefore = laneTarget.CurrentHealth;
-                            MutationHelper.DealCombatDamage(laneTarget, attacker, events);
-                            lifestealDamage += healthBefore - laneTarget.CurrentHealth;
-                        }
-                        continue;
-                    }
-                    // empty lane: fall through to the normal face hit
-                }
-
-                CardInstance target = FindFrontMostCard(opposingSublane);
-                if (target != null)
-                {
-                    Swing(target.InstanceId, -1);
-                    int healthBefore = target.CurrentHealth;
-                    int overflow = MutationHelper.DealCombatDamage(target, attacker, events);
-                    lifestealDamage += healthBefore - target.CurrentHealth;
-                    if (overkill && overflow > 0)
-                    {
-                        HitPlayer(overflow);   // HitPlayer also folds the overflow into lifestealDamage
-                    }
-                }
-                else
-                {
-                    Swing(-1, opposingPlayer.Id);
-                    HitPlayer(attacker.CurrentAttack);
-                }
-            }
-
-            // Lifesteal pays out once, after the last swing. Guarded on the attacker
-            // still being alive so a card that died mid-attack (e.g. to thorns) is
-            // not healed back from the dead.
-            if (lifestealPerX > 0 && lifestealDamage > 0 && attacker.CurrentHealth > 0)
-            {
-                MutationHelper.HealCard(attacker, lifestealDamage * lifestealPerX, events);
+                if (_foe.Health < healthBefore)
+                    MutationHelper.QueueHandChoices(_state, _attacker, AbilityTrigger.OnDamageHero, _events);
+                if (_robPerDamage > 0 && damage > 0)
+                    MutationHelper.StealGold(_owner, _foe, damage * _robPerDamage, _events);
             }
         }
 

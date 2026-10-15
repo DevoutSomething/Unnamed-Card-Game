@@ -642,9 +642,8 @@ namespace Game.Core.Server
             var events = new List<GameEvent>();
             CombatResolver.Resolve(state, events);
 
-            // Front phase: P1f(2) hits P2f. P2f(2) hits P1f. Both go to 8.
-            // Back phase: P1b(1) hits P2's current front = P2f (still alive at 8). P2f → 7.
-            //             P2b(1) hits P1's current front = P1f (still alive at 8). P1f → 7.
+            // Whole-lane combat: all four swing at once, each at the opposing front-most guy.
+            // P1f takes 2 (P2f) + 1 (P2b) = 3 -> 7; P2f likewise -> 7. Backs untouched.
             Assert(state.Lanes[0].P1.Slots[0]?.CurrentHealth == 7, "P1 front should be at 7 HP");
             Assert(state.Lanes[0].P2.Slots[0]?.CurrentHealth == 7, "P2 front should be at 7 HP");
             Assert(state.Lanes[0].P1.Slots[1]?.CurrentHealth == 10, "P1 back untouched");
@@ -679,16 +678,16 @@ namespace Game.Core.Server
             BeginTest(nameof(Test_BackAttacks_OpposingFrontDiedInFrontPhase));
             var state = MakeTestState();
             PlaceGuy(state, 0, 0, 0, attack: 5, health: 10);  // P1 front kills P2 front
-            PlaceGuy(state, 0, 0, 1, attack: 3, health: 10);  // P1 back attacks AFTER P2 front dies
-            PlaceGuy(state, 1, 0, 0, attack: 0, health: 2);   // P2 front dies in front phase
-            PlaceGuy(state, 1, 0, 1, attack: 0, health: 10);  // P2 back becomes P2 front after death
+            PlaceGuy(state, 0, 0, 1, attack: 3, health: 10);  // P1 back swings at the same time, at the same front
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 2);   // P2 front dies — but only after every swing
+            PlaceGuy(state, 1, 0, 1, attack: 0, health: 10);  // P2 back: never the front-most while anyone swings
 
             var events = new List<GameEvent>();
             CombatResolver.Resolve(state, events);
 
             Assert(state.Lanes[0].P2.Slots[0] == null, "P2 front dead");
-            Assert(state.Lanes[0].P2.Slots[1]?.CurrentHealth == 7,
-                "P2 back should take 3 damage from P1 back (now opposing front-most)");
+            Assert(state.Lanes[0].P2.Slots[1]?.CurrentHealth == 10,
+                "whole-lane combat: P1 back's swing went into P2 front too, so P2 back is untouched");
         }
 
         public static void Test_BackOnlySide_StillAttacksInBackPhase()
@@ -696,16 +695,16 @@ namespace Game.Core.Server
             BeginTest(nameof(Test_BackOnlySide_StillAttacksInBackPhase));
             var state = MakeTestState();
             PlaceGuy(state, 0, 0, 0, attack: 5, health: 10);  // P1 front: kills P2's only card
-            PlaceGuy(state, 0, 0, 1, attack: 4, health: 10);  // P1 back: hits face in back phase
-            PlaceGuy(state, 1, 0, 0, attack: 0, health: 3);   // P2's only card, dies front phase
+            PlaceGuy(state, 0, 0, 1, attack: 4, health: 10);  // P1 back: swings at that same card, same moment
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 3);   // P2's only card
             int p1FaceStart = state.Players[1].Health;
 
             var events = new List<GameEvent>();
             CombatResolver.Resolve(state, events);
 
             Assert(state.Lanes[0].P2.Slots[0] == null, "P2 card dead");
-            Assert(state.Players[1].Health == p1FaceStart - 4,
-                "P2 face should take 4 damage from P1 back hitting empty board");
+            Assert(state.Players[1].Health == p1FaceStart,
+                "whole-lane combat: the card was still standing when everyone swung, so nothing reaches the face");
         }
 
         // ============================================================

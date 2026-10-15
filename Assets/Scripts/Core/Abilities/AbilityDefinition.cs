@@ -16,6 +16,7 @@ namespace Game.Core.Abilities
         StartOfTurn,    // when the owner's action slot begins (regen keywords)
         EndOfTurn, // when the owner's action slot ends
         OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
+        DrawStep,       // the regular draw after each combat (StartNewEnergyBlock) — e.g. Study Habit's extra card
     }
 
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>
