@@ -14,10 +14,10 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.GuyCardDefinition
   CardId: initiate_01
   DisplayName: Initiate
-  EnergyCost: 4
-  GoldCost: 25
-  Description: Draw 2.
-  Rarity: 1
+  EnergyCost: 2
+  GoldCost: 0
+  Description: Draw 1.
+  Rarity: 0
   Archetypes: 0400000000000000
   Heroes: []
   Tribes: []
@@ -35,9 +35,9 @@ MonoBehaviour:
     CostReduction: 0
     AttackBonus: 0
     HealthBonus: 0
-  BaseAttack: 3
-  BaseHealth: 2
+  BaseAttack: 1
+  BaseHealth: 1
   Abilities:
   - Id: draw
-    X: 2
-  KillRewardGold: 25
+    X: 1
+  KillRewardGold: 20

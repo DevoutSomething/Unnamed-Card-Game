@@ -239,6 +239,17 @@
       "target": "OwnedGuys",
       "costPerX": 2.0,
       "flatCost": 0.5
+    },
+    {
+      "abilityId": "clutter",
+      "displayName": "Clutter",
+      "description": "When played, shuffle {X} Clutter into the enemy player's deck.",
+      "trigger": "OnPlay",
+      "effect": "AddCardToDeck",
+      "target": "EnemyPlayer",
+      "cardId": "clutter_01",
+      "costPerX": 1.0,
+      "flatCost": 0.5
     }
   ]
 }

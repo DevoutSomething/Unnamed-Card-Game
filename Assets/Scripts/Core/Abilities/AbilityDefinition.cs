@@ -38,6 +38,7 @@ namespace Game.Core.Abilities
         ApplyStatus,    // add StatusId to the target's StatusEffects
         Instakill,      // any nonzero combat damage this card deals is lethal (instakill)
         GainEnergy,     // raise the owner's energy-per-turn cap by X (augments)
+        AddCardToDeck,  // shuffle X fresh copies of CardId into the target player's deck (clutter)
     }
 
     /// <summary>Who an ability affects.</summary>
@@ -70,6 +71,7 @@ namespace Game.Core.Abilities
         public AbilityEffect Effect;
         public AbilityTarget Target;
         public string StatusId;              // only for Effect == ApplyStatus
+        public string CardId;                // only for Effect == AddCardToDeck
 
         public string Describe(int x) =>
             string.IsNullOrEmpty(DescriptionTemplate) ? DisplayName

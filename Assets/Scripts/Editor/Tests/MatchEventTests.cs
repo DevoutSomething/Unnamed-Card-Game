@@ -14,8 +14,8 @@ using UnityEngine;
 namespace Game.Core.Tests
 {
     /// <summary>
-    /// Match events: the interlude that "just happens". One rotation in three ends
-    /// in an event (augment, event, shop — Rotation.InterludeCycle); it resolves for
+    /// Match events: the interlude that "just happens". One rotation in four ends
+    /// in an event (augment, shop, event, shop — Rotation.InterludeCycle); it resolves for
     /// both players at once and the match moves on without any input.
     /// </summary>
     public class MatchEventTests
@@ -109,13 +109,14 @@ namespace Game.Core.Tests
         // ---------- the cycle ----------
 
         [Test]
-        public void InterludeCycle_IsAugmentThenEventThenShop_Repeating()
+        public void InterludeCycle_IsAugmentShopEventShop_Repeating()
         {
             Assert.AreEqual(SlotType.Augment, Rotation.InterludeFor(0));
-            Assert.AreEqual(SlotType.Event, Rotation.InterludeFor(1));
-            Assert.AreEqual(SlotType.Shop, Rotation.InterludeFor(2));
-            Assert.AreEqual(SlotType.Augment, Rotation.InterludeFor(3));
-            Assert.AreEqual(SlotType.Event, Rotation.InterludeFor(4));
+            Assert.AreEqual(SlotType.Shop, Rotation.InterludeFor(1));
+            Assert.AreEqual(SlotType.Event, Rotation.InterludeFor(2));
+            Assert.AreEqual(SlotType.Shop, Rotation.InterludeFor(3));
+            Assert.AreEqual(SlotType.Augment, Rotation.InterludeFor(4));
+            Assert.AreEqual(SlotType.Shop, Rotation.InterludeFor(5));
         }
 
         [Test]

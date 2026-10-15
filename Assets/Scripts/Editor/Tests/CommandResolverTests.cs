@@ -367,7 +367,7 @@ namespace Game.Core.Tests
 
             // The 8th EndPhase resolves the second combat and runs the rotation's
             // interlude. Rotation 0 is an AUGMENT rotation (the cycle is augment,
-            // event, shop), and this fixture configures no augments — so there's
+            // shop, event, shop), and this fixture configures no augments — so there's
             // nothing to offer, the augment phase passes through, the event and
             // shop slots are skipped as not-their-rotation, and the whole thing
             // wraps straight into rotation 1.
@@ -387,7 +387,7 @@ namespace Game.Core.Tests
         // ---------- Shop ----------
 
         /// Walks EndPhase from a fresh NewGame() to the Shop slot (through both combats).
-        /// Shops only open one rotation in three (augment, event, shop — see
+        /// Shops only open every other rotation (augment, shop, event, shop — see
         /// Rotation.InterludeCycle), so the rotation counter is started on the shop
         /// rotation first: the walk stays one rotation long, and decks still hold
         /// cards for the removal tests to act on.

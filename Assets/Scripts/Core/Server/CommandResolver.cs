@@ -8,6 +8,7 @@ using Game.Core.Events;
 using Game.Core.Heroes;
 using Game.Core.Lanes;
 using Game.Core.MatchEvents;
+using Game.Core.Packs;
 using Game.Core.State;
 
 namespace Game.Core.Server
@@ -19,6 +20,7 @@ namespace Game.Core.Server
         private const int EnergyCapGrowthPerBlock = 1;
         private const int CardsDrawnPerBlock = 1;
         private const int DeckSize = 10;
+        private const int MaxStarterSpells = 3;   // cap on spells in a random starter deck
         private const int MaxHandSize = 10;
         private const int ShopOfferCount = 10;
         private const int ShopRemoveBaseCost = 5;
@@ -28,6 +30,10 @@ namespace Game.Core.Server
         /// <summary>The pause after the rotation's last combat before a shop or
         /// augment screen opens, so its results can be seen. Easily changeable.</summary>
         private const double InterludeRevealDelaySeconds = 3;
+
+        /// <summary>The beat between a combat and the turn it hands on to, so a
+        /// new turn reads as one. Easily changeable.</summary>
+        private const double NewTurnDelaySeconds = 2;
 
         // Keep-4-cut-4 opening ceremony. Offer count = keeps + cuts, so a full
         // run spends both budgets exactly. All easily changeable.
@@ -60,6 +66,8 @@ namespace Game.Core.Server
                 case RemoveCardFromDeckCommand rem: HandleRemoveCardFromDeck(state, rem, events);  break;
                 case EndShopCommand es:             HandleEndShop(state, es, events);              break;
                 case ForceEndShopCommand fe:        HandleForceEndShop(state, fe, events);         break;
+                case BuyPackCommand bp:             HandleBuyPack(state, bp, events);              break;
+                case ResolvePackCommand rp:         HandleResolvePack(state, rp, events);          break;
                 case SelectAugmentCommand sa:       HandleSelectAugment(state, sa, events);        break;
                 case ForceEndAugmentCommand fa:     HandleForceEndAugment(state, fa, events);      break;
                 case KeepDraftCardCommand kd:       HandleKeepDraftCard(state, kd, events);        break;
@@ -262,12 +270,15 @@ namespace Game.Core.Server
             var guys = new List<CardDefinition>();
             var spells = new List<CardDefinition>();
             foreach (var def in CardCatalogRuntime.Pool)
+            {
+                if (def.IsToken) continue;
                 (def is SpellCardDefinition ? spells : guys).Add(def);
+            }
 
-            // TESTING: every spell in the catalog is guaranteed into the opening
-            // deck, so spell turns always have something to cast. Drop this back
-            // to a plain random draw once spells are earned from the shop.
-            foreach (var def in spells)
+            // Up to MaxStarterSpells different random spells, so spell turns
+            // usually have something to cast without crowding out the guys;
+            // the rest of the deck is guys.
+            foreach (var def in state.Rng.PickN(spells, MaxStarterSpells))
             {
                 if (CardFactory.TryCreate(state, def, player.Id, out var spell, out _))
                     player.Deck.Add(spell);
@@ -416,6 +427,8 @@ namespace Game.Core.Server
             {
                 MutationHelper.LosePlayerHealth(player, bloodPrice, events);
             }
+
+            AddCardsToEnemyDeck(state, player, card, events);
 
             if (laneDef != null && isGuy && laneDef.DrawOnGuyPlayed > 0)
             {
@@ -672,7 +685,7 @@ namespace Game.Core.Server
         /// <summary>
         /// A rotation ends in exactly ONE interlude — an augment pick, an event or
         /// a shop visit — cycling in the order Rotation.InterludeCycle gives
-        /// (augment, event, shop). All three slots sit in the rotation table;
+        /// (augment, shop, event, shop). All three slots sit in the rotation table;
         /// whichever isn't this rotation's turn passes straight through. The very
         /// first interlude of a match is an augment pick.
         /// </summary>
@@ -924,6 +937,12 @@ namespace Game.Core.Server
         {
             if (!TryShopGuard(state, cmd, events, out var player)) return;
 
+            if (player.OpenPack.Count > 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "add or skip the cards in your open pack first"));
+                return;
+            }
+
             player.ShopReady = true;
 
             if (state.Players[0].ShopReady && state.Players[1].ShopReady)
@@ -953,7 +972,152 @@ namespace Game.Core.Server
         {
             state.ShopDeadlineUtc = null;
             state.InterludeOpensUtc = null;
-            foreach (var p in state.Players) p.ShopOffers.Clear();
+            foreach (var p in state.Players)
+            {
+                p.ShopOffers.Clear();
+                // A pack still open when the timer runs out is skipped.
+                p.OpenPack.Clear();
+                p.OpenPackId = null;
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Card packs
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Buys a pack and rolls its cards into Player.OpenPack. Everything is
+        /// checked before any gold moves, so a rejected buy never charges.
+        /// </summary>
+        private static void HandleBuyPack(GameState state, BuyPackCommand cmd, List<GameEvent> events)
+        {
+            if (!TryShopGuard(state, cmd, events, out var player)) return;
+
+            var pack = PackCatalog.Get(cmd.PackId);
+            if (pack == null)
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"unknown pack '{cmd.PackId}'"));
+                return;
+            }
+            if (player.OpenPack.Count > 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "finish the pack you're opening first"));
+                return;
+            }
+            if (pack.OncePerShopVisit && player.PacksBoughtThisVisit.Contains(pack.Id))
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is once per shop"));
+                return;
+            }
+
+            var pool = PackPool(player);
+            if (pool.Count == 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "there are no cards in your classes to open"));
+                return;
+            }
+
+            if (!MutationHelper.TrySpendGold(player, pack.GoldCost, events))
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"not enough gold (have {player.Gold}, need {pack.GoldCost})"));
+                return;
+            }
+
+            player.PacksBoughtThisVisit.Add(pack.Id);
+            player.OpenPackId = pack.Id;
+            for (int i = 0; i < pack.CardCount; i++)
+            {
+                var def = RollPackCard(state, pack, pool);
+                if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
+                    player.OpenPack.Add(card);
+            }
+
+            var ids = new int[player.OpenPack.Count];
+            for (int i = 0; i < ids.Length; i++) ids[i] = player.OpenPack[i].InstanceId;
+            events.Add(new PackOpenedEvent(player.Id, pack.Id, pack.GoldCost, ids));
+        }
+
+        /// <summary>Keeps any of the open pack's cards (none = skip it) and
+        /// discards the rest. Unknown ids are rejected before anything moves.</summary>
+        private static void HandleResolvePack(GameState state, ResolvePackCommand cmd, List<GameEvent> events)
+        {
+            if (!TryShopGuard(state, cmd, events, out var player)) return;
+
+            if (player.OpenPack.Count == 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "you don't have a pack open"));
+                return;
+            }
+
+            var keep = new HashSet<int>(cmd.KeepCardInstanceIds ?? new int[0]);
+            foreach (int id in keep)
+            {
+                if (player.OpenPack.Find(c => c.InstanceId == id) == null)
+                {
+                    events.Add(new CommandRejectedEvent(cmd, "that card isn't in your open pack"));
+                    return;
+                }
+            }
+
+            int kept = 0;
+            foreach (var card in player.OpenPack)
+            {
+                if (!keep.Contains(card.InstanceId)) continue;
+                if (CardZones.TryAdd(state, card, CardZone.Deck, events, out _)) kept++;
+            }
+
+            string packId = player.OpenPackId;
+            player.OpenPack.Clear();
+            player.OpenPackId = null;
+            events.Add(new PackResolvedEvent(player.Id, packId, kept));
+        }
+
+        /// <summary>The cards a pack can roll for this player: exactly what
+        /// their shop could offer them (their classes, or signed to their hero;
+        /// never a token).</summary>
+        private static List<CardDefinition> PackPool(Player player)
+        {
+            var pool = new List<CardDefinition>();
+            foreach (var def in CardCatalogRuntime.Pool)
+                if (CardPoolRoller.ClassifyForPlayer(def, player) != null)
+                    pool.Add(def);
+            return pool;
+        }
+
+        private static readonly Rarity[] RaritiesLowToHigh =
+            { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Legendary };
+
+        /// <summary>
+        /// One pack card: roll a rarity by the pack's weights, then pick a card
+        /// of that rarity. A rarity with no cards in the pool falls back to the
+        /// next LOWER rarity that has some (e.g. a Legendary roll with no
+        /// Legendaries becomes Epic), then higher if nothing lower exists.
+        /// </summary>
+        private static CardDefinition RollPackCard(GameState state, PackDefinition pack, List<CardDefinition> pool)
+        {
+            int total = 0;
+            foreach (var r in RaritiesLowToHigh) total += pack.WeightFor(r);
+
+            int rolled = 0;   // index into RaritiesLowToHigh
+            if (total > 0)
+            {
+                int roll = state.Rng.Next(total);
+                for (int i = 0; i < RaritiesLowToHigh.Length; i++)
+                {
+                    roll -= pack.WeightFor(RaritiesLowToHigh[i]);
+                    if (roll < 0) { rolled = i; break; }
+                }
+            }
+
+            for (int step = 0; step < RaritiesLowToHigh.Length * 2; step++)
+            {
+                // rolled, rolled-1, ..., 0, then rolled+1, rolled+2, ...
+                int i = step <= rolled ? rolled - step : step;
+                if (i >= RaritiesLowToHigh.Length) break;
+                var candidates = pool.FindAll(d => d.Rarity == RaritiesLowToHigh[i]);
+                if (candidates.Count > 0) return state.Rng.Pick(candidates);
+            }
+            return state.Rng.Pick(pool);
         }
 
         /// Advances the rotation pointer by one slot, auto-resolving any system slots
@@ -1044,7 +1208,7 @@ namespace Game.Core.Server
             var candidates = new List<CardDefinition>();
             foreach (var def in CardCatalogRuntime.Pool)
             {
-                if (def == null) continue;
+                if (def == null || def.IsToken) continue;
                 bool signed = def.Heroes != null && def.Heroes.Count > 0;
                 if (signed && (string.IsNullOrEmpty(player.HeroId) || !def.Heroes.Contains(player.HeroId)))
                     continue;
@@ -1240,6 +1404,7 @@ namespace Game.Core.Server
 
         private static void AdvanceSlot(GameState state, List<GameEvent> events)
         {
+            state.NewTurnStartsUtc = null;
             state.SlotIndex++;
             if (state.SlotIndex >= Rotation.Length)
             {
@@ -1256,6 +1421,10 @@ namespace Game.Core.Server
                     if (state.IsGameOver) return;       //stop end game
                     StartNewEnergyBlock(state, events); // combat ends a block: refill + grow cap + draws
                     AdvanceSlot(state, events);
+                    // Landed straight on a turn (not a shop/augment, which have
+                    // their own pause): hold it back for a beat.
+                    if (state.CurrentSlotType == SlotType.Action)
+                        state.NewTurnStartsUtc = DateTime.UtcNow.AddSeconds(NewTurnDelaySeconds);
                     break;
 
                 case SlotType.Event:
@@ -1434,6 +1603,9 @@ namespace Game.Core.Server
             {
                 player.ShopReady = false;
                 player.ShopRemovalsThisVisit = 0;
+                player.PacksBoughtThisVisit.Clear();   // the free pack is back
+                player.OpenPack.Clear();
+                player.OpenPackId = null;
                 GenerateShopOffers(state, player, events);
             }
         }
@@ -1523,6 +1695,38 @@ namespace Game.Core.Server
                 player.cardsInHand.Add(card);
                 events.Add(new CardConjuredEvent(
                     player.Id, card.InstanceId, card.DefinitionId, card.CurrentCost));
+            }
+        }
+
+        /// <summary>
+        /// OnPlay AddCardToDeck abilities (Clutter): shuffle X fresh copies of
+        /// the ability's CardId into the enemy player's deck, each at a random
+        /// position. The copies belong to the enemy — they draw and play them.
+        /// Unlike Sum(), this walks the abilities itself because each one names
+        /// its own card. An unknown CardId adds nothing.
+        /// </summary>
+        private static void AddCardsToEnemyDeck(
+            GameState state, Player player, CardInstance source, List<GameEvent> events)
+        {
+            if (source?.Abilities == null) return;
+            var opponent = state.Players[1 - player.Id];
+
+            foreach (var ability in source.Abilities)
+            {
+                if (ability == null || !AbilityRuntime.Database.TryGet(ability.Id, out var abilityDef)) continue;
+                if (abilityDef.Trigger != AbilityTrigger.OnPlay ||
+                    abilityDef.Effect != AbilityEffect.AddCardToDeck ||
+                    abilityDef.Target != AbilityTarget.EnemyPlayer) continue;
+
+                var cardDef = FindDefinition(abilityDef.CardId);
+                if (cardDef == null) continue;
+
+                for (int i = 0; i < ability.X; i++)
+                {
+                    if (!CardFactory.TryCreate(state, cardDef, opponent.Id, out var added, out _)) continue;
+                    opponent.Deck.Insert(state.Rng.Next(opponent.Deck.Count + 1), added);
+                    events.Add(new CardAddedToDeckEvent(opponent.Id, added.InstanceId, added.DefinitionId));
+                }
             }
         }
 

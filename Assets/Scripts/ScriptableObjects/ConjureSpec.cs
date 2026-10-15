@@ -79,7 +79,7 @@ namespace Game.Cards {
         /// narrowing conditions.
         /// </summary>
         public bool Matches(CardDefinition def) {
-            if (def == null) return false;
+            if (def == null || def.IsToken) return false;
 
             bool isSpell = def is SpellCardDefinition;
             if (Kind == ConjureKind.Guy && isSpell) return false;

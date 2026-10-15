@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Game.Core.Heroes;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Game.Client.View
@@ -43,6 +44,8 @@ namespace Game.Client.View
         Text _heroToggleLabel;
         int _heroSelectForPlayer;   // which player the picker is currently assigning (0/1)
         readonly List<(string heroId, Image box)> _heroBoxes = new();
+        Text _heroTypesLabel;
+        string _hoveredHeroId;      // null = not hovering any hero box
 
         string PlayerName => string.IsNullOrWhiteSpace(_nameInput.text) ? "Player" : _nameInput.text.Trim();
 
@@ -208,7 +211,19 @@ namespace Game.Client.View
                     var box = AddButton(content, $"Hero_{heroId}", hero.DisplayName, HeroBoxColor, 56,
                         () => SelectHero(heroId));
                     _heroBoxes.Add((heroId, box.GetComponent<Image>()));
+
+                    // Hovering a hero previews the two classes it drafts from.
+                    var hover = box.gameObject.AddComponent<EventTrigger>();
+                    AddTrigger(hover, EventTriggerType.PointerEnter, () => { _hoveredHeroId = heroId; RefreshHeroTypes(); });
+                    AddTrigger(hover, EventTriggerType.PointerExit, () =>
+                    {
+                        if (_hoveredHeroId == heroId) _hoveredHeroId = null;
+                        RefreshHeroTypes();
+                    });
                 }
+
+                AddSpacer(content, 6f);
+                _heroTypesLabel = AddLabel(content, "HeroTypes", 18, TextAnchor.MiddleCenter, 30);
             }
 
             AddSpacer(content, 10f);
@@ -248,6 +263,29 @@ namespace Game.Client.View
             string selected = _controller.GetSelectedHero(_heroSelectForPlayer);
             foreach (var (heroId, box) in _heroBoxes)
                 box.color = heroId == selected ? HeroBoxSelectedColor : HeroBoxColor;
+            RefreshHeroTypes();
+        }
+
+        /// <summary>The hovered hero's draft classes, falling back to the
+        /// currently selected hero's when the pointer isn't over any box.</summary>
+        void RefreshHeroTypes()
+        {
+            if (_heroTypesLabel == null) return;
+            string heroId = _hoveredHeroId ?? _controller.GetSelectedHero(_heroSelectForPlayer);
+            if (!HeroRuntime.Database.TryGet(heroId, out var hero))
+            {
+                _heroTypesLabel.text = "";
+                return;
+            }
+            var types = hero.Archetypes.Where(a => a != Game.Cards.Archetype.Colorless).Distinct();
+            _heroTypesLabel.text = $"{hero.DisplayName} drafts: {string.Join(" + ", types)}";
+        }
+
+        static void AddTrigger(EventTrigger trigger, EventTriggerType type, Action action)
+        {
+            var entry = new EventTrigger.Entry { eventID = type };
+            entry.callback.AddListener(_ => action());
+            trigger.triggers.Add(entry);
         }
 
         // ------------------------------------------------------------------

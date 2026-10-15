@@ -307,7 +307,7 @@ namespace Game.Client.View
             rect.SetParent(parent, false);
             wrapper.GetComponent<Image>().color = new Color(0, 0, 0, 0.3f);
 
-            _preview.Attach(wrapper, card);
+            _preview.Attach(wrapper, card, inspectOnClick: true);
             return wrapper;
         }
 

@@ -17,7 +17,7 @@ namespace Game.Client.View
     /// visuals itself, so board/hand cards can reuse it with a different
     /// presentation later.
     /// </summary>
-    public class CardHoverTarget : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler
+    public class CardHoverTarget : MonoBehaviour, IPointerEnterHandler, IPointerExitHandler, IPointerClickHandler
     {
         public CardInstance Card;
 
@@ -25,6 +25,16 @@ namespace Game.Client.View
         /// view can position the preview relative to what's being hovered.</summary>
         public Action<CardInstance, RectTransform> HoverEnter;
         public Action HoverExit;
+
+        /// <summary>Raised on a plain click (never at the end of a drag — the
+        /// EventSystem drops the click once a drag starts). Null = clicking
+        /// this cell does nothing, e.g. a shop cell whose click buys.</summary>
+        public Action<CardInstance> Click;
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (Card != null) Click?.Invoke(Card);
+        }
 
         public void OnPointerEnter(PointerEventData eventData) =>
             HoverEnter?.Invoke(Card, (RectTransform)transform);

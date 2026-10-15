@@ -84,6 +84,15 @@ namespace Game.Client
         /// GameState.InterludeOpensUtc), which Update watches for.</summary>
         private bool _interludeShown;
 
+        /// <summary>Whether the last frame was inside the post-combat "next turn"
+        /// beat (GameState.NewTurnStartsUtc) — Update redraws once it ends.</summary>
+        private bool _newTurnPauseShown;
+
+        /// <summary>Whose turn was live last frame (-1 = nobody's: combat, the
+        /// post-combat beat, shop, draft...). A change to a player is what pops
+        /// the "YOUR TURN" plate.</summary>
+        private int _lastLiveTurnPlayer = -1;
+
         /// <summary>
         /// Online, always the fixed assigned id. Hot-seat, normally whoever's
         /// turn it is — except State.ActivePlayerId is -1 (a system slot's
@@ -312,6 +321,8 @@ namespace Game.Client
             }
             _board.SetVisible(true);
             _lobby.Hide();
+            _lastLiveTurnPlayer = -1;
+            _newTurnPauseShown = false;
         }
 
         private void StartLocalMatch()
@@ -335,6 +346,7 @@ namespace Game.Client
         public void PlayCard(CardInstance card, int laneIndex, int slotIndex = -1)
         {
             if (_server.State.IsGameOver) return;
+            if (RejectDuringNewTurnPause()) return;
 
             _server.Submit(new PlayCardCommand(ActingPlayerId, card.InstanceId, laneIndex, slotIndex));
 
@@ -350,6 +362,7 @@ namespace Game.Client
         public void CastSpell(CardInstance card, int targetCardInstanceId, int targetPlayerId)
         {
             if (_server.State.IsGameOver) return;
+            if (RejectDuringNewTurnPause()) return;
 
             _board.ShowMessage("");
             _server.Submit(new PlayCardCommand(
@@ -394,6 +407,19 @@ namespace Game.Client
         /// <summary>The drag settled (played, cancelled, or dropped nowhere).</summary>
         public void EndSpellTargeting() => _board.ClearSpellTargets();
 
+        /// <summary>
+        /// The post-combat beat (GameState.NewTurnStartsUtc): the turn exists
+        /// but hasn't started, so turn actions are held. Redraws so a hand card
+        /// dragged out and dropped during the beat goes back into the hand.
+        /// </summary>
+        private bool RejectDuringNewTurnPause()
+        {
+            if (!_server.State.IsNewTurnPending()) return false;
+            Redraw();
+            _board.ShowMessage("Next turn is about to start...");
+            return true;
+        }
+
         /// <summary>A hand-reorder drag settled without playing the card: persist its new position.</summary>
         public void CommitHandOrder() => _board.CommitHandOrder();
 
@@ -407,6 +433,7 @@ namespace Game.Client
         public void EndPhase()
         {
             if (_server.State.IsGameOver) return;
+            if (RejectDuringNewTurnPause()) return;
             _board.ShowMessage("");
             _server.Submit(new EndPhaseCommand(ActingPlayerId));
         }
@@ -428,6 +455,22 @@ namespace Game.Client
         {
             if (_server.State.IsGameOver) return;
             _server.Submit(new RemoveCardFromDeckCommand(ShopViewerId, card.InstanceId));
+            Redraw();
+        }
+
+        /// <summary>A pack in the shop clicked: buy and open it for ShopViewerId.</summary>
+        public void BuyPack(string packId)
+        {
+            if (_server.State.IsGameOver) return;
+            _server.Submit(new BuyPackCommand(ShopViewerId, packId));
+            Redraw();
+        }
+
+        /// <summary>The open pack's Add/Skip clicked: keep these cards (empty = skip).</summary>
+        public void ResolvePack(int[] keepCardInstanceIds)
+        {
+            if (_server.State.IsGameOver) return;
+            _server.Submit(new ResolvePackCommand(ShopViewerId, keepCardInstanceIds));
             Redraw();
         }
 
@@ -503,8 +546,18 @@ namespace Game.Client
             _hostServer?.Pump();
             _clientServer?.Pump();
             _board?.TickEventBanner();
+            _board?.TickTurnPopup();
 
             if (_server == null || _server.State == null || _server.State.IsGameOver) return;
+
+            // The post-combat beat: count it down in the phase bar, then redraw
+            // once the turn is live so the board and End Phase wake up.
+            bool newTurnPending = _server.State.IsNewTurnPending();
+            if (newTurnPending) _board.TickNewTurnPause(_server.State);
+            else if (_newTurnPauseShown) Redraw();
+            _newTurnPauseShown = newTurnPending;
+
+            UpdateTurnPopup();
 
             // A shop/augment still in its short post-combat pause: count it down
             // in the phase bar, then open the screen the moment the pause ends.
@@ -579,6 +632,31 @@ namespace Game.Client
                 {
                     CastSpell(card, targetCardInstanceId: -1, targetPlayerId: -1);
                 }
+            }
+        }
+
+        /// <summary>
+        /// Pops "YOUR TURN" the moment a turn goes live for you having been
+        /// someone else's or nobody's (combat, the post-combat beat, shop,
+        /// draft) — not between your own back-to-back slots. Hot-seat, where
+        /// "you" is whoever's up, it names the player instead.
+        /// </summary>
+        private void UpdateTurnPopup()
+        {
+            var state = _server.State;
+            int live = state.CurrentSlotType == SlotType.Action && !state.IsNewTurnPending()
+                ? state.ActivePlayerId : -1;
+            if (live == _lastLiveTurnPlayer) return;
+            _lastLiveTurnPlayer = live;
+            if (live < 0) return;
+
+            if (_actingPlayerId.HasValue)
+            {
+                if (live == _actingPlayerId.Value) _board.ShowTurnPopup("YOUR TURN");
+            }
+            else
+            {
+                _board.ShowTurnPopup($"PLAYER {live + 1}'S TURN");
             }
         }
 

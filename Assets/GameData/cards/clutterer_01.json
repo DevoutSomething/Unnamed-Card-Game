@@ -1,0 +1,22 @@
+{
+  "cardId": "clutterer_01",
+  "type": "guy",
+  "displayName": "Clutterer",
+  "energyCost": 2,
+  "goldCost": 20,
+  "description": "When played, shuffle a Clutter (2-cost 0/2) into the enemy player's deck.",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 1,
+  "baseHealth": 2,
+  "abilities": [
+    {
+      "id": "clutter",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 20
+}

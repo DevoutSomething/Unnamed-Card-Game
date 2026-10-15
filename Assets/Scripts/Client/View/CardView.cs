@@ -23,6 +23,15 @@ namespace Game.Client.View
         public Text HealthText;
         public Text KillGoldText;
 
+        /// <summary>Spells get a violet body and a "SPELL" plate in the bottom
+        /// strip a guy uses for attack/health, so the two never read alike.</summary>
+        static readonly Color SpellBodyColor = new Color(0.25f, 0.12f, 0.38f);
+        static readonly Color SpellLabelColor = new Color(0.85f, 0.70f, 1f);
+
+        Text _spellLabel;
+        Image _body;
+        Color _guyBodyColor;
+
         /// <summary>
         /// Fill the visuals. def may be null (unknown id — shows the raw id),
         /// inst may be null (previewing a definition outside a match), and any
@@ -46,6 +55,14 @@ namespace Game.Client.View
             int bounty = isGuy ? (inst?.KillRewardGold ?? guy.KillRewardGold) : 0;
             SetText(EnsureKillGoldText(), bounty > 0 ? $"BOUNTY {bounty}" : null);
 
+            bool isSpell = def is SpellCardDefinition;
+            SetText(EnsureSpellLabel(), isSpell ? "SPELL" : null);
+            if (_body == null)
+            {
+                _body = GetComponent<Image>();
+                if (_body != null) _guyBodyColor = _body.color;
+            }
+            if (_body != null) _body.color = isSpell ? SpellBodyColor : _guyBodyColor;
 
             SetSprite(ArtImage, skin?.Art != null ? skin.Art.Image : null);
             SetSprite(BorderImage, skin?.Border != null ? skin.Border.Frame : null);
@@ -81,6 +98,38 @@ namespace Game.Client.View
             text.raycastTarget = false;
 
             KillGoldText = text;
+            return text;
+        }
+
+        /// <summary>The "SPELL" plate, built on demand like the bounty label so
+        /// the generated prefab doesn't need rebuilding. Sits in the bottom
+        /// strip, which a spell never uses (no attack, health or bounty).</summary>
+        Text EnsureSpellLabel()
+        {
+            if (_spellLabel != null) return _spellLabel;
+
+            var go = new GameObject("SpellLabel", typeof(RectTransform), typeof(Text));
+            var rect = (RectTransform)go.transform;
+            rect.SetParent(transform, false);
+            rect.anchorMin = new Vector2(0.10f, 0.01f);
+            rect.anchorMax = new Vector2(0.90f, 0.11f);
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+
+            var text = go.GetComponent<Text>();
+            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            text.fontSize = 18;
+            text.fontStyle = FontStyle.Bold;
+            text.alignment = TextAnchor.MiddleCenter;
+            text.color = SpellLabelColor;
+            text.horizontalOverflow = HorizontalWrapMode.Overflow;
+            text.verticalOverflow = VerticalWrapMode.Overflow;
+            text.raycastTarget = false;
+
+            // Under the border frame (the prefab's last child), like the other text.
+            if (BorderImage != null) go.transform.SetSiblingIndex(BorderImage.transform.GetSiblingIndex());
+
+            _spellLabel = text;
             return text;
         }
 

@@ -1,0 +1,22 @@
+{
+  "cardId": "trash_sender_01",
+  "type": "guy",
+  "displayName": "Trash Sender",
+  "energyCost": 4,
+  "goldCost": 35,
+  "description": "When played, shuffle 2 Clutter (2-cost 0/2) into the enemy player's deck.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 2,
+  "baseHealth": 4,
+  "abilities": [
+    {
+      "id": "clutter",
+      "x": 2
+    }
+  ],
+  "killRewardGold": 35
+}

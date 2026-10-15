@@ -55,6 +55,11 @@ namespace Game.Cards {
         /// <summary>True if playing/casting this card spawns cards in hand.</summary>
         public bool Conjures => Conjure != null && Conjure.Conjures;
 
+        /// <summary>Tag for cards that only exist when something creates them
+        /// (e.g. Clutter): never offered, dealt, or rolled at random.</summary>
+        public const string TokenTag = "token";
+        public bool IsToken => HasTag(TokenTag);
+
         public bool HasTag(string tag) => Tags != null && Tags.Contains(tag);
         public bool HasTribe(string tribe) => Tribes != null && Tribes.Contains(tribe);
         public bool HasHero(string heroId) => Heroes != null && Heroes.Contains(heroId);

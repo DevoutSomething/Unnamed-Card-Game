@@ -30,6 +30,15 @@ public record BuyCardCommand(int PlayerId, int ShopCardInstanceId) : Command(Pla
 public record RemoveCardFromDeckCommand(int PlayerId, int DeckCardInstanceId) : Command(PlayerId);
 public record EndShopCommand(int PlayerId) : Command(PlayerId);
 
+/// <summary>Buys and opens a card pack (see Game.Core.Packs.PackCatalog). Its
+/// cards wait in Player.OpenPack until a ResolvePackCommand; only one pack can
+/// be open at a time.</summary>
+public record BuyPackCommand(int PlayerId, string PackId) : Command(PlayerId);
+
+/// <summary>Finishes the open pack: the listed cards (any of them, or none —
+/// an empty list skips the pack) go into the deck, the rest are discarded.</summary>
+public record ResolvePackCommand(int PlayerId, int[] KeepCardInstanceIds) : Command(PlayerId);
+
 /// <summary>Picks one of the three augments offered this phase. AugmentId must
 /// be one of the player's own current offers.</summary>
 public record SelectAugmentCommand(int PlayerId, string AugmentId) : Command(PlayerId);

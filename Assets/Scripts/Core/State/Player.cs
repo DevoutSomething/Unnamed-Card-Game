@@ -42,6 +42,14 @@ namespace Game.Core.State {
         public bool ShopReady;
         public int ShopRemovalsThisVisit;
 
+        // Card packs (see Game.Core.Packs.PackCatalog), also shop-visit-scoped.
+        // OpenPack holds the cards of the pack being opened right now — empty
+        // when none is — until the player keeps some/none of them.
+        // PacksBoughtThisVisit enforces once-per-visit packs (the free one).
+        public List<CardInstance> OpenPack = new List<CardInstance>();
+        public string OpenPackId;
+        public List<string> PacksBoughtThisVisit = new List<string>();
+
         // Augments this player has taken, by AugmentId. Permanent for the rest
         // of the match — nothing ever removes one. AugmentRuntime reads this to
         // resolve their keywords.

@@ -1,7 +1,7 @@
 {
-  "cardId": "initiate_01",
+  "cardId": "professor_01",
   "type": "guy",
-  "displayName": "Initiate",
+  "displayName": "Professor",
   "energyCost": 4,
   "goldCost": 25,
   "description": "Draw 2.",

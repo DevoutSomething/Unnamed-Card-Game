@@ -28,9 +28,11 @@ namespace Game.Core.Heroes
 
         /// <summary>This hero's class identity: the archetypes its shop draws from.
         /// A card is offered when it shares any of these (Colorless aside — that
-        /// means "no class"). Typically two archetypes; empty for a hero whose
-        /// class hasn't been authored yet.</summary>
+        /// means "no class"). Every hero has exactly <see cref="ArchetypeCount"/>;
+        /// HeroLoader errors on any that doesn't.</summary>
         public List<Archetype> Archetypes = new();
+
+        public const int ArchetypeCount = 2;
 
         /// <summary>The fixed cards this hero always opens with, as
         /// (card id, quantity) pairs — e.g. ("brawler_01", 2) means two copies.

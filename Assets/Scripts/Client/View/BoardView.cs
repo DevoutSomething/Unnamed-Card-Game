@@ -156,6 +156,14 @@ namespace Game.Client.View
         Text _eventBannerDesc;
         float _eventBannerShownAt;
 
+        // "YOUR TURN" popup: same hold-then-fade plate idea, shorter and louder.
+        const float TurnPopupHoldSeconds = 1.0f;
+        const float TurnPopupFadeSeconds = 0.5f;
+        GameObject _turnPopup;
+        CanvasGroup _turnPopupGroup;
+        Text _turnPopupLabel;
+        float _turnPopupShownAt;
+
         // ------------------------------------------------------------------
         // Build (once)
         // ------------------------------------------------------------------
@@ -197,6 +205,7 @@ namespace Game.Client.View
             BuildEndPhaseButton(canvasGo.transform);
             BuildLaneTooltip(canvasGo.transform);
             BuildEventBanner(canvasGo.transform);
+            BuildTurnPopup(canvasGo.transform);
             _preview.Build(canvasGo.transform, _db, _skins);   // above the board, below game-over
             BuildGameOverOverlay(canvasGo.transform);          // last = drawn on top
         }
@@ -525,6 +534,33 @@ namespace Game.Client.View
             _eventBanner.SetActive(false);
         }
 
+        /// <summary>The "YOUR TURN" plate. Built hidden; ShowTurnPopup reveals it.</summary>
+        void BuildTurnPopup(Transform canvas)
+        {
+            _turnPopup = new GameObject("TurnPopup", typeof(RectTransform), typeof(Image), typeof(CanvasGroup));
+            var rect = (RectTransform)_turnPopup.transform;
+            rect.SetParent(canvas, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(520, 110);
+
+            var bg = _turnPopup.GetComponent<Image>();
+            bg.color = new Color(0.07f, 0.08f, 0.12f, 0.95f);
+            bg.raycastTarget = false;
+
+            _turnPopupGroup = _turnPopup.GetComponent<CanvasGroup>();
+            _turnPopupGroup.blocksRaycasts = false;   // the board stays playable underneath
+            _turnPopupGroup.interactable = false;
+
+            AddOutline(rect, "Edge", 3f, AccentGreen, inset: 0f);
+
+            _turnPopupLabel = AddLabel(rect, "Text", Vector2.zero, Vector2.one, 48, TextAnchor.MiddleCenter);
+            _turnPopupLabel.fontStyle = FontStyle.Bold;
+            _turnPopupLabel.color = AccentGreen;
+
+            _turnPopup.SetActive(false);
+        }
+
         void BuildGameOverOverlay(Transform canvas)
         {
             _gameOverOverlay = new GameObject("GameOver", typeof(RectTransform), typeof(Image));
@@ -565,6 +601,8 @@ namespace Game.Client.View
                 HideLaneTooltip();
                 ClearSpellTargets();
                 _eventBanner.SetActive(false);
+                _turnPopup.SetActive(false);
+                _preview.CloseInspect();
             }
         }
 
@@ -592,8 +630,10 @@ namespace Game.Client.View
             if (!_handDragInProgress) ClearSpellTargets();
 
             int opponentId = 1 - viewerPlayerId;
-            bool viewerActive = state.CurrentSlotType == SlotType.Action && state.ActivePlayerId == viewerPlayerId;
-            bool opponentActive = state.CurrentSlotType == SlotType.Action && state.ActivePlayerId == opponentId;
+            // Nobody's turn has started while the post-combat beat plays out.
+            bool turnLive = state.CurrentSlotType == SlotType.Action && !state.IsNewTurnPending();
+            bool viewerActive = turnLive && state.ActivePlayerId == viewerPlayerId;
+            bool opponentActive = turnLive && state.ActivePlayerId == opponentId;
 
             Color yourTint = viewerActive ? YourSideActiveColor : YourSideColor;
             Color opponentTint = opponentActive ? OpponentSideActiveColor : OpponentSideColor;
@@ -848,7 +888,7 @@ namespace Game.Client.View
                 // Slot containers persist across redraws, so this just points
                 // the existing hover target at whatever occupies the slot now —
                 // null for an empty slot, which previews nothing.
-                _preview.Attach(_slotContainers[lane, screenRow, slot].gameObject, card);
+                _preview.Attach(_slotContainers[lane, screenRow, slot].gameObject, card, inspectOnClick: true);
 
                 if (card == null) continue;
 
@@ -924,7 +964,7 @@ namespace Game.Client.View
                 // knows the definition, so the drag doesn't have to look it up.
                 drag.IsSpell = isSpell;
 
-                _preview.Attach(wrapper, card);
+                _preview.Attach(wrapper, card, inspectOnClick: true);
 
                 var view = CardViewFactory.Spawn(card, rect, _db, _skins);
                 if (view != null)
@@ -1005,7 +1045,7 @@ namespace Game.Client.View
             _heroDropTargets[0].PlayerId = viewerPlayerId;
             _heroDropTargets[1].PlayerId = opponentId;
 
-            // Which interlude this rotation builds to (augment -> event -> shop).
+            // Which interlude this rotation builds to (augment -> shop -> event -> shop).
             string interlude = Rotation.InterludeFor(state.RotationIndex).ToString().ToUpperInvariant();
             _rotationLabel.text = $"ROTATION {state.RotationIndex + 1}  ·  ENDS WITH {interlude}";
             _rotationLabel.color = new Color(0f, 0f, 0f, 0.45f);
@@ -1028,6 +1068,7 @@ namespace Game.Client.View
             else
             {
                 _phaseLabel.text = InterludePauseText(state)
+                                   ?? NewTurnPauseText(state)
                                    ?? state.CurrentSlotType.ToString().ToUpperInvariant() + "...";
                 _phaseBarImage.color = PhaseNeutralColor;
                 _phaseLabel.color = TextBright;
@@ -1097,6 +1138,51 @@ namespace Game.Client.View
             return $"COMBAT RESULTS  —  {phase} OPENS IN {Mathf.CeilToInt((float)left)}";
         }
 
+        /// <summary>Per frame during the post-combat beat: keeps the "next turn
+        /// in N" countdown in the phase bar current.</summary>
+        public void TickNewTurnPause(GameState state)
+        {
+            string text = NewTurnPauseText(state);
+            if (text != null) _phaseLabel.text = text;
+        }
+
+        /// <summary>"COMBAT OVER — NEXT TURN IN 2" while GameState.NewTurnStartsUtc
+        /// is still ahead; null otherwise.</summary>
+        static string NewTurnPauseText(GameState state)
+        {
+            if (!state.IsNewTurnPending()) return null;
+            double left = (state.NewTurnStartsUtc.Value - System.DateTime.UtcNow).TotalSeconds;
+            return $"COMBAT OVER  —  NEXT TURN IN {Mathf.CeilToInt((float)left)}";
+        }
+
+        /// <summary>Pops a big "YOUR TURN" (or, hot-seat, "PLAYER 2'S TURN") in
+        /// the middle of the board; it fades by itself (see TickTurnPopup) and
+        /// never blocks clicks.</summary>
+        public void ShowTurnPopup(string text)
+        {
+            _turnPopupLabel.text = text;
+            _turnPopupGroup.alpha = 1f;
+            _turnPopup.SetActive(true);
+            _turnPopupShownAt = Time.unscaledTime;
+        }
+
+        /// <summary>Per frame: hold the turn popup briefly, then fade it out.</summary>
+        public void TickTurnPopup()
+        {
+            if (_turnPopup == null || !_turnPopup.activeSelf) return;
+
+            float fading = Time.unscaledTime - _turnPopupShownAt - TurnPopupHoldSeconds;
+            if (fading <= 0f) return;
+
+            float alpha = 1f - fading / TurnPopupFadeSeconds;
+            if (alpha <= 0f)
+            {
+                _turnPopup.SetActive(false);
+                return;
+            }
+            _turnPopupGroup.alpha = alpha;
+        }
+
         /// <summary>Announces a match event: its name and rules text on a
         /// centered plate that fades out by itself (see TickEventBanner).</summary>
         public void ShowEventBanner(string title, string description)
@@ -1136,6 +1222,7 @@ namespace Game.Client.View
             public Text HeroName;
             public Text HealthText;
             public Text GoldText;
+            public Text DeckText;
             public RectTransform EnergyRow;
             public Text EnergyText;
             public readonly List<Image> EnergyDots = new List<Image>();
@@ -1161,7 +1248,7 @@ namespace Game.Client.View
             var root = AddRect(canvas, name, anchor, anchor);
             root.pivot = pivot;
             root.anchoredPosition = offset;
-            root.sizeDelta = new Vector2(HeroPanelW, 241f + HealthTextH);
+            root.sizeDelta = new Vector2(HeroPanelW, 264f + HealthTextH);   // +23 for the deck line
 
             var col = root.gameObject.AddComponent<VerticalLayoutGroup>();
             col.childAlignment = TextAnchor.UpperCenter;
@@ -1208,6 +1295,9 @@ namespace Game.Client.View
             // 5. gold
             refs.GoldText = AddPanelLabel(root, "Gold", 15, FontStyle.Bold, AccentGold, 20f);
 
+            // 5b. cards left in the draw pile (yours and the opponent's alike)
+            refs.DeckText = AddPanelLabel(root, "Deck", 15, FontStyle.Bold, TextBright, 20f);
+
             // 6. health total in red, shaken when this hero is hurt
             var healthSlot = AddRect(root, "HealthSlot", Vector2.zero, Vector2.one);
             AddLayoutHeight(healthSlot, HealthTextH);
@@ -1233,6 +1323,7 @@ namespace Game.Client.View
             refs.HealthText.text = $"{p.Health}/{p.MaxHealth}";
             refs.EnergyText.text = $"Energy {p.CurrentEnergy}/{p.EnergyPerTurn}";
             refs.GoldText.text = $"Gold {p.Gold}";
+            refs.DeckText.text = $"Deck {p.Deck.Count}";
 
             RefreshEnergyDots(refs, p);
         }

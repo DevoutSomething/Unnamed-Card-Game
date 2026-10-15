@@ -25,6 +25,7 @@ namespace Game.Cards {
             public string effect;
             public string target = "Self";
             public string statusId;
+            public string cardId;
             // costPerX / flatCost also live in the JSON but are only read by
             // tools/cards.py cost-check — the runtime doesn't need them.
         }
@@ -64,6 +65,7 @@ namespace Game.Cards {
                     Effect = ParseEnum(dto.effect, AbilityEffect.ApplyStatus, dto.abilityId),
                     Target = ParseEnum(dto.target, AbilityTarget.Self, dto.abilityId),
                     StatusId = dto.statusId,
+                    CardId = dto.cardId,
                 };
                 db.Register(def);
             }

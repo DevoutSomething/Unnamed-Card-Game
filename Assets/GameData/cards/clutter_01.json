@@ -1,0 +1,21 @@
+{
+  "cardId": "clutter_01",
+  "type": "guy",
+  "displayName": "Clutter",
+  "energyCost": 2,
+  "goldCost": 0,
+  "description": "",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Colorless"
+  ],
+  "tribes": [],
+  "tags": [
+    "token"
+  ],
+  "baseAttack": 0,
+  "baseHealth": 2,
+  "abilities": [],
+  "killRewardGold": 0
+}

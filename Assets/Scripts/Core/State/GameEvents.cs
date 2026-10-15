@@ -15,6 +15,9 @@ namespace Game.Core.Events
     /// <summary>A card spawned directly into hand from the catalog — distinct
     /// from CardDrawnEvent, which takes one off the top of the owner's deck.</summary>
     public record CardConjuredEvent(int PlayerId, int CardInstanceId, string DefinitionId, int Cost) : GameEvent;
+    /// <summary>A fresh card shuffled into a player's deck from the catalog
+    /// (e.g. Clutter planted by an enemy ability).</summary>
+    public record CardAddedToDeckEvent(int PlayerId, int CardInstanceId, string DefinitionId) : GameEvent;
     public record CardPlayedEvent(int PlayerId, int CardInstanceId, int LaneIndex, int SlotIndex) : GameEvent;
     public record CardDiedEvent(int CardInstanceId, int LaneIndex, int SlotIndex, int KillerId) : GameEvent;
     public record CardMovedEvent(int CardInstanceId, int FromLane, int FromSlot, int ToLane, int ToSlot) : GameEvent;
@@ -42,6 +45,8 @@ namespace Game.Core.Events
     public record CardGrantedEvent(int PlayerId, int CardInstanceId, string DefinitionId, string Zone) : GameEvent;
     public record CardBoughtEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
     public record CardRemovedFromDeckEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
+    public record PackOpenedEvent(int PlayerId, string PackId, int Cost, int[] CardInstanceIds) : GameEvent;
+    public record PackResolvedEvent(int PlayerId, string PackId, int KeptCount) : GameEvent;
 
     public record AugmentOfferedEvent(int PlayerId, string[] OptionIds) : GameEvent;
     public record AugmentSelectedEvent(int PlayerId, string AugmentId) : GameEvent;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Game.Core.Heroes;
 using UnityEngine;
 
@@ -70,6 +71,13 @@ namespace Game.Cards {
                     foreach (var a in dto.archetypes)
                         if (Enum.TryParse<Archetype>(a, out var arch)) archetypes.Add(arch);
                         else Debug.LogError($"HeroLoader: hero '{dto.heroId}' has bad archetype '{a}', ignored.");
+
+                // Every hero drafts from exactly two classes (Colorless is "no
+                // class", so it doesn't count toward the two).
+                int classes = archetypes.Where(a => a != Archetype.Colorless).Distinct().Count();
+                if (classes != HeroDefinition.ArchetypeCount)
+                    Debug.LogError($"HeroLoader: hero '{dto.heroId}' has {classes} archetype(s); " +
+                                   $"every hero needs exactly {HeroDefinition.ArchetypeCount}.");
 
                 db.Register(new HeroDefinition {
                     HeroId = dto.heroId,

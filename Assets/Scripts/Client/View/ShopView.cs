@@ -78,6 +78,24 @@ namespace Game.Client.View
 
         readonly CardPreviewLayer _preview = new CardPreviewLayer();
 
+        // Packs: a column of pack tiles left of the offers grid, and the
+        // opening panel that takes over the shop while a pack's cards are
+        // being picked. The selection is local until Add/Skip sends it.
+        const float PackTileW = 150f, PackTileH = 220f;
+        const float PackCardScale = 0.9f;
+        static readonly Color PackSelectedColor = new Color(0.30f, 0.85f, 0.45f);
+        RectTransform _packColumn;
+        GameObject _packPanelRoot;
+        Text _packTitle;
+        RectTransform _packCardsRow;
+        Button _packAddButton;
+        Text _packAddLabel;
+        readonly System.Collections.Generic.HashSet<int> _packSelected = new System.Collections.Generic.HashSet<int>();
+        string _packSelectionKey;   // which open pack _packSelected belongs to
+        Player _lastPlayer;
+        static readonly System.Collections.Generic.Dictionary<string, Sprite> _packSprites =
+            new System.Collections.Generic.Dictionary<string, Sprite>();
+
         // ------------------------------------------------------------------
         // Build (once)
         // ------------------------------------------------------------------
@@ -103,10 +121,12 @@ namespace Game.Client.View
             bg.gameObject.AddComponent<Image>().color = new Color(0.055f, 0.065f, 0.085f, 0.98f);
 
             BuildHeader(canvasGo.transform);
+            BuildPackColumn(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.135f, 0.84f));
             _offersGrid = BuildScrollGrid(canvasGo.transform, "Offers",
-                new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f),
+                new Vector2(0.145f, 0.06f), new Vector2(0.98f, 0.84f),
                 CardW * OfferScale, CardH * OfferScale + OfferCellPriceBand);
             BuildDeckPanel(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
+            BuildPackPanel(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
 
             // Built last so it's the final sibling — the hover preview floats
             // above the offers grid AND the deck panel alike.
@@ -148,6 +168,214 @@ namespace Game.Client.View
 
             _deckPanelRoot.SetActive(false);
         }
+
+        // ------------------------------------------------------------------
+        // Packs
+        // ------------------------------------------------------------------
+
+        void BuildPackColumn(Transform canvas, Vector2 anchorMin, Vector2 anchorMax)
+        {
+            var panel = AddRect(canvas, "PackColumn", anchorMin, anchorMax);
+            panel.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.04f);
+
+            var title = AddLabel(panel, "Title", new Vector2(0, 1), new Vector2(1, 1), 22, TextAnchor.MiddleCenter);
+            ((RectTransform)title.transform).pivot = new Vector2(0.5f, 1);
+            ((RectTransform)title.transform).sizeDelta = new Vector2(0, 44);
+            title.text = "PACKS";
+            title.fontStyle = FontStyle.Bold;
+
+            _packColumn = AddRect(panel, "Tiles", Vector2.zero, Vector2.one);
+            _packColumn.offsetMax = new Vector2(0, -44);
+            var layout = _packColumn.gameObject.AddComponent<VerticalLayoutGroup>();
+            layout.childAlignment = TextAnchor.UpperCenter;
+            layout.spacing = 18f;
+            layout.padding = new RectOffset(0, 0, 6, 6);
+            layout.childControlWidth = false;
+            layout.childControlHeight = false;
+            layout.childForceExpandWidth = false;
+            layout.childForceExpandHeight = false;
+        }
+
+        /// <summary>The pack-opening takeover: a title, the pack's cards in a
+        /// row (click to select/deselect), and Add Selected / Skip.</summary>
+        void BuildPackPanel(Transform canvas, Vector2 anchorMin, Vector2 anchorMax)
+        {
+            _packPanelRoot = new GameObject("PackPanel", typeof(RectTransform), typeof(Image));
+            var rect = (RectTransform)_packPanelRoot.transform;
+            rect.SetParent(canvas, false);
+            rect.anchorMin = anchorMin;
+            rect.anchorMax = anchorMax;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            _packPanelRoot.GetComponent<Image>().color = new Color(0.04f, 0.045f, 0.065f, 0.99f);
+
+            _packTitle = AddLabel(rect, "Title", new Vector2(0, 0.84f), new Vector2(1, 1), 30, TextAnchor.MiddleCenter);
+            _packTitle.fontStyle = FontStyle.Bold;
+            _packTitle.supportRichText = true;
+
+            _packCardsRow = AddRect(rect, "Cards", new Vector2(0, 0.18f), new Vector2(1, 0.84f));
+            var row = _packCardsRow.gameObject.AddComponent<HorizontalLayoutGroup>();
+            row.childAlignment = TextAnchor.MiddleCenter;
+            row.spacing = 36f;
+            row.childControlWidth = false;
+            row.childControlHeight = false;
+            row.childForceExpandWidth = false;
+            row.childForceExpandHeight = false;
+
+            _packAddButton = AddButton(rect, "AddButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
+                new Vector2(-130, 0), new Vector2(240, 56), "Add Selected", 20, () =>
+                {
+                    var keep = new int[_packSelected.Count];
+                    _packSelected.CopyTo(keep);
+                    _controller.ResolvePack(keep);
+                });
+            _packAddButton.image.color = new Color(0.20f, 0.55f, 0.30f);
+            _packAddLabel = _packAddButton.GetComponentInChildren<Text>(true);
+
+            var skip = AddButton(rect, "SkipButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
+                new Vector2(130, 0), new Vector2(240, 56), "Skip Pack", 20,
+                () => _controller.ResolvePack(new int[0]));
+            skip.image.color = new Color(0.45f, 0.25f, 0.25f);
+
+            _packPanelRoot.SetActive(false);
+        }
+
+        static Sprite PackSprite(string packId)
+        {
+            if (_packSprites.TryGetValue(packId, out var cached)) return cached;
+            // Loaded as a texture and wrapped at runtime, so it works however
+            // Unity happened to import the PNG (Default or Sprite).
+            var tex = Resources.Load<Texture2D>($"UI/packs/pack_{packId}");
+            var sprite = tex == null ? null
+                : Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
+            _packSprites[packId] = sprite;
+            return sprite;
+        }
+
+        void RedrawPackColumn(Player player, bool locked)
+        {
+            ClearChildren(_packColumn);
+            bool packOpen = player.OpenPack.Count > 0;
+
+            foreach (var pack in Game.Core.Packs.PackCatalog.All)
+            {
+                bool claimed = pack.OncePerShopVisit && player.PacksBoughtThisVisit.Contains(pack.Id);
+                bool affordable = player.Gold >= pack.GoldCost;
+                bool usable = !locked && !packOpen && !claimed && affordable;
+
+                var tile = new GameObject($"Pack_{pack.Id}", typeof(RectTransform), typeof(Image), typeof(Button),
+                                          typeof(CanvasGroup));
+                var rect = (RectTransform)tile.transform;
+                rect.SetParent(_packColumn, false);
+                rect.sizeDelta = new Vector2(PackTileW, PackTileH + 34f);
+                tile.GetComponent<Image>().color = Color.clear;   // the hit area; the art is its child
+                var button = tile.GetComponent<Button>();
+                button.interactable = usable;
+                string packId = pack.Id;
+                button.onClick.AddListener(() => _controller.BuyPack(packId));
+                tile.GetComponent<CanvasGroup>().alpha = usable || packOpen ? 1f : LockedCardAlpha;
+
+                var art = AddRect(rect, "Art", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
+                art.pivot = new Vector2(0.5f, 1);
+                art.sizeDelta = new Vector2(PackTileW, PackTileH);
+                var artImage = art.gameObject.AddComponent<Image>();
+                artImage.sprite = PackSprite(pack.Id);
+                artImage.color = artImage.sprite != null ? Color.white : new Color(0.3f, 0.6f, 0.5f);
+                artImage.raycastTarget = false;
+
+                // The name sits on the dark band painted into the pack art.
+                var name = AddLabel(art, "Name", new Vector2(0.08f, 0.17f), new Vector2(0.92f, 0.32f), 19, TextAnchor.MiddleCenter);
+                name.text = pack.DisplayName.ToUpperInvariant();
+                name.fontStyle = FontStyle.Bold;
+
+                string price = claimed ? "CLAIMED" : pack.GoldCost == 0 ? "FREE" : $"{pack.GoldCost} GOLD";
+                AddPriceBarText(rect, price, usable);
+            }
+        }
+
+        static void AddPriceBarText(Transform cell, string text, bool active)
+        {
+            var rect = AddRect(cell, "PriceBar", new Vector2(0, 0), new Vector2(1, 0));
+            rect.pivot = new Vector2(0.5f, 0);
+            rect.sizeDelta = new Vector2(0, 28f);
+            var background = rect.gameObject.AddComponent<Image>();
+            background.color = active ? PriceBarColor : PriceBarLockedColor;
+            background.raycastTarget = false;
+            var label = AddLabel(rect, "Text", Vector2.zero, Vector2.one, 15, TextAnchor.MiddleCenter);
+            label.text = text;
+            label.fontStyle = FontStyle.Bold;
+            label.color = active ? PriceTextColor : PriceTextLockedColor;
+        }
+
+        void RedrawOpenPack(Player player)
+        {
+            bool open = player.OpenPack.Count > 0;
+            _packPanelRoot.SetActive(open);
+            ClearChildren(_packCardsRow);
+            if (!open)
+            {
+                _packSelected.Clear();
+                _packSelectionKey = null;
+                return;
+            }
+
+            // A different pack than the one the selection was made for: start fresh.
+            string key = string.Join(",", player.OpenPack.ConvertAll(c => c.InstanceId.ToString()));
+            if (key != _packSelectionKey)
+            {
+                _packSelected.Clear();
+                _packSelectionKey = key;
+            }
+
+            var pack = Game.Core.Packs.PackCatalog.Get(player.OpenPackId);
+            _packTitle.text = $"{(pack?.DisplayName ?? "Pack").ToUpperInvariant()}\n" +
+                              "<size=18><color=#A0A8B8>Click cards to choose which go into your deck — any number, or none</color></size>";
+
+            foreach (var card in player.OpenPack)
+            {
+                var cell = MakeCardCell(_packCardsRow, card);
+                ((RectTransform)cell.transform).sizeDelta = new Vector2(CardW * PackCardScale, CardH * PackCardScale + 40f);
+                bool selected = _packSelected.Contains(card.InstanceId);
+                cell.GetComponent<Image>().color = selected ? new Color(0.30f, 0.85f, 0.45f, 0.25f) : new Color(0, 0, 0, 0.3f);
+
+                int id = card.InstanceId;
+                cell.GetComponent<Button>().onClick.AddListener(() =>
+                {
+                    if (!_packSelected.Remove(id)) _packSelected.Add(id);
+                    RedrawOpenPack(_lastPlayer);
+                });
+
+                var view = CardViewFactory.Spawn(card, cell.transform, _db, _skins);
+                if (view != null) PlaceCardView(view, PackCardScale, 20f);
+
+                // Rarity on top, so a good pull reads instantly.
+                var def = _db?.Get(card.DefinitionId);
+                var rarity = AddLabel(cell.transform, "Rarity", new Vector2(0, 1), new Vector2(1, 1), 18, TextAnchor.MiddleCenter);
+                ((RectTransform)rarity.transform).pivot = new Vector2(0.5f, 0);
+                ((RectTransform)rarity.transform).sizeDelta = new Vector2(0, 30);
+                rarity.text = (def?.Rarity.ToString() ?? "").ToUpperInvariant();
+                rarity.fontStyle = FontStyle.Bold;
+                rarity.color = RarityColor(def?.Rarity ?? Rarity.Common);
+
+                var tag = AddLabel(cell.transform, "Selected", new Vector2(0, 0), new Vector2(1, 0), 17, TextAnchor.MiddleCenter);
+                ((RectTransform)tag.transform).pivot = new Vector2(0.5f, 0);
+                ((RectTransform)tag.transform).sizeDelta = new Vector2(0, 30);
+                tag.text = selected ? "✓ ADDING" : "click to add";
+                tag.fontStyle = FontStyle.Bold;
+                tag.color = selected ? PackSelectedColor : PriceTextLockedColor;
+            }
+
+            _packAddLabel.text = _packSelected.Count == 0 ? "Add Selected" : $"Add {_packSelected.Count} to Deck";
+            _packAddButton.interactable = _packSelected.Count > 0;
+        }
+
+        static Color RarityColor(Rarity rarity) => rarity switch
+        {
+            Rarity.Rare => new Color(0.35f, 0.62f, 1f),
+            Rarity.Epic => new Color(0.75f, 0.45f, 1f),
+            Rarity.Legendary => new Color(1f, 0.62f, 0.18f),
+            _ => new Color(0.75f, 0.77f, 0.80f),
+        };
 
         void SetDeckPanelOpen(bool open)
         {
@@ -338,8 +566,14 @@ namespace Game.Client.View
                 }
             }
 
+            _lastPlayer = player;
+            bool packOpen = player.OpenPack.Count > 0;
+            _doneButton.interactable = !locked && !packOpen;   // finish the pack first
+
+            RedrawPackColumn(player, locked);
             RedrawOffers(player, locked);
             RedrawDeck(player, locked);
+            RedrawOpenPack(player);
         }
 
         void RedrawOffers(Player player, bool locked)

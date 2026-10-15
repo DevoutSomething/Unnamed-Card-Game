@@ -39,12 +39,13 @@ namespace Game.Core.State
         public static int Length => Slots.Length;
 
         /// <summary>
-        /// Which interlude each rotation ends in, cycling: rotation 0 picks an
-        /// augment, rotation 1 gets an event, rotation 2 shops, rotation 3 picks
-        /// an augment again, and so on. Reorder (or repeat) entries to change the
-        /// rhythm — e.g. two shops per cycle — without touching the resolver.
+        /// Which interlude each rotation ends in, cycling: augment, shop, event,
+        /// shop, then augment again, and so on — the shop comes every other
+        /// rotation, with augments and events taking turns in between. Reorder
+        /// (or repeat) entries to change the rhythm without touching the resolver.
         /// </summary>
-        public static readonly SlotType[] InterludeCycle = { SlotType.Augment, SlotType.Event, SlotType.Shop };
+        public static readonly SlotType[] InterludeCycle =
+            { SlotType.Augment, SlotType.Shop, SlotType.Event, SlotType.Shop };
 
         public static SlotType InterludeFor(int rotationIndex)
         {

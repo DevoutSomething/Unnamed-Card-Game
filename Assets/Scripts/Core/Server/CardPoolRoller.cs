@@ -94,7 +94,7 @@ namespace Game.Core.Server
         /// </summary>
         public static Pool? ClassifyForPlayer(CardDefinition def, Player player)
         {
-            if (def == null || player == null) return null;
+            if (def == null || player == null || def.IsToken) return null;
 
             bool hasHero = def.Heroes != null && def.Heroes.Count > 0;
 

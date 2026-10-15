@@ -31,6 +31,19 @@ namespace Game.Core.State
         /// or picking time. Null outside those phases.</summary>
         public DateTime? InterludeOpensUtc { get; set; }
 
+        /// <summary>Set when a combat hands straight on to a player's turn: the
+        /// wall-clock time that turn actually starts. Until then clients hold
+        /// input and show a short "next turn" beat so the new turn reads as
+        /// one. Null otherwise. Like InterludeOpensUtc, the authoritative side
+        /// stamps it and clients only wait it out.</summary>
+        public DateTime? NewTurnStartsUtc { get; set; }
+
+        /// <summary>True while a post-combat turn start is still being held back
+        /// (see NewTurnStartsUtc). A method, not a property, so it isn't sent
+        /// over the wire as a stale snapshot.</summary>
+        public bool IsNewTurnPending() =>
+            NewTurnStartsUtc.HasValue && DateTime.UtcNow < NewTurnStartsUtc.Value;
+
         /// <summary>True during the one-time keep-4-cut-4 opening ceremony, before
         /// the first turn begins. While set, CurrentSlotType reports Draft even
         /// though SlotIndex still points at the opening Action slot underneath —

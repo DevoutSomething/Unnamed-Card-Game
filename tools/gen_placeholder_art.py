@@ -8,9 +8,16 @@ Border colors follow the archetype pill colors (tank=orange, mage=purple,
 healer=green, assassin=dark, bruiser=blue). Swap any of these by dropping a
 real PNG over the generated file and re-running Import All.
 
-Usage:  py tools/gen_placeholder_art.py
+Guys get the stick figure; spells get a glowing orb on a violet sky. Only
+missing files are written — plus a spell still showing the guys' untouched
+stick figure (or vice versa) is swapped to the right placeholder — so real art
+(e.g. Giant Ape) is never overwritten. Pass --force to regenerate every
+placeholder anyway (that DOES overwrite real art).
+
+Usage:  py tools/gen_placeholder_art.py [--force]
 """
 import json
+import sys
 import math
 import struct
 import zlib
@@ -39,6 +46,12 @@ BORDER_COLORS = {
 
 def write_png(path: Path, width: int, height: int, pixels: bytearray) -> None:
     """pixels = RGBA bytes, row-major, top row first."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(encode_png(width, height, pixels))
+
+
+def encode_png(width: int, height: int, pixels: bytearray) -> bytes:
+    """Deterministic PNG bytes, so a file can be recognised as an untouched placeholder."""
     def chunk(tag: bytes, data: bytes) -> bytes:
         return (struct.pack(">I", len(data)) + tag + data
                 + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
@@ -49,12 +62,10 @@ def write_png(path: Path, width: int, height: int, pixels: bytearray) -> None:
         raw.append(0)  # filter type: None
         raw.extend(pixels[y * stride:(y + 1) * stride])
 
-    png = (b"\x89PNG\r\n\x1a\n"
-           + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
-           + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
-           + chunk(b"IEND", b""))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(png)
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+            + chunk(b"IEND", b""))
 
 
 class Canvas:
@@ -112,6 +123,105 @@ def stick_figure_art() -> Canvas:
     return c
 
 
+def spell_art() -> Canvas:
+    """The spell placeholder: a glowing orb with sparkles on a violet night sky —
+    nothing like the guys' stick figure, so a spell is obvious at a glance."""
+    c = Canvas(512, 512)
+    for y in range(512):                                     # violet gradient, darker at the top
+        t = y / 511
+        row = (int(40 + 50 * t), int(18 + 22 * t), int(70 + 60 * t), 255)
+        c.rect(0, y, 512, y + 1, row)
+    cx, cy = 256, 256
+    for r in range(150, 0, -2):                              # soft glow fading into the orb
+        t = r / 150
+        c.disc(cx, cy, r, (int(255 - 90 * t), int(225 - 150 * t), int(255 - 40 * t), 255))
+    c.circle_outline(cx, cy, 170, 5, (230, 200, 255))        # magic ring
+    for sx, sy, s in [(96, 110, 14), (420, 140, 11), (110, 400, 10), (400, 410, 15), (256, 60, 9), (60, 260, 8)]:
+        c.line(sx - s, sy, sx + s, sy, 4, (255, 245, 200))   # four-point sparkles
+        c.line(sx, sy - s, sx, sy + s, 4, (255, 245, 200))
+    return c
+
+
+PACK_DIR = ROOT / "Assets" / "Resources" / "UI" / "packs"
+
+# pack id -> (body top color, body bottom color, emblem color, sparkles?)
+PACK_THEMES = {
+    "free": ((60, 200, 140), (18, 105, 75), (255, 255, 255), False),
+    "rare": ((150, 70, 220), (55, 18, 105), (255, 205, 60), True),
+}
+
+
+def point_in_polygon(x: float, y: float, pts) -> bool:
+    inside = False
+    j = len(pts) - 1
+    for i in range(len(pts)):
+        xi, yi = pts[i]
+        xj, yj = pts[j]
+        if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi:
+            inside = not inside
+        j = i
+    return inside
+
+
+def fill_polygon(c: Canvas, pts, color) -> None:
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    for y in range(int(min(ys)), int(max(ys)) + 1):
+        for x in range(int(min(xs)), int(max(xs)) + 1):
+            if point_in_polygon(x + 0.5, y + 0.5, pts):
+                c.set(x, y, color)
+
+
+def star_points(cx, cy, outer, inner, n=5):
+    pts = []
+    for k in range(n * 2):
+        r = outer if k % 2 == 0 else inner
+        ang = -math.pi / 2 + k * math.pi / n
+        pts.append((cx + r * math.cos(ang), cy + r * math.sin(ang)))
+    return pts
+
+
+def pack_art(top, bottom, emblem, sparkles) -> Canvas:
+    """A foil booster pack: crimped top/bottom seals, gradient body, a diagonal
+    shine, a big star emblem, and a dark band for the name Unity writes on it."""
+    w, h = 300, 440
+    c = Canvas(w, h, fill=(0, 0, 0, 0))
+    x0, x1, y0, y1 = 22, w - 22, 44, h - 44
+    for y in range(y0, y1):                                  # body gradient
+        t = (y - y0) / (y1 - y0)
+        col = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3)) + (255,)
+        c.rect(x0, y, x1, y + 1, col)
+    metal = tuple(min(255, int(v * 0.6 + 110)) for v in top) + (255,)
+    ridge = tuple(max(0, v - 35) for v in metal[:3]) + (255,)
+    # Top seal: solid strip y 22..44, teeth pointing up to y 14, ridges across it.
+    c.rect(x0 - 4, 22, x1 + 4, y0, metal)
+    for tx in range(x0 - 4, x1 + 4, 16):
+        fill_polygon(c, [(tx, 22), (tx + 8, 14), (tx + 16, 22)], metal)
+    for ry in range(26, y0 - 2, 6):
+        c.rect(x0, ry, x1, ry + 2, ridge)
+    # Bottom seal: mirror image.
+    c.rect(x0 - 4, y1, x1 + 4, h - 22, metal)
+    for tx in range(x0 - 4, x1 + 4, 16):
+        fill_polygon(c, [(tx, h - 22), (tx + 8, h - 14), (tx + 16, h - 22)], metal)
+    for ry in range(y1 + 4, h - 24, 6):
+        c.rect(x0, ry, x1, ry + 2, ridge)
+    for y in range(y0, y1):                                  # diagonal shine
+        for x in range(x0, x1):
+            d = (x - x0) + (y - y0) * 0.55 - 120
+            if 0 <= d < 34:
+                i = (y * w + x) * 4
+                for ch in range(3):
+                    c.px[i + ch] = min(255, c.px[i + ch] + 55)
+    c.rect(x0, y1 - 96, x1, y1 - 30, (12, 12, 20, 210))     # name band
+    fill_polygon(c, star_points(w / 2, 170, 78, 33), tuple(max(0, v - 70) for v in emblem))   # emblem shadow
+    fill_polygon(c, star_points(w / 2, 164, 74, 31), emblem)
+    if sparkles:
+        for sx, sy, s in [(70, 90, 12), (232, 104, 10), (64, 246, 9), (238, 236, 13)]:
+            c.line(sx - s, sy, sx + s, sy, 4, (255, 240, 170))
+            c.line(sx, sy - s, sx, sy + s, 4, (255, 240, 170))
+    return c
+
+
 def border_frame(color, width=480, height=672, edge=26) -> Canvas:
     """Colored frame with a transparent center and a thin inner accent line."""
     c = Canvas(width, height, fill=(0, 0, 0, 0))
@@ -131,22 +241,50 @@ def border_frame(color, width=480, height=672, edge=26) -> Canvas:
 
 
 def main() -> None:
-    art = stick_figure_art()
+    force = "--force" in sys.argv[1:]
+    guy = stick_figure_art()
+    spell = spell_art()
+    guy_png = encode_png(guy.w, guy.h, guy.px)
+    spell_png = encode_png(spell.w, spell.h, spell.px)
     made = 0
     for card_json in sorted(CARDS_DIR.glob("*.json")):
-        card_id = json.loads(card_json.read_text(encoding="utf-8"))["cardId"]
-        out = ART_DIR / f"{card_id}__base.png"
-        write_png(out, art.w, art.h, art.px)
+        card = json.loads(card_json.read_text(encoding="utf-8"))
+        want = spell_png if card.get("type") == "spell" else guy_png
+        other = guy_png if want is spell_png else spell_png
+        out = ART_DIR / f"{card['cardId']}__base.png"
+        # Real art is never touched; only a missing file, or the OTHER type's
+        # untouched placeholder (e.g. a spell still showing the stick figure).
+        if out.exists() and not force and out.read_bytes() != other:
+            continue
+        if out.exists() and out.read_bytes() == want:
+            continue
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(want)
+        print(f"  {out.name}")
         made += 1
     print(f"wrote {made} card art PNG(s) to {ART_DIR}")
 
     borders = json.loads(BORDERS_JSON.read_text(encoding="utf-8"))["borders"]
+    made = 0
     for entry in borders:
         border_id = entry["borderId"]
-        color = BORDER_COLORS.get(border_id, (128, 128, 128))
-        frame = border_frame(color)
-        write_png(BORDER_DIR / f"{border_id}.png", frame.w, frame.h, frame.px)
-    print(f"wrote {len(borders)} border PNG(s) to {BORDER_DIR}")
+        out = BORDER_DIR / f"{border_id}.png"
+        if out.exists() and not force:
+            continue
+        frame = border_frame(BORDER_COLORS.get(border_id, (128, 128, 128)))
+        write_png(out, frame.w, frame.h, frame.px)
+        made += 1
+    print(f"wrote {made} border PNG(s) to {BORDER_DIR}")
+
+    made = 0
+    for pack_id, theme in PACK_THEMES.items():
+        out = PACK_DIR / f"pack_{pack_id}.png"
+        if out.exists() and not force:
+            continue
+        art = pack_art(*theme)
+        write_png(out, art.w, art.h, art.px)
+        made += 1
+    print(f"wrote {made} pack PNG(s) to {PACK_DIR}")
 
 
 if __name__ == "__main__":

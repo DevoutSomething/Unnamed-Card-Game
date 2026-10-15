@@ -385,7 +385,7 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void StarterDeck_ContainsEverySpellInTheCatalog()
+        public void StarterDeck_DealsTheSpell_WhenTheCatalogHasFewerThanTheCap()
         {
             var def = Spell("zap", 1, SpellTarget.AnyCharacter, damage: 2);
             Configure(def);
@@ -397,7 +397,27 @@ namespace Game.Core.Tests
             {
                 var all = player.Deck.Concat(player.cardsInHand).Select(c => c.DefinitionId);
                 CollectionAssert.Contains(all.ToList(), "zap",
-                    $"P{player.Id} must start with the spell (testing guarantee)");
+                    $"P{player.Id} must start with the spell (under the 3-spell cap)");
+            }
+        }
+
+        [Test]
+        public void StarterDeck_HasAtMostThreeSpells_RestGuys()
+        {
+            var defs = new List<CardDefinition>();
+            for (int i = 0; i < 9; i++) defs.Add(Spell($"spell_{i}", 1, SpellTarget.None));
+            for (int i = 0; i < 10; i++) defs.Add(Guy($"guy_{i}"));
+            CardCatalogRuntime.Configure(defs);
+
+            var state = new GameState(3);
+            CommandResolver.Resolve(state, new StartGameCommand(0));
+
+            foreach (var player in state.Players)
+            {
+                var all = player.Deck.Concat(player.cardsInHand).Select(c => c.DefinitionId).ToList();
+                Assert.AreEqual(10, all.Count, $"P{player.Id} still gets a full 10-card deck");
+                Assert.AreEqual(3, all.Count(id => id.StartsWith("spell_")), $"P{player.Id}: exactly the 3-spell cap");
+                Assert.AreEqual(3, all.Where(id => id.StartsWith("spell_")).Distinct().Count(), "three different spells");
             }
         }
     }
