@@ -421,6 +421,26 @@ namespace Game.Client.View
             Back.SetActive(false);
         }
 
+        // ---- the deal: flying out of the ripped pack into place --------------
+        const float DealSeconds = 0.45f;
+        Vector2 _dealOffset;
+        float _dealStart = -1f;
+
+        /// <summary>
+        /// Starts the card back inside the ripped pack (<paramref name="offset"/>
+        /// from its resting spot, small and tilted) and flies it out into place
+        /// after <paramref name="delay"/>. Applied immediately, so it never
+        /// flashes at its resting spot first.
+        /// </summary>
+        public void DealFrom(Vector2 offset, float delay)
+        {
+            _dealOffset = offset;
+            _dealStart = Time.unscaledTime + delay;
+            Card.anchoredPosition = BasePosition + offset;
+            Card.localScale = Vector3.one * (BaseScale * 0.3f);
+            Card.localRotation = Quaternion.Euler(0f, 0f, 12f);
+        }
+
         public void Flip(float delay = 0f)
         {
             if (FaceUp || _flipStart >= 0f) return;
@@ -438,9 +458,19 @@ namespace Game.Client.View
             float flipX = 1f;
             float lift = 0f;
 
+            // ---- the deal: 0 = still in the pack, 1 = in place
+            float dealt = 1f;
+            if (_dealStart >= 0f)
+            {
+                float dp = Mathf.Clamp01((now - _dealStart) / DealSeconds);
+                dealt = 1f - Mathf.Pow(1f - dp, 3f);
+                if (dp >= 1f) _dealStart = -1f;
+            }
+            bool dealing = dealt < 1f;
+
             // ---- the tell: builds while hovered (and through the flip itself)
             bool waitingToFlip = _flipStart >= 0f && !FaceUp;
-            bool tell = Tier > TierNone && !FaceUp && (_hover || waitingToFlip);
+            bool tell = Tier > TierNone && !FaceUp && !dealing && (_hover || waitingToFlip);
             float target = !tell ? 0f : Tier == TierEpic ? 0.4f : Tier == TierMythic ? 0.65f : 1f;
             // A Legendary winds up slowly, so it escalates the longer you hover.
             float rise = Legendary ? 0.7f : 1.6f;
@@ -543,8 +573,9 @@ namespace Game.Client.View
                 UpdateShockwave(now);
             }
 
-            Card.anchoredPosition = BasePosition + new Vector2(sx, sy + lift);
-            Card.localRotation = Quaternion.Euler(0f, 0f, sx * 0.4f);
+            if (dealing) scale *= Mathf.Lerp(0.3f, 1f, dealt);
+            Card.anchoredPosition = BasePosition + _dealOffset * (1f - dealt) + new Vector2(sx, sy + lift);
+            Card.localRotation = Quaternion.Euler(0f, 0f, sx * 0.4f + 12f * (1f - dealt));
             Card.localScale = new Vector3(flipX * scale * BaseScale, scale * BaseScale, 1f);
 
             SetTint(Glow, TierColor, glowAlpha);

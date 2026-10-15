@@ -654,14 +654,19 @@ namespace Game.Client
             if (keyboard == null) return;
             bool endPhasePressed = keyboard.spaceKey.wasPressedThisFrame;
             bool playFirstPressed = keyboard.pKey.wasPressedThisFrame;
+            bool ripPressed = keyboard.rKey.wasPressedThisFrame;
 #else
             bool endPhasePressed = Input.GetKeyDown(KeyCode.Space);
             bool playFirstPressed = Input.GetKeyDown(KeyCode.P);
+            bool ripPressed = Input.GetKeyDown(KeyCode.R);
 #endif
 
             // Typing in a text box (the dev panel's fields): Space/P are text, not shortcuts.
             var selected = UnityEngine.EventSystems.EventSystem.current?.currentSelectedGameObject;
             if (selected != null && selected.GetComponent<UnityEngine.UI.InputField>() != null) return;
+
+            // A sealed pack on screen: Space / R rip it open (the instant fallback to swiping).
+            if ((endPhasePressed || ripPressed) && _shop != null && _shop.RipIfWaiting()) return;
 
             if (endPhasePressed)
                 EndPhase();

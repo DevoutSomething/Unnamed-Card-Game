@@ -94,6 +94,14 @@ namespace Game.Client.View
         readonly System.Collections.Generic.HashSet<int> _packFlipped = new System.Collections.Generic.HashSet<int>();
         string _packSelectionKey;   // which open pack _packSelected/_packFlipped/_packCells belong to
         Button _packFlipAllButton;
+        Button _packSkipButton;
+
+        // Ripping the pack open before the cards show (PackRipFx).
+        PackRipFx _rip;
+        Image _ripTop, _ripBody;
+        Button _ripButton;
+        bool _packRipped;           // the on-screen pack has been ripped and its cards dealt
+        string _packName = "PACK";
 
         /// <summary>The open pack's cells, built once per pack so a redraw mid-
         /// flip doesn't cut the animation off; selection just restyles them.</summary>
@@ -248,16 +256,112 @@ namespace Game.Client.View
             _packAddButton.image.color = new Color(0.20f, 0.55f, 0.30f);
             _packAddLabel = _packAddButton.GetComponentInChildren<Text>(true);
 
-            var skip = AddButton(rect, "SkipButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
+            _packSkipButton = AddButton(rect, "SkipButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
                 new Vector2(130, 0), new Vector2(240, 56), "Skip Pack", 20,
                 () => _controller.ResolvePack(new int[0]));
-            skip.image.color = new Color(0.45f, 0.25f, 0.25f);
+            _packSkipButton.image.color = new Color(0.45f, 0.25f, 0.25f);
 
             _packFlipAllButton = AddButton(rect, "FlipAllButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
                 new Vector2(390, 0), new Vector2(200, 56), "Flip All", 20, FlipAllPackCards);
             _packFlipAllButton.image.color = new Color(0.55f, 0.45f, 0.15f);
 
+            // Last, so the sealed pack sits over the cards (they fly out from
+            // behind it) and the Rip button sits over the swipe area.
+            BuildRipStage(rect);
+            _ripButton = AddButton(rect, "RipButton", new Vector2(0.5f, 0.08f), new Vector2(0.5f, 0.08f),
+                Vector2.zero, new Vector2(300, 56), "Rip Pack  (Space / R)", 20, () => RipIfWaiting());
+            _ripButton.image.color = new Color(0.75f, 0.50f, 0.12f);
+
             _packPanelRoot.SetActive(false);
+        }
+
+        /// <summary>The sealed pack you rip open (PackRipFx): its two torn halves,
+        /// the light that leaks out of the tear, the burst, and the seam glint.
+        /// The whole panel is the swipe area.</summary>
+        void BuildRipStage(RectTransform panel)
+        {
+            var stage = new GameObject("RipStage", typeof(RectTransform), typeof(Image), typeof(PackRipFx));
+            var stageRect = (RectTransform)stage.transform;
+            stageRect.SetParent(panel, false);
+            stageRect.anchorMin = Vector2.zero;
+            stageRect.anchorMax = Vector2.one;
+            stageRect.offsetMin = stageRect.offsetMax = Vector2.zero;
+            stage.GetComponent<Image>().color = Color.clear;   // catches the swipe anywhere on the panel
+
+            const float packW = 300f * 0.95f, packH = 440f * 0.95f;
+            var pack = AddRect(stageRect, "Pack", new Vector2(0.5f, 0.56f), new Vector2(0.5f, 0.56f));
+            pack.sizeDelta = new Vector2(packW, packH);
+
+            Image Piece(string name)
+            {
+                var r = AddRect(pack, name, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                r.sizeDelta = new Vector2(packW, packH);
+                var img = r.gameObject.AddComponent<Image>();
+                img.raycastTarget = false;
+                r.gameObject.AddComponent<CanvasGroup>().blocksRaycasts = false;
+                return img;
+            }
+
+            _ripBody = Piece("Body");
+            _ripTop = Piece("Top");
+            // The strip tears off around the right end of the tear line.
+            var top = _ripTop.rectTransform;
+            top.pivot = new Vector2(1f, 1f - PackRipFx.TearFromTop);
+            top.anchoredPosition = new Vector2(packW * 0.5f, (0.5f - PackRipFx.TearFromTop) * packH);
+
+            Image Light(string name, Vector2 pivot, Vector2 size)
+            {
+                var r = AddRect(pack, name, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                r.pivot = pivot;
+                r.sizeDelta = size;
+                var img = r.gameObject.AddComponent<Image>();
+                img.sprite = FxSprite("glow");
+                img.raycastTarget = false;
+                img.enabled = false;
+                UiSprites.MakeAdditive(img);
+                return img;
+            }
+
+            _rip = stage.GetComponent<PackRipFx>();
+            _rip.Pack = pack;
+            _rip.Body = _ripBody.rectTransform;
+            _rip.Top = top;
+            _rip.BodyGroup = _ripBody.GetComponent<CanvasGroup>();
+            _rip.TopGroup = _ripTop.GetComponent<CanvasGroup>();
+            _rip.LightLeak = Light("LightLeak", new Vector2(0f, 0.5f), new Vector2(0f, 30f));
+            _rip.Burst = Light("Burst", new Vector2(0.5f, 0.5f), new Vector2(packW * 1.1f, packW * 1.1f));
+            _rip.Hint = Light("Hint", new Vector2(0.5f, 0.5f), new Vector2(40f, 40f));
+            _rip.Ripped = DealPackCards;
+            stage.SetActive(false);
+        }
+
+        /// <summary>The pack's been ripped: show the cards and fly each one out
+        /// of the pack's opening into its spot, one after another.</summary>
+        void DealPackCards()
+        {
+            _packRipped = true;
+            _packCardsRow.gameObject.SetActive(true);
+            LayoutRebuilder.ForceRebuildLayoutImmediate(_packCardsRow);
+
+            // Just inside the opening, so the cards come up out of the pack.
+            Vector3 from = _rip.Pack.TransformPoint(new Vector3(0f, _rip.Pack.rect.height * 0.15f, 0f));
+            for (int i = 0; i < _packCells.Count; i++)
+            {
+                var entry = _packCells[i];
+                Vector2 local = ((RectTransform)entry.Cell.transform).InverseTransformPoint(from);
+                entry.Fx.DealFrom(local - entry.Fx.BasePosition, 0.05f + i * 0.09f);
+            }
+            RefreshPackTitle();
+            UpdatePackVisuals();
+        }
+
+        /// <summary>The instant-rip fallback (Rip button, Space / R). True if a
+        /// sealed pack was waiting and is now being ripped.</summary>
+        public bool RipIfWaiting()
+        {
+            if (_rip == null || !_rip.Waiting) return false;
+            _rip.RipNow();
+            return true;
         }
 
         static Sprite PackSprite(string packId)
@@ -340,12 +444,17 @@ namespace Game.Client.View
                 _packSelected.Clear();
                 _packFlipped.Clear();
                 _packSelectionKey = null;
+                _packRipped = false;
+                if (_rip != null) _rip.gameObject.SetActive(false);
                 return;
             }
 
-            // A different pack than the one on screen: start fresh, face down.
-            // The same pack (a redraw for any other reason) keeps its cells, so
-            // a flip in progress plays out instead of being rebuilt away.
+            var pack = Game.Core.Packs.PackCatalog.Get(player.OpenPackId);
+
+            // A different pack than the one on screen: start fresh — sealed, to be
+            // ripped, its cards face down and held back until then. The same pack
+            // (a redraw for any other reason) keeps everything, so a rip or flip
+            // in progress plays out instead of being rebuilt away.
             string key = string.Join(",", player.OpenPack.ConvertAll(c => c.InstanceId.ToString()));
             if (key != _packSelectionKey)
             {
@@ -353,13 +462,37 @@ namespace Game.Client.View
                 _packFlipped.Clear();
                 _packSelectionKey = key;
                 BuildPackCells(player);
+                StartRip(pack?.Id ?? "free");
             }
 
-            var pack = Game.Core.Packs.PackCatalog.Get(player.OpenPackId);
-            _packTitle.text = $"{(pack?.DisplayName ?? "Pack").ToUpperInvariant()}\n" +
-                              "<size=18><color=#A0A8B8>Flip the cards, then choose which go into your deck — any number, or none</color></size>";
+            _packName = (pack?.DisplayName ?? "Pack").ToUpperInvariant();
+            RefreshPackTitle();
 
             UpdatePackVisuals();
+        }
+
+        void RefreshPackTitle()
+        {
+            _packTitle.text = _packRipped
+                ? $"{_packName}\n<size=18><color=#A0A8B8>Flip the cards, then choose which go into your deck — any number, or none</color></size>"
+                : $"RIP YOUR {_packName}\n<size=18><color=#A0A8B8>Swipe across the top to tear it open — or press Space / R</color></size>";
+        }
+
+        /// <summary>Puts the sealed pack up to be ripped; the cards stay hidden
+        /// until it is (DealPackCards). Without the torn-half art, the whole pack
+        /// image stands in and just drops away when ripped.</summary>
+        void StartRip(string packId)
+        {
+            _packRipped = false;
+            _packCardsRow.gameObject.SetActive(false);
+
+            var top = UiSprites.Load($"packs/pack_{packId}_top");
+            var body = UiSprites.Load($"packs/pack_{packId}_body");
+            _ripTop.sprite = top;
+            _ripTop.enabled = top != null;
+            _ripBody.sprite = body ?? PackSprite(packId);
+            _ripBody.color = _ripBody.sprite != null ? Color.white : new Color(0.3f, 0.6f, 0.5f);
+            _rip.Begin();
         }
 
         void BuildPackCells(Player player)
@@ -494,7 +627,11 @@ namespace Game.Client.View
                 entry.Tag.color = selected ? PackSelectedColor : PriceTextLockedColor;
             }
 
-            _packFlipAllButton.gameObject.SetActive(anyFaceDown);
+            // Sealed: only the Rip button. Ripped: flip / add / skip.
+            _ripButton.gameObject.SetActive(!_packRipped);
+            _packAddButton.gameObject.SetActive(_packRipped);
+            _packSkipButton.gameObject.SetActive(_packRipped);
+            _packFlipAllButton.gameObject.SetActive(_packRipped && anyFaceDown);
             _packAddLabel.text = _packSelected.Count == 0 ? "Add Selected" : $"Add {_packSelected.Count} to Deck";
             _packAddButton.interactable = _packSelected.Count > 0;
         }

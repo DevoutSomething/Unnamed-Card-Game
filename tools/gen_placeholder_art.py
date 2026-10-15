@@ -10,9 +10,10 @@ real PNG over the generated file and re-running Import All.
 
 Guys get the stick figure; spells get a glowing orb on a violet sky. Only
 missing files are written — plus a spell still showing the guys' untouched
-stick figure (or vice versa) is swapped to the right placeholder — so real art
-(e.g. Giant Ape) is never overwritten. Pass --force to regenerate every
-placeholder anyway (that DOES overwrite real art).
+stick figure (or vice versa) is swapped to the right placeholder. Real card art
+(e.g. Giant Ape) is NEVER overwritten, even with --force: only images this
+script recognises as its own placeholders are ever replaced. --force
+regenerates those placeholders (and the UI art) anyway.
 
 Usage:  py tools/gen_placeholder_art.py [--force]
 """
@@ -226,6 +227,37 @@ def pack_art(top, bottom, emblem, sparkles) -> Canvas:
 
 FX_DIR = ROOT / "Assets" / "Resources" / "UI" / "fx"
 
+# Where the rip tears the pack (px from the top of the 440px-tall pack art):
+# just under the top crimp. Keep in step with PackRipFx.TearFromTop.
+PACK_TEAR_Y = 60
+
+
+def tear_line(x: int) -> float:
+    """The jagged tear: a couple of waves plus per-pixel jitter, deterministic."""
+    jitter = (((x // 3) * 7919) % 13) / 13.0 - 0.5     # small steps every 3px, not per-pixel fuzz
+    return PACK_TEAR_Y + 3.2 * math.sin(x * 0.21) + 2.0 * math.sin(x * 0.67 + 1.3) + 1.2 * jitter
+
+
+def split_pack(art: Canvas):
+    """Splits a pack along the jagged tear line into (top, body) — two full-size
+    canvases that line up exactly when overlaid — with a bright torn-foil edge
+    on both sides of the tear."""
+    top = Canvas(art.w, art.h, fill=(0, 0, 0, 0))
+    body = Canvas(art.w, art.h, fill=(0, 0, 0, 0))
+    for x in range(art.w):
+        ty = tear_line(x)
+        for y in range(art.h):
+            i = (y * art.w + x) * 4
+            r, g, b, a = art.px[i:i + 4]
+            if a == 0:
+                continue
+            dist = abs(y + 0.5 - ty)
+            if dist < 2.5:   # torn foil catches the light: lighten towards white
+                k = 0.75 * (1 - dist / 2.5)
+                r, g, b = (int(v + (255 - v) * k) for v in (r, g, b))
+            (top if y + 0.5 < ty else body).set(x, y, (r, g, b, a))
+    return top, body
+
 
 def card_back() -> Canvas:
     """Face-down pack card: deep navy, gold frame, diamond lattice, star seal."""
@@ -360,6 +392,18 @@ def border_frame(color, width=480, height=672, edge=26) -> Canvas:
     return c
 
 
+import hashlib
+
+# Stick figures written by an older run of this script (different zlib build,
+# so different bytes for the same picture) — still placeholders, safe to replace.
+LEGACY_PLACEHOLDER_MD5 = {"5d380f083208c144617f5b35baf993ba"}
+
+
+def is_placeholder(data: bytes, *current: bytes) -> bool:
+    """True only for art this script generated — anything else is real art."""
+    return data in current or hashlib.md5(data).hexdigest() in LEGACY_PLACEHOLDER_MD5
+
+
 def main() -> None:
     force = "--force" in sys.argv[1:]
     guy = stick_figure_art()
@@ -372,10 +416,15 @@ def main() -> None:
         want = spell_png if card.get("type") == "spell" else guy_png
         other = guy_png if want is spell_png else spell_png
         out = ART_DIR / f"{card['cardId']}__base.png"
-        # Real art is never touched; only a missing file, or the OTHER type's
-        # untouched placeholder (e.g. a spell still showing the stick figure).
-        if out.exists() and not force and out.read_bytes() != other:
-            continue
+        if out.exists():
+            existing = out.read_bytes()
+            # Real art is NEVER touched — not even with --force. Only a file this
+            # script recognises as one of its own placeholders can be replaced.
+            if not is_placeholder(existing, guy_png, spell_png):
+                continue
+            # Without --force, only fix a card showing the OTHER type's placeholder.
+            if not force and existing != other:
+                continue
         if out.exists() and out.read_bytes() == want:
             continue
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -399,12 +448,17 @@ def main() -> None:
     made = 0
     for pack_id, theme in PACK_THEMES.items():
         out = PACK_DIR / f"pack_{pack_id}.png"
-        if out.exists() and not force:
+        top_out = PACK_DIR / f"pack_{pack_id}_top.png"
+        body_out = PACK_DIR / f"pack_{pack_id}_body.png"
+        if out.exists() and top_out.exists() and body_out.exists() and not force:
             continue
         art = pack_art(*theme)
         write_png(out, art.w, art.h, art.px)
+        top, body = split_pack(art)   # the two halves the rip animation tears apart
+        write_png(top_out, top.w, top.h, top.px)
+        write_png(body_out, body.w, body.h, body.px)
         made += 1
-    print(f"wrote {made} pack PNG(s) to {PACK_DIR}")
+    print(f"wrote {made} pack(s) (+ torn halves) to {PACK_DIR}")
 
     made = 0
     for name, make in (("card_back", card_back), ("glow", glow), ("rays", rays),
