@@ -27,7 +27,7 @@ namespace Game.Net
         /// <summary>Bump whenever the wire format or a rule changes in a way an
         /// older build couldn't follow (new command/event/state the guest must
         /// understand). Content changes are caught by the hash on their own.</summary>
-        public const int Version = 8;   // 3: hand choices + bulk; 4: put-on-bottom; 5: pack selection survives the shop timer; 6: tutor + life cost, neutral cards; 7: post-combat choice wait + 15 s choice timer; 8: CardAttackedEvent + spell id on SpellCastEvent (animations), choices before the block's draws
+        public const int Version = 9;   // 3: hand choices + bulk; 4: put-on-bottom; 5: pack selection survives the shop timer; 6: tutor + life cost, neutral cards; 7: post-combat choice wait + 15 s choice timer; 8: CardAttackedEvent + spell id on SpellCastEvent (animations), choices before the block's draws; 9: spells shuffle cards into the enemy deck (Overfill)
 
         public static string Fingerprint(IEnumerable<CardDefinition> cards)
         {
@@ -48,7 +48,8 @@ namespace Game.Net
                 if (c is SpellCardDefinition s)
                     sb.Append(",S").Append((int)s.Target).Append(',').Append(s.DamageAmount).Append(',').Append(s.HealAmount)
                       .Append(',').Append(s.BuffAttack).Append('/').Append(s.BuffHealth).Append(',').Append(s.DrawCount)
-                      .Append(',').Append(s.TutorCount).Append(',').Append(s.LifeCost).Append(',').Append(s.GrantAbilityId);
+                      .Append(',').Append(s.TutorCount).Append(',').Append(s.LifeCost).Append(',').Append(s.GrantAbilityId)
+                      .Append(',').Append(s.EnemyDeckCardId).Append('x').Append(s.EnemyDeckCardCount);
                 if (c.Archetypes != null) sb.Append(',').Append(string.Join("+", c.Archetypes));
                 if (c.Tags != null) sb.Append(',').Append(string.Join("+", c.Tags));
                 sb.Append(';');

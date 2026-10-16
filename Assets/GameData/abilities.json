@@ -290,6 +290,27 @@
       "target": "EnemyPlayer",
       "costPerX": 1.5,
       "flatCost": 0.25
+    },
+    {
+      "abilityId": "rubble",
+      "displayName": "Rubble",
+      "description": "When played, put {X} Clutter into empty slot(s) of your choice on the enemy's side.",
+      "trigger": "OnPlay",
+      "effect": "PlaceCardOnEnemyBoard",
+      "target": "EnemyPlayer",
+      "cardId": "clutter_01",
+      "costPerX": 1.0,
+      "flatCost": 0.5
+    },
+    {
+      "abilityId": "spite",
+      "displayName": "Spite",
+      "description": "Gets +{X} attack for each card in the enemy's hand.",
+      "trigger": "Passive",
+      "effect": "AttackPerEnemyHandCard",
+      "target": "Self",
+      "costPerX": 2.0,
+      "flatCost": 0.5
     }
   ]
 }

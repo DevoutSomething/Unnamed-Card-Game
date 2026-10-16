@@ -1,0 +1,22 @@
+{
+  "cardId": "clutter_beast_01",
+  "type": "guy",
+  "displayName": "Clutter Beast",
+  "energyCost": 5,
+  "goldCost": 100,
+  "description": "When played, shuffle 2 Clutter (2-cost 0/2) into the enemy player's deck.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 3,
+  "baseHealth": 5,
+  "abilities": [
+    {
+      "id": "clutter",
+      "x": 2
+    }
+  ],
+  "killRewardGold": 40
+}

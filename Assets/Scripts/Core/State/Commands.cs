@@ -82,6 +82,10 @@ public record ChooseHandCardCommand(int PlayerId, int CardInstanceId) : Command(
 /// from the player's deck to their hand, then the deck is shuffled.</summary>
 public record ChooseTutorCardCommand(int PlayerId, int CardInstanceId) : Command(PlayerId);
 
+/// <summary>Makes one owed enemy-board placement (Player.PendingEnemyPlacements, e.g.
+/// Rubble Master's Clutter): the card goes into that empty slot on the ENEMY's side.</summary>
+public record ChooseEnemySlotCommand(int PlayerId, int LaneIndex, int SlotIndex) : Command(PlayerId);
+
 /// <summary>Polled by every client while someone owes hand choices; a no-op until
 /// that player's HandChoiceDeadlineUtc has passed by the resolver's own clock, then
 /// it makes their remaining choices at random. No PlayerId (system command).</summary>

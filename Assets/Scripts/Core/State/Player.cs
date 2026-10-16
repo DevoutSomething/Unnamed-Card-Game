@@ -72,8 +72,14 @@ namespace Game.Core.State {
         // the deck is empty or the hand is full.
         public int PendingTutors;
 
+        // Cards this player has to put onto the ENEMY's side of the board, one card
+        // id per owed pick (Rubble Master's Clutter), each into an empty enemy slot
+        // they choose with ChooseEnemySlotCommand. Blocks acting like a tutor does;
+        // dropped if the enemy side has no empty slot left.
+        public List<string> PendingEnemyPlacements = new List<string>();
+
         /// <summary>Anything owed before this player may act again.</summary>
-        public bool HasPendingChoice => HasPendingHandChoice || PendingTutors > 0;
+        public bool HasPendingChoice => HasPendingHandChoice || PendingTutors > 0 || PendingEnemyPlacements.Count > 0;
 
         /// <summary>The choice the next ChooseHandCardCommand makes: "discard",
         /// "top", "bottom", or null when nothing is owed.</summary>

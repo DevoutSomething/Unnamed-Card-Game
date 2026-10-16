@@ -546,6 +546,15 @@ namespace Game.Client
             Redraw();
         }
 
+        /// <summary>An empty enemy slot clicked while an enemy-board placement is
+        /// owed (Rubble Master's Clutter).</summary>
+        public void ChooseEnemySlot(int laneIndex, int slotIndex)
+        {
+            if (_server.State.IsGameOver) return;
+            _server.Submit(new ChooseEnemySlotCommand(ActingPlayerId, laneIndex, slotIndex));
+            Redraw();
+        }
+
         /// <summary>A pack in the shop clicked: buy and open it for ShopViewerId.</summary>
         public void BuyPack(string packId)
         {

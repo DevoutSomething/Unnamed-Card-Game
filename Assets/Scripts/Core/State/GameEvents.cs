@@ -66,6 +66,12 @@ namespace Game.Core.Events
     /// <summary>A player now gets to search their deck (tutor picks outstanding).</summary>
     public record TutorRequiredEvent(int PlayerId, int Picks) : GameEvent;
     public record CardTutoredEvent(int PlayerId, int CardInstanceId) : GameEvent;
+    /// <summary>A player now has to put cards onto the enemy's board (Rubble Master).</summary>
+    public record EnemyPlacementRequiredEvent(int PlayerId, int Picks) : GameEvent;
+    /// <summary>A fresh card put straight onto a player's board by their ENEMY
+    /// (Rubble Master's Clutter). PlayerId = the board's owner (who now controls it);
+    /// PlacedById = the player who put it there.</summary>
+    public record CardPlacedOnBoardEvent(int PlayerId, int CardInstanceId, int LaneIndex, int SlotIndex, int PlacedById) : GameEvent;
 
     /// <summary>A dev-tools action went through (see DevCommand); Text says what it did.</summary>
     public record DevActionEvent(string Text) : GameEvent;

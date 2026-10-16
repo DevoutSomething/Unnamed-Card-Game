@@ -3,32 +3,26 @@
     {
       "augmentId": "study_habit",
       "displayName": "Study Habit",
-      "description": "Whenever you draw for the round (after each combat), draw an extra card.",
+      "description": "Draw an extra card each turn.",
       "rarity": "Rare",
       "tags": [],
-      "abilities": [
-        { "id": "turndraw", "x": 1 }
-      ]
+      "abilities": [{ "id": "turndraw", "x": 1 }]
     },
     {
       "augmentId": "dividends",
       "displayName": "Dividends",
-      "description": "Gain 30 gold at the start of each of your turns.",
+      "description": "At the start of each turn gain 30 gold",
       "rarity": "Rare",
       "tags": [],
-      "abilities": [
-        { "id": "goldgen", "x": 30 }
-      ]
+      "abilities": [{ "id": "goldgen", "x": 30 }]
     },
     {
       "augmentId": "overcharge",
       "displayName": "Overcharge",
-      "description": "Permanently gain +1 maximum energy.",
+      "description": "Gain +1 maximum energy.",
       "rarity": "Epic",
       "tags": [],
-      "abilities": [
-        { "id": "energyboost", "x": 1 }
-      ]
+      "abilities": [{ "id": "energyboost", "x": 1 }]
     },
     {
       "augmentId": "drill_sergeant",
@@ -36,9 +30,7 @@
       "description": "Your guys permanently get +1/+1.",
       "rarity": "Epic",
       "tags": [],
-      "abilities": [
-        { "id": "armyboost", "x": 1 }
-      ]
+      "abilities": [{ "id": "armyboost", "x": 1 }]
     }
   ]
 }

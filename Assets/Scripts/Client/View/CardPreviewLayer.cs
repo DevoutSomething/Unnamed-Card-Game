@@ -280,6 +280,9 @@ namespace Game.Client.View
             if (def is SpellCardDefinition spell && spell.GrantsAbility)
                 rows.Add(AbilityRow(spell.GrantAbilityId, spell.GrantAbilityX, granted: true));
 
+            if (def is SpellCardDefinition junkSpell && junkSpell.AddsToEnemyDeck)
+                rows.Add(EnemyDeckRow(junkSpell));
+
             if (def != null && def.Conjures)
                 rows.Add(ConjureRow(def.Conjure));
 
@@ -313,9 +316,41 @@ namespace Game.Client.View
                   .Append(x).Append("× ").Append(created != null ? Summarize(created) : ability.CardId)
                   .Append(", shuffled into ").Append(where).Append('.');
             }
+            else if (ability.Effect == AbilityEffect.PlaceCardOnEnemyBoard)
+            {
+                var created = _db?.Get(ability.CardId);
+                row.CreatesCard = created;
+                sb.Append("\n<color=#").Append(DimHex).Append(">Creates: </color>")
+                  .Append(x).Append("× ").Append(created != null ? Summarize(created) : ability.CardId)
+                  .Append(", put into an empty slot of your choice on the enemy's side. It fights for them.");
+            }
 
             row.Detail = sb.ToString();
             return row;
+        }
+
+        /// <summary>A spell that shuffles cards into the enemy's deck (Overfill):
+        /// same picture-the-created-card treatment as the Clutter ability row.</summary>
+        EffectRow EnemyDeckRow(SpellCardDefinition spell)
+        {
+            var created = _db?.Get(spell.EnemyDeckCardId);
+            string name = created != null ? created.DisplayName : spell.EnemyDeckCardId;
+            int x = spell.EnemyDeckCardCount;
+
+            var sb = new StringBuilder();
+            sb.Append("<size=24><b><color=#").Append(KeywordHex).Append('>').Append(name)
+              .Append("</color></b></size>\n");
+            sb.Append("Shuffles ").Append(x).Append(' ').Append(name).Append(" into the enemy's deck.\n\n");
+            sb.Append("<color=#").Append(DimHex).Append(">Creates: </color>")
+              .Append(x).Append("× ").Append(created != null ? Summarize(created) : spell.EnemyDeckCardId)
+              .Append(", shuffled into the enemy's deck.");
+
+            return new EffectRow
+            {
+                Label = $"<b><color=#{KeywordHex}>{name}</color></b> — shuffle {x} into the enemy's deck",
+                Detail = sb.ToString(),
+                CreatesCard = created,
+            };
         }
 
         static EffectRow ConjureRow(ConjureSpec spec)

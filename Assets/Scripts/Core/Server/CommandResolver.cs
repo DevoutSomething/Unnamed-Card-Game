@@ -74,6 +74,7 @@ namespace Game.Core.Server
                 case DevCommand dev:                HandleDev(state, dev, events);                 break;
                 case ChooseHandCardCommand ch:      HandleChooseHandCard(state, ch, events);       break;
                 case ChooseTutorCardCommand ct:     HandleChooseTutorCard(state, ct, events);      break;
+                case ChooseEnemySlotCommand ce:     HandleChooseEnemySlot(state, ce, events);      break;
                 case ForceEndHandChoicesCommand:    HandleForceEndHandChoices(state, events);      break;
                 case SelectAugmentCommand sa:       HandleSelectAugment(state, sa, events);        break;
                 case ForceEndAugmentCommand fa:     HandleForceEndAugment(state, fa, events);      break;
@@ -143,26 +144,53 @@ namespace Game.Core.Server
 
         /// <summary>
         /// Runs after every command, so "always true" rules stay true whatever
-        /// changed: bulk-style +X/+X per enemy deck card is brought in line with
-        /// the enemy deck's current size (up or down — losing bonus follows the
-        /// aura rule, it never kills), and owed hand choices are trimmed to what
-        /// the hand can actually pay.
         /// </summary>
         private static void ApplyContinuousEffects(GameState state, List<GameEvent> events)
         {
             foreach (var player in state.Players)
             {
-                int enemyDeck = state.Players[1 - player.Id].Deck.Count;
+                var enemy = state.Players[1 - player.Id];
+                int enemyDeck = enemy.Deck.Count;
+                int enemyHand = enemy.cardsInHand.Count;
                 foreach (var lane in state.Lanes)
                     foreach (var card in lane.SublaneOf(player.Id).Cards)
-                        if (card.CurrentHealth > 0) SyncDeckSizeBonus(card, enemyDeck, events);
+                        if (card.CurrentHealth > 0)
+                        {
+                            SyncDeckSizeBonus(card, enemyDeck, events);
+                            SyncHandSizeBonus(card, enemyHand, events);
+                        }
                 foreach (var card in player.cardsInHand)
+                {
                     SyncDeckSizeBonus(card, enemyDeck, events);
+                    SyncHandSizeBonus(card, enemyHand, events);
+                }
 
                 MutationHelper.TrimHandChoices(player);
                 // Nothing to search, or nowhere to put it: the tutor fizzles.
                 if (player.Deck.Count == 0 || player.cardsInHand.Count >= MaxHandSize) player.PendingTutors = 0;
+                // The enemy's side is full: nowhere left to drop the rubble.
+                if (player.PendingEnemyPlacements.Count > 0 && !HasEmptySlot(state, enemy.Id))
+                    player.PendingEnemyPlacements.Clear();
             }
+        }
+
+        /// <summary>Spite: +X attack per card in the enemy's hand. Attack only —
+        /// the health line never moves, so a shrinking hand can't kill it.</summary>
+        private static void SyncHandSizeBonus(CardInstance card, int enemyHand, List<GameEvent> events)
+        {
+            int per = AbilityRuntime.Sum(card, AbilityTrigger.Passive, AbilityEffect.AttackPerEnemyHandCard, AbilityTarget.Self);
+            int want = per * enemyHand;
+            int delta = want - card.HandSizeBonus;
+            if (delta > 0) MutationHelper.ApplyStatModifier(card, delta, 0, events);
+            else if (delta < 0) MutationHelper.RemoveStatModifier(card, -delta, 0, events);
+            card.HandSizeBonus = want;
+        }
+
+        private static bool HasEmptySlot(GameState state, int playerId)
+        {
+            foreach (var lane in state.Lanes)
+                if (lane.SublaneOf(playerId).HasEmptySlot) return true;
+            return false;
         }
 
         private static void SyncDeckSizeBonus(CardInstance card, int enemyDeck, List<GameEvent> events)
@@ -255,6 +283,68 @@ namespace Game.Core.Server
             events.Add(new CardTutoredEvent(player.Id, card.InstanceId));
         }
 
+        /// <summary>One owed enemy-board placement (Rubble Master): a fresh copy of
+        /// the owed card goes into the chosen EMPTY slot on the enemy's side. It
+        /// belongs to the enemy from then on — it fights (or just sits) for them.
+        /// It isn't "played", so no OnPlay abilities, lane effects or augment buffs.</summary>
+        private static void HandleChooseEnemySlot(GameState state, ChooseEnemySlotCommand cmd, List<GameEvent> events)
+        {
+            if (cmd.PlayerId < 0 || cmd.PlayerId >= state.Players.Length)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "no such player"));
+                return;
+            }
+            var player = state.Players[cmd.PlayerId];
+            if (player.PendingEnemyPlacements.Count == 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "you have nothing to place on the enemy's board"));
+                return;
+            }
+            if (cmd.LaneIndex < 0 || cmd.LaneIndex >= state.Lanes.Length)
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"lane {cmd.LaneIndex} is out of range"));
+                return;
+            }
+            var enemy = state.Players[1 - player.Id];
+            var side = state.Lanes[cmd.LaneIndex].SublaneOf(enemy.Id);
+            if (cmd.SlotIndex < 0 || side.ResolveSlot(cmd.SlotIndex) != cmd.SlotIndex)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "pick an empty slot on the enemy's side"));
+                return;
+            }
+
+            string cardId = player.PendingEnemyPlacements[0];
+            player.PendingEnemyPlacements.RemoveAt(0);
+            var def = FindDefinition(cardId);
+            if (def == null || !CardFactory.TryCreate(state, def, enemy.Id, out var placed, out _)) return;
+
+            side.Place(placed, cmd.SlotIndex);
+            events.Add(new CardPlacedOnBoardEvent(enemy.Id, placed.InstanceId, cmd.LaneIndex, cmd.SlotIndex, player.Id));
+        }
+
+        /// <summary>OnPlay PlaceCardOnEnemyBoard abilities (Rubble Master): the
+        /// player now owes X placements of the ability's CardId, made one at a time
+        /// with ChooseEnemySlotCommand. Nothing is owed if the enemy's side is full.</summary>
+        private static void QueueEnemyPlacements(
+            GameState state, Player player, CardInstance source, List<GameEvent> events)
+        {
+            if (source?.Abilities == null || !HasEmptySlot(state, 1 - player.Id)) return;
+
+            int before = player.PendingEnemyPlacements.Count;
+            foreach (var ability in source.Abilities)
+            {
+                if (ability == null || !AbilityRuntime.Database.TryGet(ability.Id, out var abilityDef)) continue;
+                if (abilityDef.Trigger != AbilityTrigger.OnPlay ||
+                    abilityDef.Effect != AbilityEffect.PlaceCardOnEnemyBoard ||
+                    FindDefinition(abilityDef.CardId) == null) continue;
+
+                for (int i = 0; i < ability.X; i++)
+                    player.PendingEnemyPlacements.Add(abilityDef.CardId);
+            }
+            if (player.PendingEnemyPlacements.Count > before)
+                events.Add(new EnemyPlacementRequiredEvent(player.Id, player.PendingEnemyPlacements.Count));
+        }
+
         /// <summary>Rejects a turn action while the player still owes a choice.</summary>
         private static bool RejectIfChoiceOwed(Player player, Command cmd, List<GameEvent> events)
         {
@@ -264,7 +354,8 @@ namespace Game.Core.Server
                 "discard" => "choose a card from your hand to discard first",
                 "top" => "choose a card from your hand to put on top of your deck first",
                 "bottom" => "choose a card from your hand to put on the bottom of your deck first",
-                _ => "choose a card from your deck first",
+                _ when player.PendingTutors > 0 => "choose a card from your deck first",
+                _ => "choose an empty slot on the enemy's side first",
             }));
             return true;
         }
@@ -620,6 +711,9 @@ namespace Game.Core.Server
 
             AddCardsToEnemyDeck(state, player, card, events);
 
+            // "When played, put a Clutter on the enemy's side" — the player picks the slot next.
+            QueueEnemyPlacements(state, player, card, events);
+
             // "When played, the enemy discards / puts back X cards of their choice."
             MutationHelper.QueueHandChoices(state, card, AbilityTrigger.OnPlay, events);
 
@@ -696,6 +790,12 @@ namespace Game.Core.Server
             if (def.GrantsAbility && targetCard != null)
             {
                 MutationHelper.GrantAbility(targetCard, def.GrantAbilityId, def.GrantAbilityX, events);
+            }
+
+            // Overfill: junk shuffled into the enemy's deck, like a Clutter guy.
+            if (def.AddsToEnemyDeck)
+            {
+                ShuffleIntoDeck(state, state.Players[1 - player.Id], def.EnemyDeckCardId, def.EnemyDeckCardCount, events);
             }
 
             for (int i = 0; i < def.DrawCount; i++)
@@ -2162,15 +2262,27 @@ namespace Game.Core.Server
                     abilityDef.Effect != AbilityEffect.AddCardToDeck ||
                     abilityDef.Target != AbilityTarget.EnemyPlayer) continue;
 
-                var cardDef = FindDefinition(abilityDef.CardId);
-                if (cardDef == null) continue;
+                ShuffleIntoDeck(state, opponent, abilityDef.CardId, ability.X, events);
+            }
+        }
 
-                for (int i = 0; i < ability.X; i++)
-                {
-                    if (!CardFactory.TryCreate(state, cardDef, opponent.Id, out var added, out _)) continue;
-                    opponent.Deck.Insert(state.Rng.Next(opponent.Deck.Count + 1), added);
-                    events.Add(new CardAddedToDeckEvent(opponent.Id, added.InstanceId, added.DefinitionId));
-                }
+        /// <summary>
+        /// Shuffles <paramref name="count"/> fresh copies of <paramref name="cardId"/>
+        /// into <paramref name="owner"/>'s deck, each at a random position. The
+        /// copies belong to that player — they draw and play them. Shared by the
+        /// guys' Clutter ability and spells like Overfill. An unknown id adds nothing.
+        /// </summary>
+        private static void ShuffleIntoDeck(
+            GameState state, Player owner, string cardId, int count, List<GameEvent> events)
+        {
+            var cardDef = FindDefinition(cardId);
+            if (cardDef == null) return;
+
+            for (int i = 0; i < count; i++)
+            {
+                if (!CardFactory.TryCreate(state, cardDef, owner.Id, out var added, out _)) continue;
+                owner.Deck.Insert(state.Rng.Next(owner.Deck.Count + 1), added);
+                events.Add(new CardAddedToDeckEvent(owner.Id, added.InstanceId, added.DefinitionId));
             }
         }
 

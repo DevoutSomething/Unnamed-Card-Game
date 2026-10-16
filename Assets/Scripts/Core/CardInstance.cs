@@ -28,6 +28,9 @@ namespace Game.Core.State {
         // The +X/+X a StatsPerEnemyDeckCard ability (bulk) is currently giving this
         // copy, so it can be adjusted up or down as the enemy deck changes size.
         public int DeckSizeBonus;
+        // Same idea for AttackPerEnemyHandCard (spite): the attack it's giving now,
+        // tracked so it follows the enemy's hand size up and down.
+        public int HandSizeBonus;
         public bool LastDamageWasCombatDamage;
 
         public int LastDamagerCardId = -1; // instance ID of the card that last damaged this card, or -1 if it was damaged by a non-card source (e.g. burn damage)

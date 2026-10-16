@@ -45,6 +45,8 @@ namespace Game.Core.Abilities
         ForceBottomDeck, // the target player must choose X cards from hand to put on the bottom of their deck (trash_bottom)
         ForceDiscard,   // the target player must choose X cards from hand to discard (discard)
         StatsPerEnemyDeckCard, // +X/+X for every card in the enemy's deck, kept in step as it changes (bulk)
+        PlaceCardOnEnemyBoard, // the owner puts X fresh copies of CardId into empty slots of their choice on the enemy's side (rubble)
+        AttackPerEnemyHandCard, // +X attack for every card in the enemy's hand, kept in step as it changes (spite)
     }
 
     /// <summary>Who an ability affects.</summary>
@@ -77,7 +79,7 @@ namespace Game.Core.Abilities
         public AbilityEffect Effect;
         public AbilityTarget Target;
         public string StatusId;              // only for Effect == ApplyStatus
-        public string CardId;                // only for Effect == AddCardToDeck
+        public string CardId;                // only for Effect == AddCardToDeck / PlaceCardOnEnemyBoard
 
         public string Describe(int x) =>
             string.IsNullOrEmpty(DescriptionTemplate) ? DisplayName

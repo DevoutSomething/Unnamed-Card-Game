@@ -118,6 +118,7 @@ namespace Game.Client.View
                     case CardPutOnBottomOfDeckEvent _:
                     case CardDiscardedEvent _:
                     case CardAddedToDeckEvent _:
+                    case CardPlacedOnBoardEvent _:
                         return true;
                     case GoldGainedEvent g when g.SourceCardId >= 0:   // goldgen / goldsteal
                         return true;
@@ -586,6 +587,7 @@ namespace Game.Client.View
                     case CardConjuredEvent c: if (c.PlayerId == viewer) Hide(c.CardInstanceId); else opponentDraws++; break;
                     case CardTutoredEvent t: if (t.PlayerId == viewer) Hide(t.CardInstanceId); else opponentDraws++; break;
                     case CardPlayedEvent p: Hide(p.CardInstanceId); break;
+                    case CardPlacedOnBoardEvent pl: Hide(pl.CardInstanceId); break;
                 }
             }
             // The opponent's newest cards are the right-most backs.
@@ -635,6 +637,16 @@ namespace Game.Client.View
 
                     case CardAddedToDeckEvent a:
                         yield return ShuffledIn(a.PlayerId);
+                        break;
+
+                    case CardPlacedOnBoardEvent pl:
+                        // Rubble Master's Clutter: dropped onto the slot from mid-board.
+                        if (hidden.TryGetValue(pl.CardInstanceId, out var placed))
+                        {
+                            hidden.Remove(pl.CardInstanceId);
+                            yield return FlyIn(placed.group, placed.alpha, _board.ScreenPoint(new Vector2(0.5f, 0.5f)),
+                                               OpponentPlayFlyTime, 0.5f);
+                        }
                         break;
                 }
             }

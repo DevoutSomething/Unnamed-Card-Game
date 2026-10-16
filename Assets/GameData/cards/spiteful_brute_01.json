@@ -1,0 +1,22 @@
+{
+  "cardId": "spiteful_brute_01",
+  "type": "guy",
+  "displayName": "Spiteful Brute",
+  "energyCost": 4,
+  "goldCost": 60,
+  "description": "Has +1 attack for each card in the enemy's hand.",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 0,
+  "baseHealth": 3,
+  "abilities": [
+    {
+      "id": "spite",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 40
+}

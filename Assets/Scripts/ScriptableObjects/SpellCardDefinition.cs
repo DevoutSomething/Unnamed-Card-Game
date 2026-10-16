@@ -41,6 +41,12 @@ namespace Game.Cards {
         [Tooltip("Health the caster loses when casting (a payment, not damage — like Blood Price).")]
         public int LifeCost;
 
+        [Header("Enemy deck — shuffle cards into the opponent's deck (Overfill)")]
+        [Tooltip("Card id shuffled into the enemy's deck (e.g. 'clutter_01'). Blank = none.")]
+        public string EnemyDeckCardId;
+        [Tooltip("How many copies of EnemyDeckCardId are shuffled in. 0 = none.")]
+        public int EnemyDeckCardCount;
+
         [Header("Grant — gives the target guy a keyword ability")]
         [Tooltip("Ability id to grant to the target guy (e.g. 'lifesteal', 'overkill'). " +
                  "Blank = grant nothing. The target must be a guy, not a hero.")]
@@ -52,5 +58,9 @@ namespace Game.Cards {
 
         /// <summary>True if this spell grants a keyword to its target.</summary>
         public bool GrantsAbility => !string.IsNullOrWhiteSpace(GrantAbilityId);
+
+        /// <summary>True if this spell shuffles cards into the enemy's deck —
+        /// the spell-side twin of the guys' Clutter ability.</summary>
+        public bool AddsToEnemyDeck => EnemyDeckCardCount > 0 && !string.IsNullOrWhiteSpace(EnemyDeckCardId);
     }
 }

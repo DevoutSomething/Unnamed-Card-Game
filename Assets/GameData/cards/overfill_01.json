@@ -1,0 +1,17 @@
+{
+  "cardId": "overfill_01",
+  "type": "spell",
+  "displayName": "Overfill",
+  "energyCost": 2,
+  "goldCost": 35,
+  "description": "Shuffle a Clutter (2-cost 0/2) into the enemy player's deck. Draw a card.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "None",
+  "drawCount": 1,
+  "enemyDeckCardId": "clutter_01",
+  "enemyDeckCardCount": 1
+}

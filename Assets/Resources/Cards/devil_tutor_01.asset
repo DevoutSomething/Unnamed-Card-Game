@@ -44,5 +44,7 @@ MonoBehaviour:
   DrawCount: 0
   TutorCount: 1
   LifeCost: 2
+  EnemyDeckCardId: 
+  EnemyDeckCardCount: 0
   GrantAbilityId: 
   GrantAbilityX: 1

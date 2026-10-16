@@ -174,7 +174,17 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. `NetProtocol.Version` is **8**.
+  goldgen/goldsteal paid it. `NetProtocol.Version` is **9**.
+- **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
+  `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
+  `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).
+- **Enemy-board placement** (`rubble`, effect `PlaceCardOnEnemyBoard`, `cardId`): on play the
+  caster owes `Player.PendingEnemyPlacements` (one card id each), clicks an empty ENEMY slot
+  (`ChooseEnemySlotCommand`; far-row gold pickers in `BoardView.RedrawEnemyPlacement`). The card
+  belongs to the enemy, isn't "played" (no OnPlay/lane/augment buffs), emits `CardPlacedOnBoardEvent`.
+  Blocks acting like a tutor (no timer); dropped if the enemy side is full. Card: `rubble_master_01`.
+- **Spite** (`AttackPerEnemyHandCard`): +X attack per enemy hand card, a continuous effect like
+  bulk (`CardInstance.HandSizeBonus`, attack only). Card: `spiteful_brute_01` (placeholder name).
 - **Augment triggers**: `DrawStep` (new `AbilityTrigger`) = the regular post-combat draw in
   `StartNewEnergyBlock`. Study Habit (`turndraw`) uses it: +1 card only when you'd normally
   draw — not every turn. StartOfTurn still drives goldgen-style augments.

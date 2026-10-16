@@ -107,6 +107,8 @@ namespace Game.Cards.EditorTools {
             public int drawCount;
             public int tutorCount;
             public int lifeCost;
+            public string enemyDeckCardId = "";
+            public int enemyDeckCardCount;
             public string grantAbilityId = "";
             public int grantAbilityX = 1;
         }
@@ -278,6 +280,8 @@ namespace Game.Cards.EditorTools {
                 spell.DrawCount = dto.drawCount;
                 spell.TutorCount = dto.tutorCount;
                 spell.LifeCost = dto.lifeCost;
+                spell.EnemyDeckCardId = dto.enemyDeckCardId;
+                spell.EnemyDeckCardCount = dto.enemyDeckCardCount;
                 spell.GrantAbilityId = dto.grantAbilityId;
                 spell.GrantAbilityX = dto.grantAbilityX;
             }
@@ -417,6 +421,8 @@ namespace Game.Cards.EditorTools {
                     dto.drawCount = spell.DrawCount;
                     dto.tutorCount = spell.TutorCount;
                     dto.lifeCost = spell.LifeCost;
+                    dto.enemyDeckCardId = spell.EnemyDeckCardId;
+                    dto.enemyDeckCardCount = spell.EnemyDeckCardCount;
                     dto.grantAbilityId = spell.GrantAbilityId;
                     dto.grantAbilityX = spell.GrantAbilityX;
                 }

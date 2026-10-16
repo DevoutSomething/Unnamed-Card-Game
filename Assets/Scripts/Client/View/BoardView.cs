@@ -232,6 +232,10 @@ namespace Game.Client.View
         GameObject _augmentBox;
         RectTransform _augmentContent;
         string _augmentListKey;   // what's listed now, so the box only rebuilds when it changes
+        // Rubble Master: click catchers over the enemy's (far-row) slots, [lane, slot].
+        GameObject[,] _enemySlotPickers;
+        bool _enemyPlacementShown;
+
         bool _overAugmentChip, _overAugmentBox;
         float _augmentHoverLostAt = -1f;
 
@@ -249,6 +253,7 @@ namespace Game.Client.View
             _cardHolders = new RectTransform[laneCount, 2, slotsPerSide];
             _dropPreviewOverlays = new Image[laneCount, 2, slotsPerSide];
             _targetHighlights = new GameObject[laneCount, 2, slotsPerSide];
+            _enemySlotPickers = new GameObject[laneCount, slotsPerSide];
             _laneBanners = new Image[laneCount];
             _laneNameLabels = new Text[laneCount];
             _laneDescLabels = new Text[laneCount];
@@ -419,9 +424,12 @@ namespace Game.Client.View
                 // Far row (top of screen, opponent's side once Redraw assigns
                 // it): back slot first so its front slot faces the middle.
                 for (int slot = slotsPerSide - 1; slot >= 0; slot--)
+                {
                     _slotContainers[lane, 1, slot] = AddSlot(colRect, $"Far_Slot{slot}", slotW, slotH, lane, slot,
                         out _cardHolders[lane, 1, slot], out _dropPreviewOverlays[lane, 1, slot],
                         out _targetHighlights[lane, 1, slot]);
+                    _enemySlotPickers[lane, slot] = AddEnemySlotPicker(_slotContainers[lane, 1, slot], lane, slot);
+                }
 
                 AddLaneBanner(colRect, colW - 14f, LaneBannerH, lane);
 
@@ -523,6 +531,21 @@ namespace Game.Client.View
             return slot;
         }
 
+        /// <summary>A click catcher over one far-row (enemy) slot, live only while
+        /// the viewer owes an enemy-board placement (Rubble Master) and the slot is
+        /// empty — see RedrawEnemyPlacement. A soft gold fill so the legal slots glow.</summary>
+        GameObject AddEnemySlotPicker(RectTransform slot, int laneIndex, int slotIndex)
+        {
+            var rect = AddRect(slot, "EnemySlotPicker", Vector2.zero, Vector2.one);
+            var image = rect.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(image, new Color(AccentGold.r, AccentGold.g, AccentGold.b, 0.22f), 1.6f);
+            image.raycastTarget = true;
+            rect.gameObject.AddComponent<Button>().onClick.AddListener(
+                () => _controller.ChooseEnemySlot(laneIndex, slotIndex));
+            rect.gameObject.SetActive(false);
+            return rect.gameObject;
+        }
+
         void BuildHandStrip(Transform canvas)
         {
             float h = CardH * HandScale + 16;
@@ -619,8 +642,24 @@ namespace Game.Client.View
         {
             string kind = player.NextHandChoice;
             bool on = kind != null;
+            // Placing rubble on the enemy's side: the plate, but no dim — the board
+            // IS where the choice is made.
+            bool placing = !on && player.PendingEnemyPlacements.Count > 0;
             _choiceDim.SetActive(on);
-            _choicePlate.SetActive(on);
+            _choicePlate.SetActive(on || placing);
+            if (placing)
+            {
+                int owed = player.PendingEnemyPlacements.Count;
+                string name = _db?.Get(player.PendingEnemyPlacements[0])?.DisplayName ?? "CARD";
+                _choiceColor = AccentGold;
+                _choiceTitle.text = $"PUT A {name.ToUpperInvariant()} ON THE ENEMY'S SIDE";
+                _choiceDetail.text = $"Click a glowing empty slot on the enemy's side — it fights for them from now on.  ({owed} to go)" +
+                                     "\n<color=#A0A8B8>You can't play cards or end your turn until you place it.</color>";
+                _choiceDetail.supportRichText = true;
+                _choiceTitle.color = _choiceColor;
+                SetOutlineColor(_choiceOutline, _choiceColor);
+                return;
+            }
             if (!on) return;
 
             int left = player.NextHandChoiceCount;
@@ -880,7 +919,8 @@ namespace Game.Client.View
                 "discard" => "  ·  CHOOSING A DISCARD...",
                 "top" => "  ·  CHOOSING A CARD FOR THEIR DECK TOP...",
                 "bottom" => "  ·  CHOOSING A CARD FOR THEIR DECK BOTTOM...",
-                _ => opponent.PendingTutors > 0 ? "  ·  SEARCHING THEIR DECK..." : "",
+                _ => opponent.PendingTutors > 0 ? "  ·  SEARCHING THEIR DECK..."
+                   : opponent.PendingEnemyPlacements.Count > 0 ? "  ·  PLACING RUBBLE ON YOUR SIDE..." : "",
             };
             _opponentHandCount.text = (n == 1 ? "1 CARD" : $"{n} CARDS") + choosing;
             _opponentHandCount.color = choosing.Length > 0 ? AccentGold : TextDim;
@@ -1057,9 +1097,39 @@ namespace Game.Client.View
         void RedrawOpponentStatus(Player opponent)
         {
             bool searching = opponent.PendingTutors > 0;
-            _opponentStatus.SetActive(searching);
+            bool placing = opponent.PendingEnemyPlacements.Count > 0;
+            _opponentStatus.SetActive(searching || placing);
             if (searching)
                 _opponentStatusLabel.text = $"OPPONENT (P{opponent.Id + 1}) IS SEARCHING THEIR DECK FOR A CARD...";
+            else if (placing)
+                _opponentStatusLabel.text = $"OPPONENT (P{opponent.Id + 1}) IS PUTTING A " +
+                    $"{(_db?.Get(opponent.PendingEnemyPlacements[0])?.DisplayName ?? "CARD").ToUpperInvariant()} ON YOUR SIDE...";
+        }
+
+        /// <summary>While the viewer owes an enemy-board placement (Rubble Master),
+        /// every EMPTY enemy slot glows gold and takes the click. Only touches the
+        /// far-row outlines when a placement is (or just was) owed, so it never
+        /// stomps on a spell drag's target outlines.</summary>
+        void RedrawEnemyPlacement(GameState state, int viewerPlayerId)
+        {
+            bool owed = state.Players[viewerPlayerId].PendingEnemyPlacements.Count > 0;
+            if (!owed && !_enemyPlacementShown) return;
+            _enemyPlacementShown = owed;
+
+            int enemyId = 1 - viewerPlayerId;
+            for (int lane = 0; lane < state.Lanes.Length && lane < _enemySlotPickers.GetLength(0); lane++)
+            {
+                var side = state.Lanes[lane].SublaneOf(enemyId);
+                for (int slot = 0; slot < side.Slots.Length && slot < _enemySlotPickers.GetLength(1); slot++)
+                {
+                    bool pickable = owed && side.Slots[slot] == null;
+                    _enemySlotPickers[lane, slot]?.SetActive(pickable);
+                    var highlight = _targetHighlights[lane, 1, slot];
+                    if (highlight == null) continue;
+                    highlight.SetActive(pickable);
+                    if (pickable) SetOutlineColor(highlight, AccentGold);
+                }
+            }
         }
 
         /// <summary>The augment chip + its hover box (hidden until hovered; see TickAmbient).</summary>
@@ -1261,6 +1331,7 @@ namespace Game.Client.View
                 RedrawSublane(state.Lanes[lane].SublaneOf(opponentId), lane, screenRow: 1, opponentTint);
             }
 
+            RedrawEnemyPlacement(state, viewerPlayerId);
             RedrawLaneBanners(state);
             RedrawHand(state, viewerPlayerId);
             RedrawTutorPicker(state.Players[viewerPlayerId]);

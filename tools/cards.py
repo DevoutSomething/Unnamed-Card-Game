@@ -302,6 +302,12 @@ def cmd_validate(_args):
             print(f"{path.name}: duplicate cardId '{cid}' (also in {seen[cid].name})")
             errors += 1
         seen[cid] = path
+    # Spells that shuffle a card into the enemy's deck (Overfill) must name a real card.
+    for path, card in cards.items():
+        ref = card.get("enemyDeckCardId")
+        if ref and ref not in seen:
+            print(f"{path.name}: enemyDeckCardId '{ref}' is not a card")
+            errors += 1
     if ART_DIR.exists():
         for png in ART_DIR.glob("*.png"):
             m = re.match(r"^([a-z0-9_]+)__([a-z0-9_]+)$", png.stem)
