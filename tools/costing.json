@@ -1,0 +1,86 @@
+{
+  "_readme": [
+    "Card costing dials. Read by tools/cost_check.py ONLY - no C# touches this,",
+    "so editing it needs no Import All and no NetProtocol bump.",
+    "",
+    "This is a GUIDE, not a rulebook. It says roughly what a card should be worth",
+    "so you can spot the ones that are way off. Expect to move these a lot.",
+    "",
+    "ONE FORMULA, used everywhere:",
+    "    value(n) = base + per*(n-1) + ramp*(n-1)*(n-2)/2",
+    "  base = cost at n=1 | per = what the first step up adds | ramp = how much",
+    "  BIGGER each later step is than the last.",
+    "  Example base10 per10 ramp5 -> 10, 20, 35, 55, 80.",
+    "",
+    "Because (n-1)(n-2)/2 is always a whole number, keeping every dial a multiple",
+    "of 5 keeps every cost and budget a multiple of 5 with no rounding.",
+    "",
+    "PER-ABILITY DIALS LIVE IN Assets/GameData/abilities.json as costBase /",
+    "costPerX / costRamp, next to the ability they price - so adding an ability",
+    "and forgetting to price it is impossible. Only the spell FIELDS below have",
+    "no ability definition to live in.",
+    "",
+    "The anchor is a 2-energy Common guy = 50 gold."
+  ],
+
+  "budget": {
+    "_comment": "value(energy+1) per card type, then x rarityMultiplier, snapped to 5. Guys escalate (a body keeps paying out every combat); spells are flat 10/energy (one shot).",
+    "guy":   { "base": 25, "per": 10, "ramp": 5 },
+    "spell": { "base": 15, "per": 10, "ramp": 0 }
+  },
+
+  "rarityMultiplier": {
+    "_comment": "Steep on purpose: legendaries are hard to get and should feel it. They are meant to spend the premium on EFFECTS, not a huge body - nothing here stops you printing a turn-one bomb.",
+    "Common": 1.0,
+    "Rare": 1.5,
+    "Epic": 2.0,
+    "Mythic": 2.5,
+    "Legendary": 3.0
+  },
+
+  "stats": {
+    "_comment": "Per-point costs stay flat; ALL the escalation lives in totalRamp, which only bites above totalFree. attack > health because combat is simultaneous - a dying guy still swings, so attack always pays out once while health is conditional.",
+    "attack": 10,
+    "health": 5,
+    "totalRamp": 5,
+    "totalFree": 5
+  },
+
+  "bountyPercent": {
+    "_comment": "Kill reward = budget * this / 100, snapped to 5. The percentage FALLS as rarity rises so a dead Legendary doesn't fund the comeback that beats you - but budget is x3, so the payout still climbs. Only paid on COMBAT kills (CombatResolver.AwardDeathRewards skips spell kills and lane hazards).",
+    "Common": 50,
+    "Rare": 40,
+    "Epic": 35,
+    "Mythic": 30,
+    "Legendary": 30
+  },
+
+  "fieldEffects": {
+    "_comment": "Card FIELDS that aren't abilities, so they have nowhere in abilities.json to live. Priced with the same three dials. 'conjure' sits on the shared CardDefinition base, so guys can carry it too.",
+    "damageAmount": { "base": 15, "per": 15, "ramp": 0,
+                      "note": "KNOWN GAP: spellTarget isn't priced, so an AnyCharacter spell (can go face) costs the same as AnyGuy." },
+    "healAmount":   { "base": 10, "per": 10, "ramp": 0,
+                      "note": "One-shot, unlike the recurring StartOfCombat lane heal." },
+    "buffAttack":   { "base": 10, "per": 10, "ramp": 0,
+                      "note": "Under the raw attack weight: the buff dies with its host and costs you a card." },
+    "buffHealth":   { "base": 5,  "per": 5,  "ramp": 0,
+                      "note": "Low base so a +X/+X spell isn't charged two full entry fees." },
+    "drawCount":    { "base": 15, "per": 15, "ramp": 0,
+                      "note": "Same price as the draw ability - both are one-shot on play." },
+    "tutorCount":   { "base": 35, "per": 30, "ramp": 0,
+                      "note": "ANY card out of a 10-card deck is close to 'play your best card on demand'." },
+    "conjure":      { "base": 20, "per": 20, "ramp": 5,
+                      "note": "Better than a draw: it doesn't deplete your deck. KNOWN GAP: conjure filters (costReduction, rarity, stat bonuses) aren't priced, so a heavily-buffed conjure reads cheap." },
+    "lifeCost":     { "base": 10, "per": 10, "ramp": 5,
+                      "note": "DRAWBACK - subtracted. Same idea as bloodprice." }
+  },
+
+  "drawbacks": {
+    "_comment": "Ability ids and field names whose cost is SUBTRACTED from the card rather than added. The dial IS the estimate of what the downside is worth - there is no separate refund rate or cap, so if a drawback is mispriced, change its dial.",
+    "ids": ["bloodprice", "lifeCost"]
+  },
+
+  "grantedAbilityNote": "A spell's grantAbilityId is priced with that ability's own dials, at face value.",
+
+  "defaultThreshold": 25
+}

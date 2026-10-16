@@ -140,17 +140,18 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
 ## Content pipeline (JSON is the source of truth)
 
 - Cards: `Assets/GameData/cards/<cardId>.json` (filename must equal `cardId`).
-  Abilities: `abilities.json` (trigger/effect/target; magnitude `x` per card).
+  Abilities: `abilities.json` (trigger/effect/target; magnitude `x` per card; plus
+  `costBase`/`costPerX`/`costRamp`, which **only** `tools/cost_check.py` reads).
   Heroes: `heroes.json` (exactly **2 archetypes** each — `HeroLoader` errors otherwise).
-  Also `augments.json`, `borders.json`, `costing.json` (balance weights).
+  Also `augments.json`, `borders.json`.
 - **Nothing is live until the user runs `Cards ▸ Pipeline ▸ Import All` in Unity**
   (bakes JSON → `Assets/Resources/Cards/*.asset`, copies abilities/heroes/augments into
   Resources). Always tell the user when a change needs it.
 - Import never deletes: removing/renaming a card JSON leaves an **orphan `.asset` that
   the game still loads** (this caused a "PLACEHOLDER" card to linger). Delete the old
   `.asset` + `.meta` when renaming.
-- `python tools/cards.py validate | cost-check | list | new | set` — run `validate` after
-  editing card JSON. Cost budget: `base + perEnergy*cost + rarityBonus`.
+- `python tools/cards.py validate | list | new | set | batch | rename` — run `validate`
+  after editing card JSON. Costing is a separate tool; see **Costing audit** below.
 - `python tools/gen_placeholder_art.py` — placeholder card art (guys: stick figure,
   spells: violet orb), borders, pack art + torn halves, UI fx sprites. Only writes missing
   files; `--force` regenerates **placeholders only** — it recognises its own output and
@@ -158,8 +159,65 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
   `giantape_01__base.png` is the only real art so far.
 - `python tools/fire_preview.py out.png [lean=… rise=…]` — numpy port of the fire shader.
 
+### Costing audit (`tools/cost_check.py`)
+**Advisory only** — it reports and filters, never edits a card, never blocks authoring,
+always exits 0, and is not wired into `validate`. Pure tooling: no C# reads its dials, so
+retuning needs no Import All and no `NetProtocol` bump. Covers guys **and** spells.
+
+**One formula, used for budget, stats and effects alike:**
+
+    value(n) = base + per*(n-1) + ramp*(n-1)*(n-2)/2
+
+`base` = cost at n=1, `per` = what the first step up adds, `ramp` = how much *bigger* each
+later step is than the last. So `base 10, per 10, ramp 5` gives 10, 20, 35, 55, 80. Because
+`(n-1)(n-2)/2` is always a whole number, **keeping every dial a multiple of 5 keeps every
+cost and budget a multiple of 5** with no rounding anywhere.
+
+    cost   = stats + effects - drawbacks
+    budget = value(energy+1) for the type, x RARITY_MULT, snapped to 5
+    stats  = attack*A + health*H + totalRamp*(T-free)*(T-free+1)/2   [T = A+H]
+
+Per-point stat costs are flat and **all** the escalation lives in the total surcharge, which
+only bites above `totalFree`. Attack is worth double health because combat is simultaneous —
+a dying guy still swings, so attack always pays out once while health is conditional.
+
+**Where the dials live — two files, each owning what it prices:**
+- `Assets/GameData/abilities.json` — `costBase`/`costPerX`/`costRamp` (+ optional `costNote`)
+  on each ability. They sit next to the ability so adding one and forgetting to price it is
+  impossible. `JsonUtility` ignores them, no C# reads them, and `NetProtocol.Fingerprint`
+  hashes only `AbilityId:Trigger+Effect+Target+StatusId+CardId` — so retuning a price can
+  never break a multiplayer handshake. **Never add a synthetic non-ability entry here**: the
+  loader would put it in `AbilityRuntime.Database` and *that* does change the fingerprint.
+- `tools/costing.json` — everything else: budget curve, rarity multipliers, stat dials,
+  bounty percentages, and the spell **fields** (`damageAmount`, `drawCount`, `conjure`, …)
+  that have no ability definition to live in.
+
+**Rarity is steep on purpose** — `1.0 / 1.5 / 2.0 / 2.5 / 3.0`. Legendaries are hard to get
+and should feel it; the intent is they spend the premium on *effects*, not a huge body.
+
+**Kill bounty** is a percentage of budget per rarity (`50/40/35/30/30`). The percentage falls
+as rarity rises so a dead Legendary doesn't fund the comeback that beats you, but budget is
+x3, so the payout still climbs. Only paid on **combat** kills.
+
+**These numbers are NOT fitted to the authored cards.** They anchor on a 2-energy Common guy
+= 50 gold and otherwise follow design intent. Currently **17 of 44 non-token cards sit within
+±25%**; the Common curve is tight (Knight, Battle Healer and Shieldbearer land exactly on
+budget) while nearly everything Rare-and-up reads *under*, because those cards were authored
+against a flat rarity assumption. A run that flags a lot of cards is the tool working.
+
+**Open questions, not bugs:** 7 of 8 three-energy cards read ≈−35%, which is either an
+E3 budget step one notch too steep or a genuinely weak E3 band — leave it until playtesting
+says which. `bulk` and `spite` are continuous effects priced by estimate and need a human
+look. Conjure *filters* and `spellTarget` aren't priced at all.
+
+    cost_check.py                            # everything
+    cost_check.py --over --threshold 40      # 40%+ overcosted only
+    cost_check.py --under --rarity Epic      # undercosted Epics
+    cost_check.py --type spell               # spells only
+    cost_check.py --explain giantape_01      # line-by-line math
+
 ### Recipes
-- **New card**: write JSON → `cards.py validate` + `cost-check` → art script → Import All.
+- **New card**: write JSON → `cards.py validate` + `cost_check.py` → art script → Import All.
 - **New ability effect**: add to `AbilityEffect` enum, wire it in `CommandResolver`
   (effects are hand-wired, e.g. `AddCardsToEnemyDeck`), add to `abilities.json`
   (optional `cardId` field for card-creating effects), describe it in
@@ -173,7 +231,7 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
   ints in `.asset` files. Inserting one shifts later values; renumber affected assets
   (borders' `RarityForDefault`, card `Rarity`, conjure filters). Lists of rarities live in
   CardPoolRoller, CommandResolver (`RaritiesLowToHigh`), PackDefinition, AugmentView,
-  ShopView.RarityColor, `cards.py`, `costing.json`, `borders.json`.
+  ShopView.RarityColor, `cards.py`, `tools/costing.json`, `borders.json`.
 
 ## Rules checkpoints (as of the latest work)
 

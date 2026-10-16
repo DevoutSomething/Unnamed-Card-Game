@@ -10,6 +10,9 @@ Examples:
     python tools/cards.py list --filter type=guy
     python tools/cards.py validate
     python tools/cards.py rename goblin_02 goblin_big_01
+
+Costing moved out: run `python tools/cost_check.py` for the power-budget
+audit. Its dials live in abilities.json (per ability) and tools/costing.json.
 """
 import argparse
 import json
@@ -21,7 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CARDS_DIR = ROOT / "Assets" / "GameData" / "cards"
 ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 ABILITIES_PATH = ROOT / "Assets" / "GameData" / "abilities.json"
-COSTING_PATH = ROOT / "Assets" / "GameData" / "costing.json"
 
 RARITIES = ["Common", "Rare", "Epic", "Mythic", "Legendary"]
 ARCHETYPES = ["Colorless", "Tank", "Bruiser", "Assassin", "Mage", "Healer"]
@@ -321,56 +323,6 @@ def cmd_validate(_args):
     sys.exit(1 if errors else 0)
 
 
-def cmd_cost_check(args):
-    """Power-budget check: card value (stats + abilities) vs. what its energy cost buys.
-
-    value  = attack*w_a + health*w_h + sum(flatCost + costPerX * x per ability)
-    budget = base + perEnergy * energyCost + rarityBonus[rarity]
-    Flags cards where |value - budget| > tolerance and suggests a cost.
-    Weights live in costing.json; per-ability values live in abilities.json.
-    """
-    defaults = {"statWeights": {"attack": 1.0, "health": 1.0},
-                "budget": {"base": 1.5, "perEnergy": 2.5},
-                "rarityBonus": {r: 0.0 for r in RARITIES},
-                "tolerancePoints": 1.0}
-    costing = defaults
-    if COSTING_PATH.exists():
-        with open(COSTING_PATH, encoding="utf-8") as f:
-            costing = {**defaults, **json.load(f)}
-    weights, budget = costing["statWeights"], costing["budget"]
-    rarity_bonus = costing["rarityBonus"]
-    tol = costing["tolerancePoints"]
-    ability_defs = load_ability_defs()
-
-    rows, flagged, skipped = [], 0, 0
-    for _, card in load_all().items():
-        if not matches(card, args.filter or []):
-            continue
-        if card.get("type") != "guy":
-            skipped += 1  # no formula for spells yet: value them by effect once spells do things
-            continue
-        value = (card.get("baseAttack", 0) * weights["attack"]
-                 + card.get("baseHealth", 0) * weights["health"])
-        for a in card.get("abilities", []):
-            adef = ability_defs.get(a.get("id"), {})
-            value += adef.get("flatCost", 0) + adef.get("costPerX", 0) * a.get("x", 1)
-        bonus = rarity_bonus.get(card.get("rarity", "Common"), 0.0)
-        target = budget["base"] + budget["perEnergy"] * card.get("energyCost", 0) + bonus
-        delta = value - target
-        suggested = max(0, round((value - budget["base"] - bonus) / budget["perEnergy"]))
-        verdict = "ok" if abs(delta) <= tol else ("OVERTUNED" if delta > 0 else "UNDERTUNED")
-        if verdict != "ok":
-            flagged += 1
-        rows.append((card["cardId"], card.get("energyCost", 0), value, target, delta, suggested, verdict))
-
-    fmt = "{:<16} {:>4} {:>6} {:>7} {:>6} {:>9}  {}"
-    print(fmt.format("cardId", "cost", "value", "budget", "delta", "suggested", "verdict"))
-    for cid, cost, value, target, delta, suggested, verdict in sorted(rows, key=lambda r: -abs(r[4])):
-        print(fmt.format(cid, cost, f"{value:.2f}", f"{target:.2f}", f"{delta:+.2f}", suggested, verdict))
-    print(f"{len(rows)} guy(s) checked, {flagged} flagged, {skipped} spell(s) skipped "
-          f"(tolerance +/-{tol}, weights from {COSTING_PATH.name})")
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -406,10 +358,6 @@ def main():
 
     v = sub.add_parser("validate", help="check every card + art filenames")
     v.set_defaults(fn=cmd_validate)
-
-    c = sub.add_parser("cost-check", help="power-budget audit: stats+abilities vs energy cost")
-    c.add_argument("--filter", nargs="*")
-    c.set_defaults(fn=cmd_cost_check)
 
     r = sub.add_parser("rename", help="rename a cardId (json + art files)")
     r.add_argument("old")
