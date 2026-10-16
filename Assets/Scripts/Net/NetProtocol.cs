@@ -4,6 +4,7 @@ using System.Text;
 using Game.Cards;
 using Game.Core.Abilities;
 using Game.Core.Heroes;
+using Game.Core.Server;
 
 namespace Game.Net
 {
@@ -19,15 +20,15 @@ namespace Game.Net
     ///
     /// The fingerprint hashes <see cref="Version"/> plus every card's id, type,
     /// cost, gold cost, stats, rarity, archetypes, tags and abilities, every
-    /// ability's rules, and every hero's archetypes — anything that, if it
-    /// differed, would make the two screens disagree.
+    /// ability's rules, every hero's archetypes and every augment's rarity and
+    /// abilities — anything that, if it differed, would make the two screens disagree.
     /// </summary>
     public static class NetProtocol
     {
         /// <summary>Bump whenever the wire format or a rule changes in a way an
         /// older build couldn't follow (new command/event/state the guest must
         /// understand). Content changes are caught by the hash on their own.</summary>
-        public const int Version = 9;   // 3: hand choices + bulk; 4: put-on-bottom; 5: pack selection survives the shop timer; 6: tutor + life cost, neutral cards; 7: post-combat choice wait + 15 s choice timer; 8: CardAttackedEvent + spell id on SpellCastEvent (animations), choices before the block's draws; 9: spells shuffle cards into the enemy deck (Overfill)
+        public const int Version = 11;   // 11: renaming in the room (RoomNameMessage);3: hand choices + bulk; 4: put-on-bottom; 5: pack selection survives the shop timer; 6: tutor + life cost, neutral cards; 7: post-combat choice wait + 15 s choice timer; 8: CardAttackedEvent + spell id on SpellCastEvent (animations), choices before the block's draws; 9: spells shuffle cards into the enemy deck (Overfill); 10: the room (seats/ready/chat/rematch), heartbeats, rejoin tokens, host clock stamps, Bye; draws + start-of-turn on each player's first slot
 
         public static string Fingerprint(IEnumerable<CardDefinition> cards)
         {
@@ -61,6 +62,15 @@ namespace Game.Net
 
             foreach (var h in HeroRuntime.Database.All.OrderBy(h => h.HeroId, System.StringComparer.Ordinal))
                 sb.Append(h.HeroId).Append(':').Append(string.Join("+", h.Archetypes)).Append(';');
+
+            // Augments: the host applies its own, the guest names and describes them from its own file.
+            foreach (var a in AugmentCatalogRuntime.Pool.OrderBy(a => a.AugmentId, System.StringComparer.Ordinal))
+            {
+                sb.Append(a.AugmentId).Append(':').Append((int)a.Rarity);
+                if (a.Abilities != null)
+                    foreach (var r in a.Abilities) if (r != null) sb.Append(',').Append(r.Id).Append('x').Append(r.X);
+                sb.Append(';');
+            }
 
             // FNV-1a 64 — stable across machines and runtimes (string.GetHashCode is not).
             ulong hash = 14695981039346656037UL;

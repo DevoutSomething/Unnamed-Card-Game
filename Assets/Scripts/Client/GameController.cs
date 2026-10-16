@@ -40,12 +40,15 @@ namespace Game.Client
     ///   says is active, and the hand strip always shows that player's hand.
     ///   Two players, one keyboard, zero extra code.
     ///
-    ///   Online (host/join): LobbyView gathers a host/join choice first; the
-    ///   host is always player 0 and the joining client always player 1 (see
+    ///   Online (host/join): the Play Online screen (LobbyView) hosts a room or
+    ///   joins one (games on your network, or an invite code); both players
+    ///   meet in the room (RoomView) and come back to it between matches. The
+    ///   host is always player 0 and the guest always player 1 (see
     ///   Game.Net.NetworkHostServer/NetworkClientServer). Each side only ever
-    ///   acts as its own fixed player id and only ever sees its own hand.
+    ///   acts as its own fixed player id and only ever sees its own hand. The
+    ///   online flow — room, rejoin, leaving — lives in GameController.Online.cs.
     /// </summary>
-    public class GameController : MonoBehaviour
+    public partial class GameController : MonoBehaviour
     {
         [Header("Config")]
         [Tooltip("0 = random seed every match. Set non-zero to reproduce a game exactly.")]
@@ -170,6 +173,11 @@ namespace Game.Client
 
         private void Start()
         {
+            // Keep running with the window in the background: online, the host's
+            // Update is what resolves BOTH players' moves — alt-tabbing to chat
+            // must not freeze the match for the other player.
+            Application.runInBackground = true;
+
             // Bootstrap: abilities + heroes + card pool (all discovered from
             // imported assets), skins for rendering, then the pre-match menu.
             AbilityLoader.Bootstrap();
@@ -182,8 +190,13 @@ namespace Game.Client
                 Debug.LogWarning("GameController: no cards found — run Cards > Pipeline > Import All. " +
                                  "Falling back to vanilla test decks.");
 
+            LoadPlayerName();
             _lobby = new LobbyView();
             _lobby.Build(this);
+            _room = new RoomView();
+            _room.Build(this);
+            _overlay = new MatchOverlayView();
+            _overlay.Build();
 
             if (DevPanelView.Enabled)
             {
@@ -236,117 +249,24 @@ namespace Game.Client
 
         public void OnLocalMatchClicked()
         {
+            TeardownNetworking();
             _actingPlayerId = null;
-            _server = new LocalGameServer();
-            _server.OnEvents += HandleEvents;   // subscribe BEFORE StartNewGame
+            UseServer(new LocalGameServer());   // subscribe BEFORE StartNewGame
             BeginMatchView();
             StartLocalMatch();
         }
 
-        public void OnHostClicked(string playerName)
+        /// <summary>
+        /// Makes <paramref name="server"/> the one the match screens talk to,
+        /// moving the event subscription over — exactly once, however many
+        /// matches (rematches, rejoins) the same server goes through.
+        /// </summary>
+        private void UseServer(IGameServer server)
         {
-            TeardownNetworking();
-            try
-            {
-                // The fingerprint turns away a guest on a different build (see NetProtocol).
-                _hostServer = new NetworkHostServer(port, playerName, NetProtocol.Fingerprint(_db.All));
-            }
-            catch (Exception e)
-            {
-                _lobby.ShowMainMenu($"Couldn't start hosting on port {port}: {e.Message}");
-                return;
-            }
-
-            _hostServer.OnOpponentJoined += name => _lobby.SetHostOpponentStatus(true, name);
-            _hostServer.OnOpponentDisconnected += reason =>
-            {
-                _lobby.SetHostOpponentStatus(false, null);
-                // Mid-match this reaches an already-hidden lobby label — surface it on the board too.
-                if (_actingPlayerId.HasValue) _board?.ShowMessage($"Opponent disconnected: {reason}");
-            };
-            _lobby.ShowHostLobby(port, NetworkHostServer.GetLocalAddresses());
-        }
-
-        public void OnJoinClicked(string playerName, string addressText)
-        {
-            if (!TryParseAddress(addressText, out string host, out int joinPort))
-            {
-                _lobby.ShowMainMenu("Enter an address like 192.168.1.12:7777");
-                return;
-            }
-
-            TeardownNetworking();
-            // Online, you play your "Player 1" pick; it rides along with the join.
-            EnsureHeroesPicked();
-            _clientServer = new NetworkClientServer(host, joinPort, playerName, _selectedHeroIds[0],
-                                                    NetProtocol.Fingerprint(_db.All));
-            _clientServer.OnWelcomed += _ =>
-                _lobby.SetJoinStatus("Connected! Waiting for host to start the match...");
-            _clientServer.OnMatchStarted += () =>
-            {
-                _actingPlayerId = _clientServer.LocalPlayerId;
-                _server = _clientServer;
-                _server.OnEvents += HandleEvents;
-                BeginMatchView();
-            };
-            _clientServer.OnDisconnected += reason =>
-            {
-                TeardownNetworking();
-                _lobby.ShowMainMenu($"Disconnected: {reason}");
-            };
-
-            _lobby.ShowJoinLobby($"{host}:{joinPort}");
-        }
-
-        public void OnStartMatchClicked()
-        {
-            if (_hostServer == null || !_hostServer.OpponentConnected) return;
-
-            _actingPlayerId = 0;
-            _server = _hostServer;
-            _server.OnEvents += HandleEvents;   // subscribe BEFORE StartMatch
-            BeginMatchView();
-
-            int matchSeed = seed != 0 ? seed : new System.Random().Next(1, int.MaxValue);
-            Debug.Log($"starting hosted match with seed {matchSeed}");
-            // Host plays its own "Player 1" pick; the guest's pick came with their
-            // join request (falling back to the default if they didn't send one).
-            // draft:true runs keep-4-cut-4 online exactly as it does locally.
-            EnsureHeroesPicked();
-            var heroIds = new[] { _selectedHeroIds[0], _hostServer.OpponentHeroId ?? _selectedHeroIds[1] };
-            _hostServer.StartMatch(matchSeed, heroIds, draft: true);
-        }
-
-        public void OnLobbyCancelClicked()
-        {
-            TeardownNetworking();
-            _lobby.ShowMainMenu();
-        }
-
-        private static bool TryParseAddress(string text, out string host, out int port)
-        {
-            host = null;
-            port = 7777;
-            if (string.IsNullOrWhiteSpace(text)) return false;
-
-            text = text.Trim();
-            int splitAt = text.LastIndexOf(':');
-            if (splitAt < 0)
-            {
-                host = text;
-                return true;
-            }
-
-            host = text.Substring(0, splitAt);
-            return int.TryParse(text.Substring(splitAt + 1), out port) && !string.IsNullOrEmpty(host);
-        }
-
-        private void TeardownNetworking()
-        {
-            _hostServer?.Dispose();
-            _hostServer = null;
-            _clientServer?.Dispose();
-            _clientServer = null;
+            if (ReferenceEquals(_server, server)) return;
+            if (_server != null) _server.OnEvents -= HandleEvents;
+            _server = server;
+            if (_server != null) _server.OnEvents += HandleEvents;
         }
 
         private void BeginMatchView()
@@ -375,6 +295,9 @@ namespace Game.Client
             }
             _board.SetVisible(true);
             _lobby.Hide();
+            _room.Hide();
+            _overlay.HideConfirm();
+            _interludeShown = false;
             _lastLiveTurnPlayer = -1;
             _newTurnPauseShown = false;
         }
@@ -621,24 +544,24 @@ namespace Game.Client
         private int DrafterId => _actingPlayerId ?? _server.State.DraftingPlayerId;
 
         /// <summary>
-        /// The game-over overlay's single button, local or online alike:
-        /// tears down any network connection, drops the finished match
-        /// entirely, and backs out to the main menu. No in-place rematch —
-        /// starting another match (local, host, or join) always goes back
-        /// through the menu, so there's never a stale/diverged match left
-        /// sitting on screen.
+        /// The game-over overlay's Main Menu / Leave button (and a confirmed
+        /// Leave from the Menu): online, tells the other player and hangs up;
+        /// then drops the match entirely and backs out to the main menu. (Online,
+        /// the overlay's other button — Back to Room — is the rematch path.)
         /// </summary>
-        public void ReturnToMainMenu()
+        public void ReturnToMainMenu() => ExitToMenu(null);
+
+        /// <summary>Hides every match screen (board, shop, augment, draft, dev
+        /// panel, overlay) — leaving for the room or the menu.</summary>
+        private void HideMatchViews()
         {
-            TeardownNetworking();
-            _server = null;
-            _actingPlayerId = null;
-            _board.SetVisible(false);
-            _shop.SetVisible(false);
-            _augment.SetVisible(false);
-            _draft.SetVisible(false);
+            _board?.SetVisible(false);
+            _shop?.SetVisible(false);
+            _augment?.SetVisible(false);
+            _draft?.SetVisible(false);
             _dev?.SetVisible(false);
-            _lobby.ShowMainMenu();
+            _overlay.HideAll();
+            _interludeShown = false;
         }
 
         /// <summary>
@@ -651,6 +574,7 @@ namespace Game.Client
         {
             _hostServer?.Pump();
             _clientServer?.Pump();
+            TickOnline();   // LAN list, rejoin attempts, room/overlay animation (GameController.Online.cs)
             _board?.TickEventBanner();
             _board?.TickTurnPopup();
             _board?.TickAmbient();
@@ -663,6 +587,12 @@ namespace Game.Client
             if (devTogglePressed && _dev != null && _server != null) _dev.Toggle();
 
             if (_server == null || _server.State == null || _server.State.IsGameOver) return;
+            if (_board == null || !_board.Visible) return;   // in the room between matches: nothing to tick
+
+            // Timers are enforced by whoever resolves: the host (or the local
+            // resolver). A guest's ForceEnd would only be dropped by the host —
+            // and with a slightly fast clock it would be sent every frame.
+            bool authority = !(_server is NetworkClientServer);
 
             // While the board plays a batch out it's showing the past: no "next
             // turn" countdown or YOUR TURN popup over a fight still on screen.
@@ -680,13 +610,14 @@ namespace Game.Client
             }
 
             // Owed hand choices that ran out of time: ask the resolver to pick at
-            // random (a no-op until ITS clock agrees; online only the host's poll counts).
-            foreach (var p in _server.State.Players)
-                if (p.HasPendingHandChoice && p.HandChoiceDeadlineUtc.HasValue && DateTime.UtcNow >= p.HandChoiceDeadlineUtc.Value)
-                {
-                    _server.Submit(new ForceEndHandChoicesCommand());
-                    break;
-                }
+            // random (a no-op until ITS clock agrees).
+            if (authority)
+                foreach (var p in _server.State.Players)
+                    if (p.HasPendingHandChoice && p.HandChoiceDeadlineUtc.HasValue && DateTime.UtcNow >= p.HandChoiceDeadlineUtc.Value)
+                    {
+                        _server.Submit(new ForceEndHandChoicesCommand());
+                        break;
+                    }
 
             // A shop/augment still in its short post-combat pause: count it down
             // in the phase bar, then open the screen the moment the pause ends.
@@ -703,7 +634,7 @@ namespace Game.Client
             {
                 _shop.TickCountdown(_server.State);
                 var deadline = _server.State.ShopDeadlineUtc;
-                if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                if (authority && deadline.HasValue && DateTime.UtcNow >= deadline.Value)
                     _server.Submit(new ForceEndShopCommand());
             }
 
@@ -711,7 +642,7 @@ namespace Game.Client
             {
                 _augment.TickCountdown(_server.State);
                 var deadline = _server.State.AugmentDeadlineUtc;
-                if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                if (authority && deadline.HasValue && DateTime.UtcNow >= deadline.Value)
                     _server.Submit(new ForceEndAugmentCommand());
             }
 
@@ -719,7 +650,7 @@ namespace Game.Client
             {
                 _draft.TickCountdown(_server.State);
                 var deadline = _server.State.DraftDeadlineUtc;
-                if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                if (authority && deadline.HasValue && DateTime.UtcNow >= deadline.Value)
                     _server.Submit(new ForceEndDraftCommand());
             }
 
@@ -816,7 +747,10 @@ namespace Game.Client
 
         private void OnDestroy()
         {
+            // Closing the game says goodbye, so the other player sees "left"
+            // rather than a lost connection they'd wait to come back.
             TeardownNetworking();
+            StopLanBrowser();
         }
 
         // ---------------------------------------------------------------
