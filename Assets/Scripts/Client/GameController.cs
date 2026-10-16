@@ -788,10 +788,12 @@ namespace Game.Client
         }
 
         /// <summary>
-        /// Pops "YOUR TURN" the moment a turn goes live for you having been
-        /// someone else's or nobody's (combat, the post-combat beat, shop,
-        /// draft) — not between your own back-to-back slots. Hot-seat, where
-        /// "you" is whoever's up, it names the player instead.
+        /// Pops "YOUR TURN" the moment your turn STARTS: your first action slot
+        /// of a stretch (GameState.IsMainActionSlot — the slot you draw on),
+        /// once it goes live. Not between your own back-to-back slots, and not
+        /// on your later spell slot (OP YOU YOU OP pops on the first YOU only;
+        /// YOU OP OP YOU on the first YOU only) — the turn tracker shows those.
+        /// Hot-seat, where "you" is whoever's up, it names the player instead.
         /// </summary>
         private void UpdateTurnPopup()
         {
@@ -800,7 +802,7 @@ namespace Game.Client
                 ? state.ActivePlayerId : -1;
             if (live == _lastLiveTurnPlayer) return;
             _lastLiveTurnPlayer = live;
-            if (live < 0) return;
+            if (live < 0 || !state.IsMainActionSlot) return;
 
             if (_actingPlayerId.HasValue)
             {

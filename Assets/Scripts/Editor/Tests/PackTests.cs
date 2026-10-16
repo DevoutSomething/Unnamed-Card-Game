@@ -272,13 +272,15 @@ namespace Game.Core.Tests
             Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
             var picked = new[] { p0.OpenPack[1].InstanceId, p0.OpenPack[3].InstanceId };
             AssertNoRejections(Submit(state, new SelectPackCardsCommand(0, picked)));
-            int deckBefore = p0.Deck.Count;
+            // Deck + hand: closing the shop starts P0's next turn, whose draw
+            // moves a card (maybe a picked one) from the deck into the hand.
+            int ownedBefore = p0.Deck.Count + p0.cardsInHand.Count;
 
             state.ShopDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
             Submit(state, new ForceEndShopCommand());
             Assert.AreEqual(0, p0.OpenPack.Count, "the pack is closed");
-            Assert.AreEqual(deckBefore + 2, p0.Deck.Count, "the two selected cards were added");
-            Assert.IsTrue(picked.All(id => p0.Deck.Any(c => c.InstanceId == id)));
+            Assert.AreEqual(ownedBefore + 2, p0.Deck.Count + p0.cardsInHand.Count, "the two selected cards were added");
+            Assert.IsTrue(picked.All(id => p0.Deck.Any(c => c.InstanceId == id) || p0.cardsInHand.Any(c => c.InstanceId == id)));
 
             // Walk to the next shop: the free pack is available again.
             while (state.CurrentSlotType != SlotType.Shop)
@@ -313,16 +315,19 @@ namespace Game.Core.Tests
         public void ShopTimeout_WithCardsSelected_AddsExactlyThose()
         {
             var state = VanillaShopWithOpenPack(out var p0, out var pack);
-            int deckBefore = p0.Deck.Count;
+            // Deck + hand: closing the shop starts P0's next turn, whose draw
+            // moves a card (maybe one of these) from the deck into the hand.
+            int ownedBefore = p0.Deck.Count + p0.cardsInHand.Count;
+            bool Owned(CardInstance c) => p0.Deck.Contains(c) || p0.cardsInHand.Contains(c);
             AssertNoRejections(Submit(state, new SelectPackCardsCommand(0, new[] { pack[0].InstanceId, pack[2].InstanceId, 999999 })));
             CollectionAssert.AreEquivalent(new[] { pack[0].InstanceId, pack[2].InstanceId }, p0.OpenPackSelected,
                 "ids not in the pack are dropped");
 
             state.ShopDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
             var events = Submit(state, new ForceEndShopCommand());
-            Assert.AreEqual(deckBefore + 2, p0.Deck.Count);
-            Assert.IsTrue(p0.Deck.Contains(pack[0]) && p0.Deck.Contains(pack[2]));
-            Assert.IsFalse(p0.Deck.Contains(pack[1]) || p0.Deck.Contains(pack[3]), "unselected ones are discarded");
+            Assert.AreEqual(ownedBefore + 2, p0.Deck.Count + p0.cardsInHand.Count);
+            Assert.IsTrue(Owned(pack[0]) && Owned(pack[2]));
+            Assert.IsFalse(Owned(pack[1]) || Owned(pack[3]), "unselected ones are discarded");
             Assert.AreEqual(2, events.OfType<PackResolvedEvent>().Single().KeptCount);
             Assert.AreEqual(0, p0.OpenPackSelected.Count);
         }
@@ -331,10 +336,10 @@ namespace Game.Core.Tests
         public void ShopTimeout_WithNothingSelected_AddsNothing()
         {
             var state = VanillaShopWithOpenPack(out var p0, out _);
-            int deckBefore = p0.Deck.Count;
+            int ownedBefore = p0.Deck.Count + p0.cardsInHand.Count;   // deck + hand: see above
             state.ShopDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
             Submit(state, new ForceEndShopCommand());
-            Assert.AreEqual(deckBefore, p0.Deck.Count);
+            Assert.AreEqual(ownedBefore, p0.Deck.Count + p0.cardsInHand.Count);
             Assert.AreEqual(0, p0.OpenPack.Count);
         }
 

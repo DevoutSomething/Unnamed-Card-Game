@@ -13,10 +13,10 @@ namespace Game.Core.Abilities
         OnDeath,        // when this card dies
         OnHealed,       // when this card actually recovers health
         StartOfCombat,  // when combat phase beings, prior to attacks
-        StartOfTurn,    // when the owner's action slot begins (regen keywords)
+        StartOfTurn,    // the start of the owner's turn: their first action slot of a stretch, right after the draw (regen keywords)
         EndOfTurn, // when the owner's action slot ends
         OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
-        DrawStep,       // the regular draw after each combat (StartNewEnergyBlock) — e.g. Study Habit's extra card
+        DrawStep,       // the regular draw at the start of the owner's turn (ApplyStartOfTurn) — e.g. Study Habit's extra card
     }
 
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>

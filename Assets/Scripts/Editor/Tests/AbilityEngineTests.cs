@@ -272,11 +272,15 @@ namespace Game.Core.Tests
             CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> P1's turn begins
             Assert.AreEqual(3, guy.CurrentHealth, "regen 2 fired for the owner's turn");
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P1's second slot
-            Assert.AreEqual(5, guy.CurrentHealth, "each action slot is a turn");
+            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P1's spell slot
+            Assert.AreEqual(3, guy.CurrentHealth, "a spell slot continues the turn — no new start of turn");
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P0's turn
-            Assert.AreEqual(5, guy.CurrentHealth, "capped at MaxHealth, and P0's turn heals nothing of P1's");
+            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P0's spell slot
+            Assert.AreEqual(3, guy.CurrentHealth, "P0's slots heal nothing of P1's");
+
+            guy.CurrentHealth = 4;
+            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> combat -> P1's next turn (slot 5)
+            Assert.AreEqual(5, guy.CurrentHealth, "regen fired for P1's next turn, capped at MaxHealth");
         }
 
         [Test]
@@ -296,8 +300,12 @@ namespace Game.Core.Tests
             Assert.AreEqual(max - 2, state.Players[1].Health, "hero regen 3 healed the owner");
             Assert.AreEqual(opponentBefore, state.Players[0].Health, "opponent untouched");
 
+            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P1's spell slot: same turn
+            Assert.AreEqual(max - 2, state.Players[1].Health, "no second heal within one turn");
+
+            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P0's spell slot
             state.Players[1].Health = max - 1;
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P1 again
+            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> combat -> P1's next turn
             Assert.AreEqual(max, state.Players[1].Health, "capped at MaxHealth");
         }
 

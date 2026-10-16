@@ -96,8 +96,8 @@ namespace Game.Core.Tests
             var chosen = p1.cardsInHand.Last();
             var events = Submit(state, new ChooseHandCardCommand(1, chosen.InstanceId));
             Assert.AreEqual(1, events.OfType<CardPutOnTopOfDeckEvent>().Count());
-            // The block's draw comes after the choice, so it's drawn straight back:
-            // they lose the fresh card they would have drawn.
+            // P2's turn starts right after the combat — after the choice — so its
+            // draw takes it straight back: they lose the fresh card they would have drawn.
             int put = events.FindIndex(e => e is CardPutOnTopOfDeckEvent);
             int drew = events.FindIndex(e => e is CardDrawnEvent d && d.PlayerId == 1);
             Assert.Greater(drew, put, "put back first, then the draw");
@@ -126,7 +126,7 @@ namespace Game.Core.Tests
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType, "on to the next turn");
             Assert.AreEqual(5, state.SlotIndex);
             Assert.IsNull(p1.HandChoiceDeadlineUtc);
-            // The energy block (refill + draw) waited for the choice.
+            // The energy block (refill) and P2's turn-start draw waited for the choice.
             Assert.Greater(p1.EnergyPerTurn, energyCap, "energy grew only once the choice was made");
             Assert.AreEqual(1, events.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1));
             Assert.AreEqual(hand, p1.cardsInHand.Count, "one put back, one drawn");
@@ -166,7 +166,7 @@ namespace Game.Core.Tests
             var events = Submit(state, new ForceEndHandChoicesCommand());
             Assert.AreEqual(1, events.OfType<HandChoiceTimedOutEvent>().Count());
             Assert.AreEqual(1, events.OfType<CardPutOnTopOfDeckEvent>().Count(), "a random card went back");
-            Assert.AreEqual(1, events.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1), "then the block's draw");
+            Assert.AreEqual(1, events.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1), "then P2's turn-start draw");
             Assert.AreEqual(hand, p1.cardsInHand.Count);
             Assert.AreEqual(deck, p1.Deck.Count);
             Assert.IsFalse(p1.HasPendingHandChoice);

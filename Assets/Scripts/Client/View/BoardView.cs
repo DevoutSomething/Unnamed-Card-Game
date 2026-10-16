@@ -206,6 +206,10 @@ namespace Game.Client.View
         Image _endPhaseGlow;
         bool _endPhaseLive;
 
+        // The turn box (PvZ Heroes-style: a YOURS / THEIRS card that flips as the
+        // turn changes hands), sitting on the End Phase button.
+        readonly TurnTrackerView _turnTracker = new TurnTrackerView();
+
         // "YOUR TURN" popup: same hold-then-fade plate idea, shorter and louder.
         const float TurnPopupHoldSeconds = 1.0f;
         const float TurnPopupFadeSeconds = 0.5f;
@@ -286,6 +290,7 @@ namespace Game.Client.View
             BuildLanes(canvasGo.transform, laneCount, slotsPerSide);
             BuildHandStrip(canvasGo.transform);
             BuildEndPhaseButton(canvasGo.transform);
+            _turnTracker.Build(canvasGo.transform, new Vector2(-28f, 28f + 74f + 12f));   // flush with End Phase, just above it
             BuildLaneTooltip(canvasGo.transform);
             BuildEventBanner(canvasGo.transform);
             BuildTurnPopup(canvasGo.transform);
@@ -973,6 +978,8 @@ namespace Game.Client.View
                 if (waiting != null) _phaseLabel.text = waiting;
             }
 
+            _turnTracker.Tick();
+
             if (_endPhaseGlow == null) return;
             _endPhaseGlow.enabled = _endPhaseLive;
             if (!_endPhaseLive) return;
@@ -1336,6 +1343,7 @@ namespace Game.Client.View
             RedrawHand(state, viewerPlayerId);
             RedrawTutorPicker(state.Players[viewerPlayerId]);
             RedrawLabels(state, viewerPlayerId, viewerActive, opponentActive);
+            _turnTracker.Redraw(state, viewerPlayerId);
             RedrawGameOver(state, viewerPlayerId);
 
             _endPhaseButton.interactable = viewerActive;
@@ -2414,7 +2422,7 @@ namespace Game.Client.View
             }
         }
 
-        static RectTransform AddRect(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax)
+        internal static RectTransform AddRect(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax)
         {
             var go = new GameObject(name, typeof(RectTransform));
             var rect = (RectTransform)go.transform;
@@ -2430,7 +2438,7 @@ namespace Game.Client.View
                              int size, TextAnchor align)
             => AddLabel(parent.transform, name, anchorMin, anchorMax, size, align);
 
-        static Text AddLabel(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax,
+        internal static Text AddLabel(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax,
                              int size, TextAnchor align)
         {
             var rect = AddRect(parent, name, anchorMin, anchorMax);

@@ -11,7 +11,7 @@
   "tribes": [],
   "tags": [],
   "baseAttack": 0,
-  "baseHealth": 3,
+  "baseHealth": 4,
   "abilities": [
     {
       "id": "spite",

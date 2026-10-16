@@ -121,6 +121,13 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
 
 - Rotation: `P0 P1 P1 P0 | Combat | P1 P0 P0 P1 | Combat | interlude`. A player's first
   action slot in a stretch is guys-only, the second is spells-only.
+- **Start of turn = a player's FIRST slot of a stretch** (`GameState.IsMainActionSlot`),
+  in `CommandResolver.ApplyStartOfTurn`: draw `CardsDrawnPerTurn` (1) + DrawStep augments,
+  then StartOfTurn effects (goldgen/regen/heroregen/goldsteal/Dividends). The later spell
+  slot continues that turn — no draw, no triggers. So each player's turn starts twice per
+  rotation. **No draw in the opening stretch** (`IsOpeningStretch`: rotation 0 before the
+  first combat) — the opening hand is that draw. Combat's `StartNewEnergyBlock` only refills
+  energy + lane upkeep; it no longer draws.
 - Interlude cycle (`Rotation.InterludeCycle`): **Augment → Shop → Event → Shop**, repeat.
 - After a combat that leads straight into a turn: a **2 s "next turn" pause**
   (`GameState.NewTurnStartsUtc`; enforced **client-side only** — tests skip through combat).
@@ -158,8 +165,8 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
   **Post-combat wait**: if a combat leaves choices owed, the rotation parks on the Combat slot
   (`GameState.AwaitingChoicesAfterCombat`) BEFORE the energy block. Order: combat + every
   combat ability → owed choices → `FinishCombatStep` = `StartNewEnergyBlock` (refill, cap
-  growth, draws) → next slot. So a top-decked card is drawn straight back; a bottom-decked
-  one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
+  growth) → next slot, whose turn start draws. So a top-decked card is drawn back at the
+  victim's next turn start; a bottom-decked one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
   `ActingPlayerId` switches to the chooser.
 - **Combat is simultaneous per lane** (`CombatResolver.ResolveLaneFight`): after the
   StartOfCombat abilities, EVERY guy in the lane (front + back, both sides) swings, and only
@@ -185,9 +192,9 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
   Blocks acting like a tutor (no timer); dropped if the enemy side is full. Card: `rubble_master_01`.
 - **Spite** (`AttackPerEnemyHandCard`): +X attack per enemy hand card, a continuous effect like
   bulk (`CardInstance.HandSizeBonus`, attack only). Card: `spiteful_brute_01` (placeholder name).
-- **Augment triggers**: `DrawStep` (new `AbilityTrigger`) = the regular post-combat draw in
-  `StartNewEnergyBlock`. Study Habit (`turndraw`) uses it: +1 card only when you'd normally
-  draw — not every turn. StartOfTurn still drives goldgen-style augments.
+- **Augment triggers**: `DrawStep` = the regular start-of-turn draw in `ApplyStartOfTurn`.
+  Study Habit (`turndraw`) uses it: +1 card only when you'd normally draw (not on spell
+  slots, not in the opening stretch). StartOfTurn drives goldgen-style augments, same beat.
 - **Continuous effects** run after every command (`CommandResolver.ApplyContinuousEffects`):
   `bulk` = +X/+X per enemy deck card (`CardInstance.DeckSizeBonus`, on board and in hand;
   losing bonus uses `RemoveStatModifier`, which never kills). Trasher = trash_bottom + bulk.
@@ -240,7 +247,16 @@ You normally **cannot** run Unity batch mode or the Test Runner. Instead:
   shockwave for Legendary, deal-out animation. `PackRipFx`: the rip.
 - `BoardView`: Arena/PvZ-Heroes-style board — opponent hand as fanned card backs under
   the top bar, deck piles with counts, fanned own hand (`HandFan*` consts, tuned for 9),
-  "YOUR TURN" popup, glowing End Phase. Hero panels show energy as text only (the
+  "YOUR TURN" popup (only on your turn START — first slot of a stretch, `GameController.UpdateTurnPopup`),
+  glowing End Phase with the **turn box** sitting on it (`TurnTrackerView`, PvZ Heroes-style,
+  same 240px width): an icon tile + "YOUR TURN"/"THEIR TURN" + what to do ("Play guys" /
+  "Cast spells") + pips for the current stretch (blue = you, coral = them; solid = turn
+  start, hollow = spell slot) then an amber diamond = the fight. Two faces (yours/theirs)
+  that FLIP when the turn changes hands (also on a hot-seat handover); amber COMBAT and
+  gold interlude faces; a small pop when the same player moves to their spell slot; the
+  only idle motion is the current pip breathing on YOUR live turn. Mocked from the same
+  constants in PIL before shipping (crossed swords were too busy as the tiny fight marker).
+  Hero panels show energy as text only (the
   energy dot row was removed as clutter). A pulsing violet "OPPONENT IS SEARCHING
   THEIR DECK..." plate shows while the opponent owes a tutor pick. Top-left **augment chip**
   ("AUGMENTS · YOU n · OPP m"): hovering it drops a fixed-size (`AugmentBox*`) scrollable

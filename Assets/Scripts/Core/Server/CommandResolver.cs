@@ -18,7 +18,7 @@ namespace Game.Core.Server
         private const int StartingHandSize = 4;
         private const int StartingEnergyCap = 1;
         private const int EnergyCapGrowthPerBlock = 1;
-        private const int CardsDrawnPerBlock = 1;
+        private const int CardsDrawnPerTurn = 1;   // at the start of your turn (see ApplyStartOfTurn)
         private const int DeckSize = 10;
         private const int MaxStarterSpells = 3;   // cap on spells in a random starter deck
         /// <summary>Cards a hand can hold; draws and conjures past it are lost.
@@ -109,12 +109,12 @@ namespace Game.Core.Server
 
         /// <summary>The end of a combat step, once every combat ability and the
         /// choices it caused have resolved: the new energy block (refill, cap
-        /// growth, draws), then on to the next slot — and if that's a turn, hold
-        /// it back for the short "next turn" beat.</summary>
+        /// growth), then on to the next slot — whose turn start draws — and if
+        /// that's a turn, hold it back for the short "next turn" beat.</summary>
         private static void FinishCombatStep(GameState state, List<GameEvent> events)
         {
             state.AwaitingChoicesAfterCombat = false;
-            StartNewEnergyBlock(state, events); // combat ends a block: refill + grow cap + draws
+            StartNewEnergyBlock(state, events); // combat ends a block: refill + grow cap
             AdvanceSlot(state, events);
             // Landed straight on a turn (not a shop/augment, which have their own
             // pause): hold it back for a beat.
@@ -1613,7 +1613,7 @@ namespace Game.Core.Server
             if (state.InDraft) DevSkipDraft(state, events);
             if (state.AwaitingChoicesAfterCombat)
             {
-                // Parked on a combat's choices: still give that combat its draws.
+                // Parked on a combat's choices: still give that combat its energy block.
                 state.AwaitingChoicesAfterCombat = false;
                 StartNewEnergyBlock(state, events);
             }
@@ -1651,7 +1651,7 @@ namespace Game.Core.Server
                     break;
                 }
 
-                default:   // Action: P1's main turn, start of this rotation
+                default:   // Action: P1's main turn, start of this rotation (with its draw)
                     state.SlotIndex = 0;
                     EmitSlotChanged(state, events);
                     ApplyStartOfTurn(state, events);
@@ -1984,29 +1984,48 @@ namespace Game.Core.Server
                     break; // awaits a SelectAugmentCommand from both players
 
                 case SlotType.Action:
-                    // A new turn begins: settle here, fire turn keywords.
+                    // A new slot begins: settle here; on a player's first slot of
+                    // the stretch that's the start of their turn (draw + keywords).
                     ApplyStartOfTurn(state, events);
                     break;
             }
         }
 
         /// <summary>
-        /// Everything that happens when a player's action slot begins (each
-        /// action slot in the rotation counts as one turn): the board's
-        /// StartOfTurn keywords — regen (guy heals itself), heroregen (heals
-        /// its owner), goldgen (owner gains gold) and goldsteal (taken from the
-        /// opponent). Card draw is NOT here — see StartNewEnergyBlock.
+        /// The start of a player's turn: the moment they draw, right before
+        /// they play their FIRST action slot of a stretch (their guy slot,
+        /// Rotation.IsMainActionSlot). Their later spell slot in the same
+        /// stretch is a continuation of that turn, not a new one — so with
+        /// P0 P1 P1 P0 | Combat | P1 P0 P0 P1, each player's turn starts
+        /// twice per rotation. In order:
+        ///   1. the draw step — CardsDrawnPerTurn plus any DrawStep augment
+        ///      (Study Habit). Skipped in the match's opening stretch: the
+        ///      opening hand is that stretch's draw.
+        ///   2. StartOfTurn — augments (Dividends) and the board's keywords:
+        ///      regen (guy heals itself), heroregen (heals its owner), goldgen
+        ///      (owner gains gold) and goldsteal (taken from the opponent).
+        /// Energy is NOT here: it refills for both players when a combat ends
+        /// a block (StartNewEnergyBlock).
         /// </summary>
         private static void ApplyStartOfTurn(GameState state, List<GameEvent> events)
         {
             if (state.CurrentSlotType != SlotType.Action) return;
+            if (!state.IsMainActionSlot) return;   // a spell slot continues the turn
 
             var player = state.Players[state.ActivePlayerId];
             var opponent = state.Players[1 - player.Id];
 
-            // Augments fire on the same beat a guy's StartOfTurn keywords do —
-            // this is the codebase's definition of a turn (one action slot).
-            // (Extra draws are NOT here: they ride the regular draw, see StartNewEnergyBlock.)
+            if (!IsOpeningStretch(state))
+            {
+                int draws = CardsDrawnPerTurn + AugmentRuntime.Sum(
+                    player, AbilityTrigger.DrawStep, AbilityEffect.DrawCard, AbilityTarget.Owner);
+                for (int i = 0; i < draws; i++)
+                {
+                    DrawCard(state, player, events);
+                }
+            }
+
+            // Augments fire on the same beat a guy's StartOfTurn keywords do.
             int augmentGold = AugmentRuntime.Sum(
                 player, AbilityTrigger.StartOfTurn, AbilityEffect.GainGold, AbilityTarget.Owner);
             if (augmentGold > 0)
@@ -2051,12 +2070,17 @@ namespace Game.Core.Server
             }
         }
 
+        /// <summary>True while the match is still in its very first stretch
+        /// (rotation 1, before its first combat) — the turns played off the
+        /// opening hand, which have no draw step.</summary>
+        private static bool IsOpeningStretch(GameState state) =>
+            state.RotationIndex == 0 &&
+            state.SlotIndex < Array.FindIndex(Rotation.Slots, s => s.Type == SlotType.Combat);
+
         /// <summary>
-        /// Combat ends a block: both players draw together here (not per-turn —
-        /// this is the only place cards are drawn during a match, aside from
-        /// the opening deal) and energy caps grow and refill. A DrawStep augment
-        /// (Study Habit) adds its extra cards to this draw — only when you'd
-        /// normally draw, not every turn.
+        /// Combat ends a block: both players' energy caps grow and refill, and
+        /// the lanes' upkeep runs. Cards are NOT drawn here — each player draws
+        /// at the start of their own turn (ApplyStartOfTurn).
         /// </summary>
         private static void StartNewEnergyBlock(GameState state, List<GameEvent> events)
         {
@@ -2065,13 +2089,6 @@ namespace Game.Core.Server
                 player.EnergyPerTurn += EnergyCapGrowthPerBlock;
                 player.CurrentEnergy = player.EnergyPerTurn;
                 events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
-
-                int draws = CardsDrawnPerBlock + AugmentRuntime.Sum(
-                    player, AbilityTrigger.DrawStep, AbilityEffect.DrawCard, AbilityTarget.Owner);
-                for (int i = 0; i < draws; i++)
-                {
-                    DrawCard(state, player, events);
-                }
             }
 
             ApplyLaneEnergyResetEffects(state, events);

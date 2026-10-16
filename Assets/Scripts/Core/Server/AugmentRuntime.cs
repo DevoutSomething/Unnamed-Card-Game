@@ -30,10 +30,11 @@ namespace Game.Core.Server
     ///
     /// WHICH TRIGGERS ACTUALLY FIRE for an augment (each is a hook in
     /// CommandResolver, not something this class schedules):
-    ///   StartOfTurn — read in ApplyStartOfTurn, once per action slot, the same
-    ///                 beat a guy's regen/goldgen keywords use.
-    ///   DrawStep    — read in StartNewEnergyBlock: DrawCard adds X cards to the
-    ///                 regular post-combat draw (Study Habit).
+    ///   StartOfTurn — read in ApplyStartOfTurn, once per turn (the owner's first
+    ///                 action slot of a stretch), the same beat a guy's
+    ///                 regen/goldgen keywords use.
+    ///   DrawStep    — read in ApplyStartOfTurn: DrawCard adds X cards to the
+    ///                 regular start-of-turn draw (Study Habit).
     ///   Passive     — read where the effect makes sense: GainEnergy is applied
     ///                 once when the augment is taken (a permanent cap bump, so
     ///                 every later refill is bigger), and BuffStats/OwnedGuys is

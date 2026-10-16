@@ -60,9 +60,9 @@ namespace Game.Core.Tests
         {
             var state = NewGame();
 
-            // Card draw only happens at StartNewEnergyBlock (both players
-            // together, when a Combat slot resolves) — the opening deal is the
-            // only thing in either hand until the first combat.
+            // Cards are drawn at the start of each player's turn — except in the
+            // opening stretch, whose draw IS the opening deal: nothing else is in
+            // either hand until the first combat.
             Assert.AreEqual(4, state.Players[0].cardsInHand.Count, "P0 hand: dealt only");
             Assert.AreEqual(6, state.Players[0].Deck.Count, "P0 deck: 10 - 4");
             Assert.AreEqual(4, state.Players[1].cardsInHand.Count, "P1 hand: dealt only");
@@ -304,15 +304,38 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void EndPhase_MidBlockAdvance_DrawsNothing()
+        public void EndPhase_OpeningStretch_DrawsNothing()
         {
             var state = NewGame();
             int p1Before = state.Players[1].cardsInHand.Count;
 
-            var events = Submit(state, new EndPhaseCommand(0)); // -> slot 1, P1's turn begins
+            var events = Submit(state, new EndPhaseCommand(0)); // -> slot 1, P1's first turn begins
 
-            Assert.AreEqual(0, events.OfType<CardDrawnEvent>().Count(), "draw only happens at block boundaries, not per turn");
-            Assert.AreEqual(p1Before, state.Players[1].cardsInHand.Count, "hand unchanged mid-block");
+            Assert.AreEqual(0, events.OfType<CardDrawnEvent>().Count(), "the opening hand is the opening stretch's draw");
+            Assert.AreEqual(p1Before, state.Players[1].cardsInHand.Count, "hand unchanged");
+        }
+
+        [Test]
+        public void TurnStart_DrawsOnlyOnAPlayersFirstSlotOfTheStretch()
+        {
+            var state = NewGame();
+            foreach (int p in new[] { 0, 1, 1 }) Submit(state, new EndPhaseCommand(p));
+
+            // Combat -> slot 5: P1's turn starts (draw); P0 waits for their own.
+            var toP1 = Submit(state, new EndPhaseCommand(0));
+            Assert.AreEqual(5, state.SlotIndex);
+            Assert.AreEqual(1, toP1.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1), "P1 drew as their turn started");
+            Assert.AreEqual(0, toP1.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 0), "P0 hasn't started a turn yet");
+
+            var toP0 = Submit(state, new EndPhaseCommand(1));   // slot 6: P0's turn starts
+            Assert.AreEqual(1, toP0.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 0), "P0 drew as their turn started");
+
+            var toP0Spell = Submit(state, new EndPhaseCommand(0));   // slot 7: P0's spell slot
+            Assert.AreEqual(0, toP0Spell.OfType<CardDrawnEvent>().Count(), "a spell slot is not a new turn");
+
+            var toP1Spell = Submit(state, new EndPhaseCommand(0));   // slot 8: P1's spell slot
+            Assert.AreEqual(8, state.SlotIndex);
+            Assert.AreEqual(0, toP1Spell.OfType<CardDrawnEvent>().Count(), "nor is P1's");
         }
 
         [Test]
@@ -331,15 +354,15 @@ namespace Game.Core.Tests
 
             AssertNoRejections(events);
 
-            // energy block: cap grew 1 -> 2 and refilled. Both players draw
-            // together at the block boundary, regardless of whose turn is next.
+            // energy block: cap grew 1 -> 2 and refilled for both. Only P1 has
+            // drawn — their turn is the one that just started; P0 draws at theirs.
             foreach (var p in state.Players)
             {
                 Assert.AreEqual(2, p.EnergyPerTurn, $"P{p.Id} cap grew");
                 Assert.AreEqual(2, p.CurrentEnergy, $"P{p.Id} refilled");
             }
-            Assert.AreEqual(p0Hand + 1, state.Players[0].cardsInHand.Count, "P0 drew at the block");
-            Assert.AreEqual(p1Hand + 1, state.Players[1].cardsInHand.Count, "P1 drew at the block");
+            Assert.AreEqual(p0Hand, state.Players[0].cardsInHand.Count, "P0 draws at their own turn start");
+            Assert.AreEqual(p1Hand + 1, state.Players[1].cardsInHand.Count, "P1 drew as their turn started");
 
             // settled past combat onto the next action slot (slot 5, P1 first this half)
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType);
@@ -840,16 +863,17 @@ namespace Game.Core.Tests
             p0.Deck.Clear();
             p0.cardsInHand.Clear();
 
-            Submit(state, new EndPhaseCommand(0));   // settle; draws happen at blocks
+            Submit(state, new EndPhaseCommand(0));   // settle; the opening stretch draws nothing
             p0.Deck.Clear();
             p0.cardsInHand.Clear();
 
-            // Walk a full block so both players draw.
+            // Walk to P0's next turn start (slot 6), where they draw.
             Submit(state, new EndPhaseCommand(1));
             Submit(state, new EndPhaseCommand(1));
-            var blockEvents = Submit(state, new EndPhaseCommand(0));   // -> Combat -> energy block draw
+            Submit(state, new EndPhaseCommand(0));                      // -> Combat -> P1's turn
+            var turnEvents = Submit(state, new EndPhaseCommand(1));    // -> P0's turn: the draw
 
-            var conjured = blockEvents.OfType<CardConjuredEvent>().Where(e => e.PlayerId == 0).ToList();
+            var conjured = turnEvents.OfType<CardConjuredEvent>().Where(e => e.PlayerId == 0).ToList();
             Assert.IsNotEmpty(conjured, "an empty pile conjures instead of drawing nothing");
             foreach (var e in conjured)
                 Assert.AreEqual("a_common", e.DefinitionId, "only commons come off an empty pile");
