@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Spellslinger",
   "energyCost": 3,
-  "goldCost": 0,
+  "goldCost": 50,
   "description": "Double Tap.",
   "rarity": "Common",
   "heroes": [],

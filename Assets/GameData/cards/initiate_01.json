@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Initiate",
   "energyCost": 2,
-  "goldCost": 0,
+  "goldCost": 30,
   "description": "Draw 1.",
   "rarity": "Common",
   "heroes": [],

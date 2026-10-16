@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Drowned Sailor",
   "energyCost": 3,
-  "goldCost": 25,
+  "goldCost": 30,
   "description": "Aquatic.",
   "rarity": "Rare",
   "heroes": [

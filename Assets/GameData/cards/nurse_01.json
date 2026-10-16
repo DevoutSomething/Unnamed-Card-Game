@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Nurse",
   "energyCost": 1,
-  "goldCost": 0,
+  "goldCost": 45,
   "description": "Heal 2.",
   "rarity": "Common",
   "heroes": [],

@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Apprentice",
   "energyCost": 1,
-  "goldCost": 0,
+  "goldCost": 40,
   "description": "Guy Damage 1.",
   "rarity": "Common",
   "heroes": [],

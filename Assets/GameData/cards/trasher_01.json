@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Trasher",
   "energyCost": 6,
-  "goldCost": 150,
+  "goldCost": 95,
   "description": "Whenever Trasher deals damage to a hero, that player puts a card from their hand on the bottom of their deck. Trasher gets +1/+1 for each card in the opponent's deck.",
   "rarity": "Legendary",
   "heroes": [],

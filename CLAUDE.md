@@ -258,6 +258,18 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
   first combat) — the opening hand is that draw. Combat's `StartNewEnergyBlock` only refills
   energy + lane upkeep; it no longer draws.
 - Interlude cycle (`Rotation.InterludeCycle`): **Augment → Shop → Event → Shop**, repeat.
+- **Economy**: `StartingGold = 100`, dealt in `HandleStartGame` — **not** the `Player` ctor,
+  so a Player built for a test starts broke. Then **round income** in `StartNewEnergyBlock`:
+  `GoldIncomeBase + GoldIncomeRampPerRotation * RotationIndex` (50 + 20/rotation) per energy
+  block — after each combat, **twice a rotation**, on the same beat the energy cap grows.
+  That cadence is also why max energy really climbs **+2 per rotation, not +1**. Both the
+  opening purse and income go through `MutationHelper.GiveGold`, so each emits a
+  `GoldGainedEvent` like every other gold change. Before income existed, every coin after
+  the opening purse came from kill bounties, so a player losing on board earned nothing and
+  could never buy back in. Bounties still only pay on **combat** kills
+  (`CombatResolver.AwardDeathRewards` skips spell kills and lane hazards).
+  Shops land at the end of rotations 1, 3, 5, … so an unspent player reaches a shop with
+  roughly 340 / 740 / 1300 gold — the first shop deliberately can't afford a pack.
 - After a combat that leads straight into a turn: a **2 s "next turn" pause**
   (`GameState.NewTurnStartsUtc`; enforced **client-side only** — tests skip through combat).
   Shop/Augment have their own 3 s reveal pause (`InterludeOpensUtc`).
@@ -268,9 +280,22 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
   green KEEP panels with one numbered slot per pick (kept = decided offers minus
   `DraftCut`), big ✕ CUT / KEEP ✓ buttons, swipe left/right (`DraftSwipe`), ← / A and
   → / D keys. Same Keep/CutDraftCard commands as ever. Augments: 4 total in `augments.json`.
-- Shop: card offers + **packs** (Free: 60/35/5/0/0 Common/Rare/Epic/Mythic/Legendary,
-  once per visit; Rare: 10/75/10/0/5 for 100 gold; Test: one Rare/Epic/Mythic/Legendary,
-  local only; Legendary: 0/25/50/18/7 for 350 gold, repeatable). Pack cards roll from the hero's classes (+ neutral cards), falling back to lower rarities. The pack column sizes its tiles to fit.
+- Shop: card offers + **packs** (Free: 650/300/40/8/2 **per-mille**
+  Common/Rare/Epic/Mythic/Legendary = 65/30/4/0.8/0.2%, once per visit; Rare: 10/75/10/0/5
+  for **235** gold; Test: one Rare/Epic/Mythic/Legendary, local only; Legendary:
+  0/25/50/18/7 for **305** gold, repeatable). Weights are relative to their own pack's
+  total, so a pack needing sub-1% odds can use a per-mille scale, as Free does.
+  **Pack price = EV × `keepRate`** (`packPricing` in `tools/costing.json`), where
+  `EV = cardCount × Σ (weight share × budget at referenceEnergy for that rarity)`.
+  `keepRate` 0.75 assumes you keep 3 of 4 cards; `referenceEnergy` 2 is the model's anchor.
+  **The EV is built from the model alone** — budget curve × rarity × pack weights — and
+  deliberately ignores which cards actually exist. Pricing off the current pool's average
+  budgets would bake in the very numbers the set still needs rebalanced, and would have to be
+  redone after every balance pass. It also sidesteps two distortions that are content gaps
+  rather than pricing facts: `PickPackCard` fills an unavailable rolled rarity by stepping
+  **DOWN** first (4 of 6 heroes have no in-class Legendary today), and the two existing
+  Mythics are undertuned enough that a pool-derived EV would price the Legendary pack
+  *below* the Rare pack. Pack cards roll from the hero's classes (+ neutral cards), falling back to lower rarities. The pack column sizes its tiles to fit.
   Must Add/Skip before Done Shopping. Shop timer **90 s** (`ShopTimeLimitSeconds`);
   last 15 s: red pulsing timer + one-off banner, translucent 3-2-1 pop (`ShopView`).
   A pack still open at the timeout is **submitted**: the cards selected so far are

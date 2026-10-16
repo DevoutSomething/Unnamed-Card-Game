@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Pickpocket",
   "energyCost": 2,
-  "goldCost": 0,
+  "goldCost": 45,
   "description": "Rob 3.",
   "rarity": "Common",
   "heroes": [],

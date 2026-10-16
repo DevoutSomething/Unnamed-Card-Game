@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Pugilist",
   "energyCost": 1,
-  "goldCost": 0,
+  "goldCost": 30,
   "description": "",
   "rarity": "Common",
   "heroes": [],

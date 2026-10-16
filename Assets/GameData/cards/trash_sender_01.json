@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Trash Sender",
   "energyCost": 4,
-  "goldCost": 35,
+  "goldCost": 70,
   "description": "When played, shuffle 2 Clutter (2-cost 0/2) into the enemy player's deck.",
   "rarity": "Rare",
   "heroes": [],

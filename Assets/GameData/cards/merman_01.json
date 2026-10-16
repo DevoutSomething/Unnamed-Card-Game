@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Merman",
   "energyCost": 2,
-  "goldCost": 0,
+  "goldCost": 35,
   "description": "Precision. Aquatic.",
   "rarity": "Common",
   "heroes": [

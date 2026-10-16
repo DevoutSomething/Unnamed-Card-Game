@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Spiteful Brute",
   "energyCost": 4,
-  "goldCost": 60,
+  "goldCost": 35,
   "description": "Has +1 attack for each card in the enemy's hand.",
   "rarity": "Mythic",
   "heroes": [],

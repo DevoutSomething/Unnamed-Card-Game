@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Zap",
   "energyCost": 1,
-  "goldCost": 15,
+  "goldCost": 30,
   "description": "Deal 2 damage to anything.",
   "rarity": "Common",
   "heroes": [],

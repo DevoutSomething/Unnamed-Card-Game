@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Patient",
   "energyCost": 3,
-  "goldCost": 0,
+  "goldCost": 45,
   "description": "When you heal this, it gains +1/+1.",
   "rarity": "Common",
   "heroes": [],

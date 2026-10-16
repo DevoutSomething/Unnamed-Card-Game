@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Incinerate",
   "energyCost": 2,
-  "goldCost": 25,
+  "goldCost": 60,
   "description": "Deal 4 damage to a guy.",
   "rarity": "Rare",
   "heroes": [],

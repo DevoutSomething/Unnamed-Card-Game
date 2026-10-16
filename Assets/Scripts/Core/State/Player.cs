@@ -119,7 +119,9 @@ namespace Game.Core.State {
             Id = id;
             MaxHealth = 30;
             Health = MaxHealth;
-            Gold = 50;
+            // No starting gold here: a purse is a match-setup concern, not a
+            // property of the type. CommandResolver.StartingGold is dealt out in
+            // HandleStartGame, so a Player built outside a match starts broke.
         }
 
         public List<Archetype> Archetypes = new List<Archetype>();

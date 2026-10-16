@@ -109,22 +109,26 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void RarePack_Costs100_AndCanBeBoughtRepeatedly()
+        public void RarePack_ChargesItsPrice_AndCanBeBoughtRepeatedly()
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            p0.Gold = 250;
+            // Read the price rather than hardcoding it, so retuning the economy
+            // doesn't break this test — it's about charging and repeatability.
+            int price = PackCatalog.Rare.GoldCost;
+            int change = price / 2;
+            p0.Gold = price * 2 + change;      // enough for two, not three
 
             AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
-            Assert.AreEqual(150, p0.Gold);
+            Assert.AreEqual(price + change, p0.Gold);
             Submit(state, new ResolvePackCommand(0, new int[0]));
 
             AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
-            Assert.AreEqual(50, p0.Gold);
+            Assert.AreEqual(change, p0.Gold);
             Submit(state, new ResolvePackCommand(0, new int[0]));
 
             AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
-            Assert.AreEqual(50, p0.Gold, "a rejected buy never charges");
+            Assert.AreEqual(change, p0.Gold, "a rejected buy never charges");
         }
 
         [Test]
@@ -194,7 +198,7 @@ namespace Game.Core.Tests
             var seen = new List<string>();
             for (int i = 0; i < 60; i++)
             {
-                p0.Gold = 100;
+                p0.Gold = PackCatalog.Rare.GoldCost;   // exactly enough, whatever it costs
                 AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
                 Assert.AreEqual(4, p0.OpenPack.Count);
                 seen.AddRange(p0.OpenPack.Select(c => c.DefinitionId));

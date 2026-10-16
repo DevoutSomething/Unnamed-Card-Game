@@ -258,11 +258,14 @@ namespace Game.Core.Tests
             Deploy(state, playerId: 1, laneIndex: 1, slot: 1, attack: 0, health: 10);
 
             int p0Before = p0.Gold, p1Before = p1.Gold;
+            // Round income lands on the same beat as mining (both are part of the
+            // energy block), so it is in the expected totals rather than ignored.
+            int income = CommandResolver.RoundIncomeFor(state.RotationIndex);
 
             AdvanceThroughFirstCombat(state);
 
-            Assert.AreEqual(p0Before + 10, p0.Gold, "5 gold x P0's 2 guys");
-            Assert.AreEqual(p1Before + 5, p1.Gold, "5 gold x P1's 1 guy — both sides mine at once");
+            Assert.AreEqual(p0Before + income + 10, p0.Gold, "5 gold x P0's 2 guys, on top of round income");
+            Assert.AreEqual(p1Before + income + 5, p1.Gold, "5 gold x P1's 1 guy — both sides mine at once");
         }
 
         [Test]
@@ -291,11 +294,14 @@ namespace Game.Core.Tests
             var state = NewGameWithLane(LaneCatalog.Goldmine, laneIndex: 1);
             int p0Before = state.Players[0].Gold;
             int p1Before = state.Players[1].Gold;
+            int income = CommandResolver.RoundIncomeFor(state.RotationIndex);
 
+            // Both players still collect round income — the point is that the mine
+            // itself adds nothing on top of it.
             AdvanceThroughFirstCombat(state);
 
-            Assert.AreEqual(p0Before, state.Players[0].Gold, "an empty mine pays nobody");
-            Assert.AreEqual(p1Before, state.Players[1].Gold);
+            Assert.AreEqual(p0Before + income, state.Players[0].Gold, "an empty mine pays nobody");
+            Assert.AreEqual(p1Before + income, state.Players[1].Gold);
         }
 
         // ---------- assignment ----------

@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Rage",
   "energyCost": 2,
-  "goldCost": 0,
+  "goldCost": 20,
   "description": "Give a friendly guy +1 Attack and Overkill.",
   "rarity": "Rare",
   "heroes": [],

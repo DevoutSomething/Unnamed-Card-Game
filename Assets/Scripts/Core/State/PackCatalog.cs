@@ -35,7 +35,14 @@ namespace Game.Core.Packs
         /// player's classes (the Test Pack rolls the "test" cards).</summary>
         public string PoolTag;
 
-        // Relative chances per card, normally out of 100.
+        // Relative chances per card. Only the ratio within a pack matters — the
+        // roller sums the pack's own weights and rolls against that total — so a
+        // pack needing finer odds than 1% can use a per-mille scale (the Free pack
+        // does, for its sub-1% top end).
+        //
+        // A rolled rarity the player's pool can't fill falls back DOWN first, then
+        // up (PickPackCard), so a Legendary weight is worth little to a hero with
+        // no Legendary in class. That is already priced into the EVs below.
         public int CommonWeight;
         public int RareWeight;
         public int EpicWeight;
@@ -64,13 +71,17 @@ namespace Game.Core.Packs
         {
             Id = "free",
             DisplayName = "Free Pack",
-            Description = "4 cards. Free once per shop.",
+            Description = "4 cards, mostly Common. Free once per shop.",
             GoldCost = 0,
             OncePerShopVisit = true,
-            CommonWeight = 60,
-            RareWeight = 35,
-            EpicWeight = 5,
-            LegendaryWeight = 0,
+            // Per-mille, so the top end can be genuinely rare: 65% / 30% / 4%
+            // / 0.8% / 0.2%. A Legendary here is a once-in-a-match thrill, not
+            // something to plan around.
+            CommonWeight = 650,
+            RareWeight = 300,
+            EpicWeight = 40,
+            MythicWeight = 8,
+            LegendaryWeight = 2,
         };
 
         public static readonly PackDefinition Rare = new PackDefinition
@@ -78,7 +89,12 @@ namespace Game.Core.Packs
             Id = "rare",
             DisplayName = "Rare Pack",
             Description = "4 cards, mostly Rare or better.",
-            GoldCost = 100,
+            // Price = EV x keepRate (see tools/costing.json "packPricing").
+            // EV is built from the MODEL ONLY — budget curve x rarity multiplier x
+            // these weights, at the reference energy — never from the cards that
+            // happen to exist, so rebalancing the set never moves this number.
+            // EV 315 x 0.75 = 236 -> 235.
+            GoldCost = 235,
             OncePerShopVisit = false,
             CommonWeight = 10,
             RareWeight = 75,
@@ -91,7 +107,12 @@ namespace Game.Core.Packs
             Id = "legendary",
             DisplayName = "Legendary Pack",
             Description = "4 cards, Rare or better — Mythics and Legendaries live here.",
-            GoldCost = 350,
+            // EV x keepRate, as above: 407 x 0.75 = 305.
+            // Note a hero with no in-class Legendary still gets real value: the
+            // roll falls back DOWN to Mythic/Epic (PickPackCard). The price does
+            // not discount for that, because thin rarities are a content gap to
+            // fix by adding cards, not something to bake into a price.
+            GoldCost = 305,
             OncePerShopVisit = false,
             CommonWeight = 0,
             RareWeight = 25,

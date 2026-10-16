@@ -24,6 +24,27 @@ namespace Game.Core.Server
         /// <summary>Cards a hand can hold; draws and conjures past it are lost.
         /// Public so the hand's fan layout (BoardView) is built around it.</summary>
         public const int MaxHandSize = 9;
+        /// <summary>The purse each player is dealt at match start. Lives here
+        /// with the other match knobs rather than in the Player ctor, so a Player
+        /// built for a test starts broke. Easily changeable.</summary>
+        private const int StartingGold = 100;
+
+        /// <summary>Gold both players collect every energy block — i.e. after each
+        /// combat, TWICE a rotation, on the same beat the energy cap grows. Before
+        /// this existed every coin after the opening purse came from kill bounties,
+        /// so a player losing on board earned nothing and could never buy back in.
+        /// Ramps with the rotation so early shops stay tight while late ones can
+        /// reach a pack. Both easily changeable.</summary>
+        private const int GoldIncomeBase = 50;
+        private const int GoldIncomeRampPerRotation = 20;
+
+        /// <summary>What each player collects at every energy block of the given
+        /// rotation — paid twice a rotation, so a rotation is worth double this.
+        /// Public so tests (and any UI showing the next payout) read the schedule
+        /// instead of copying the formula.</summary>
+        public static int RoundIncomeFor(int rotationIndex) =>
+            GoldIncomeBase + GoldIncomeRampPerRotation * rotationIndex;
+
         private const int ShopOfferCount = 10;
         private const int ShopRemoveBaseCost = 5;
         private const int ShopRemoveCostIncrement = 5;
@@ -380,6 +401,10 @@ namespace Game.Core.Server
                     player.CurrentEnergy = player.EnergyPerTurn;
                     events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
 
+                    // Through GiveGold, not a bare assignment, so the opening purse
+                    // emits a GoldGainedEvent like every other gold change.
+                    MutationHelper.GiveGold(player, StartingGold, events);
+
                     for (int i = 0; i < StartingHandSize; i++)
                         DrawCard(state, player, events);
                 }
@@ -404,6 +429,8 @@ namespace Game.Core.Server
                 player.EnergyPerTurn = StartingEnergyCap;
                 player.CurrentEnergy = player.EnergyPerTurn;
                 events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
+
+                MutationHelper.GiveGold(player, StartingGold, events);   // emits, see above
             }
 
             state.SlotIndex = 0;
@@ -2078,17 +2105,25 @@ namespace Game.Core.Server
             state.SlotIndex < Array.FindIndex(Rotation.Slots, s => s.Type == SlotType.Combat);
 
         /// <summary>
-        /// Combat ends a block: both players' energy caps grow and refill, and
-        /// the lanes' upkeep runs. Cards are NOT drawn here — each player draws
-        /// at the start of their own turn (ApplyStartOfTurn).
+        /// Combat ends a block: both players' energy caps grow and refill, both
+        /// collect their round income, and the lanes' upkeep runs. Cards are NOT
+        /// drawn here — each player draws at the start of their own turn
+        /// (ApplyStartOfTurn).
+        ///
+        /// Note this runs after EACH of the rotation's two Combat slots, so the
+        /// energy cap really grows +2 per rotation and income pays out twice.
         /// </summary>
         private static void StartNewEnergyBlock(GameState state, List<GameEvent> events)
         {
+            int income = RoundIncomeFor(state.RotationIndex);
+
             foreach (var player in state.Players)
             {
                 player.EnergyPerTurn += EnergyCapGrowthPerBlock;
                 player.CurrentEnergy = player.EnergyPerTurn;
                 events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
+
+                MutationHelper.GiveGold(player, income, events);
             }
 
             ApplyLaneEnergyResetEffects(state, events);

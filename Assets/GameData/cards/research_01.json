@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Research",
   "energyCost": 2,
-  "goldCost": 20,
+  "goldCost": 30,
   "description": "Draw 2 cards.",
   "rarity": "Common",
   "heroes": [],

@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Overfill",
   "energyCost": 2,
-  "goldCost": 35,
+  "goldCost": 15,
   "description": "Shuffle a Clutter (2-cost 0/2) into the enemy player's deck. Draw a card.",
   "rarity": "Rare",
   "heroes": [],

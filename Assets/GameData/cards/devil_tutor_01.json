@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Devil Tutor",
   "energyCost": 2,
-  "goldCost": 60,
+  "goldCost": 15,
   "description": "As an extra cost, lose 2 life. Search your deck for a card and put it into your hand, then shuffle your deck.",
   "rarity": "Mythic",
   "heroes": [],

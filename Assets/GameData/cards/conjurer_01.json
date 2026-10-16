@@ -3,7 +3,7 @@
   "type": "guy",
   "displayName": "Conjurer",
   "energyCost": 2,
-  "goldCost": 40,
+  "goldCost": 35,
   "description": "On play: conjure a random guy that costs 1 less.",
   "rarity": "Epic",
   "heroes": [],

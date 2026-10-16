@@ -3,7 +3,7 @@
   "type": "spell",
   "displayName": "Field Study",
   "energyCost": 3,
-  "goldCost": 30,
+  "goldCost": 70,
   "description": "Draw 2 cards and heal a guy for 4.",
   "rarity": "Rare",
   "heroes": [],
