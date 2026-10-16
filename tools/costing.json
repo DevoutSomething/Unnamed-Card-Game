@@ -22,13 +22,19 @@
     "",
     "The anchor is a 2-energy Common guy = 50 gold."
   ],
-
   "budget": {
     "_comment": "value(energy+1) per card type, then x rarityMultiplier, snapped to 5. Guys escalate (a body keeps paying out every combat); spells are flat 10/energy (one shot).",
-    "guy":   { "base": 25, "per": 10, "ramp": 5 },
-    "spell": { "base": 15, "per": 10, "ramp": 0 }
+    "guy": {
+      "base": 25,
+      "per": 10,
+      "ramp": 5
+    },
+    "spell": {
+      "base": 15,
+      "per": 10,
+      "ramp": 0
+    }
   },
-
   "rarityMultiplier": {
     "_comment": "Steep on purpose: legendaries are hard to get and should feel it. They are meant to spend the premium on EFFECTS, not a huge body - nothing here stops you printing a turn-one bomb.",
     "Common": 1.0,
@@ -37,7 +43,6 @@
     "Mythic": 2.5,
     "Legendary": 3.0
   },
-
   "stats": {
     "_comment": "Per-point costs stay flat; ALL the escalation lives in totalRamp, which only bites above totalFree. attack > health because combat is simultaneous - a dying guy still swings, so attack always pays out once while health is conditional.",
     "attack": 10,
@@ -45,7 +50,6 @@
     "totalRamp": 5,
     "totalFree": 5
   },
-
   "bountyPercent": {
     "_comment": "Kill reward = budget * this / 100, snapped to 5. The percentage FALLS as rarity rises so a dead Legendary doesn't fund the comeback that beats you - but budget is x3, so the payout still climbs. Only paid on COMBAT kills (CombatResolver.AwardDeathRewards skips spell kills and lane hazards).",
     "Common": 50,
@@ -54,33 +58,79 @@
     "Mythic": 30,
     "Legendary": 30
   },
-
+  "packPricing": {
+    "_comment": "Pack price = EV x keepRate, snapped to 5, where EV = cardCount * SUM over rarities of (weight share * budget at referenceEnergy for that rarity). Built from the MODEL ONLY — this curve, rarityMultiplier, and the pack's weights in PackCatalog.cs. It deliberately does NOT look at the cards that exist: the set still needs rebalancing, so pricing off today's average budgets would bake in exactly the numbers we intend to change, and would have to be redone after every pass. keepRate < 1 because you do not keep all 4 cards; 0.75 assumes you keep 3 of 4. referenceEnergy is the energy of a 'typical' opened card — 2, the same anchor as the rest of the model (a 2-energy Common guy = 50 gold). Raising it raises every pack price.",
+    "keepRate": 0.75,
+    "referenceEnergy": 2,
+    "_derived": {
+      "freeEV": 241,
+      "rareEV": 315,
+      "legendaryEV": 407,
+      "prices": {
+        "free": 0,
+        "rare": 235,
+        "legendary": 305
+      }
+    }
+  },
   "fieldEffects": {
     "_comment": "Card FIELDS that aren't abilities, so they have nowhere in abilities.json to live. Priced with the same three dials. 'conjure' sits on the shared CardDefinition base, so guys can carry it too.",
-    "damageAmount": { "base": 15, "per": 15, "ramp": 0,
-                      "note": "KNOWN GAP: spellTarget isn't priced, so an AnyCharacter spell (can go face) costs the same as AnyGuy." },
-    "healAmount":   { "base": 10, "per": 10, "ramp": 0,
-                      "note": "One-shot, unlike the recurring StartOfCombat lane heal." },
-    "buffAttack":   { "base": 10, "per": 10, "ramp": 0,
-                      "note": "Under the raw attack weight: the buff dies with its host and costs you a card." },
-    "buffHealth":   { "base": 5,  "per": 5,  "ramp": 0,
-                      "note": "Low base so a +X/+X spell isn't charged two full entry fees." },
-    "drawCount":    { "base": 15, "per": 15, "ramp": 0,
-                      "note": "Same price as the draw ability - both are one-shot on play." },
-    "tutorCount":   { "base": 35, "per": 30, "ramp": 0,
-                      "note": "ANY card out of a 10-card deck is close to 'play your best card on demand'." },
-    "conjure":      { "base": 20, "per": 20, "ramp": 5,
-                      "note": "Better than a draw: it doesn't deplete your deck. KNOWN GAP: conjure filters (costReduction, rarity, stat bonuses) aren't priced, so a heavily-buffed conjure reads cheap." },
-    "lifeCost":     { "base": 10, "per": 10, "ramp": 5,
-                      "note": "DRAWBACK - subtracted. Same idea as bloodprice." }
+    "damageAmount": {
+      "base": 15,
+      "per": 15,
+      "ramp": 0,
+      "note": "KNOWN GAP: spellTarget isn't priced, so an AnyCharacter spell (can go face) costs the same as AnyGuy."
+    },
+    "healAmount": {
+      "base": 10,
+      "per": 10,
+      "ramp": 0,
+      "note": "One-shot, unlike the recurring StartOfCombat lane heal."
+    },
+    "buffAttack": {
+      "base": 10,
+      "per": 10,
+      "ramp": 0,
+      "note": "Under the raw attack weight: the buff dies with its host and costs you a card."
+    },
+    "buffHealth": {
+      "base": 5,
+      "per": 5,
+      "ramp": 0,
+      "note": "Low base so a +X/+X spell isn't charged two full entry fees."
+    },
+    "drawCount": {
+      "base": 15,
+      "per": 15,
+      "ramp": 0,
+      "note": "Same price as the draw ability - both are one-shot on play."
+    },
+    "tutorCount": {
+      "base": 35,
+      "per": 30,
+      "ramp": 0,
+      "note": "ANY card out of a 10-card deck is close to 'play your best card on demand'."
+    },
+    "conjure": {
+      "base": 20,
+      "per": 20,
+      "ramp": 5,
+      "note": "Better than a draw: it doesn't deplete your deck. KNOWN GAP: conjure filters (costReduction, rarity, stat bonuses) aren't priced, so a heavily-buffed conjure reads cheap."
+    },
+    "lifeCost": {
+      "base": 10,
+      "per": 10,
+      "ramp": 5,
+      "note": "DRAWBACK - subtracted. Same idea as bloodprice."
+    }
   },
-
   "drawbacks": {
     "_comment": "Ability ids and field names whose cost is SUBTRACTED from the card rather than added. The dial IS the estimate of what the downside is worth - there is no separate refund rate or cap, so if a drawback is mispriced, change its dial.",
-    "ids": ["bloodprice", "lifeCost"]
+    "ids": [
+      "bloodprice",
+      "lifeCost"
+    ]
   },
-
   "grantedAbilityNote": "A spell's grantAbilityId is priced with that ability's own dials, at face value.",
-
   "defaultThreshold": 25
 }

@@ -192,6 +192,18 @@ a dying guy still swings, so attack always pays out once while health is conditi
   bounty percentages, and the spell **fields** (`damageAmount`, `drawCount`, `conjure`, …)
   that have no ability definition to live in.
 
+**Shop price = a card's COST**, written into `goldCost` by `cost_check.py --apply-gold`
+(dry run unless `--write`; it rewrites only that one line, preserving formatting). Cost, not
+budget, **on purpose**: budget is what a card's energy and rarity *allow*, so pricing from it
+would charge the same for a 3/3 and a 1/1 in the same slot. Cost is what the card actually
+spends, so a card tuned above curve on purpose is simply expensive and the price never lies
+about power. Budget keeps its own job — the line `cost-check` measures drift against.
+Two consequences, both intended: **rarity stops predicting price** (an undertuned Mythic can
+cost less than a Common), and **model error now reaches the shop directly**, which makes the
+dials in `abilities.json` matter much more than when they only drove a report.
+`goldCost` is hashed into `NetProtocol.Fingerprint`, so writing it needs **Import All** (a
+content change — no `Version` bump).
+
 **Rarity is steep on purpose** — `1.0 / 1.5 / 2.0 / 2.5 / 3.0`. Legendaries are hard to get
 and should feel it; the intent is they spend the premium on *effects*, not a huge body.
 
@@ -215,6 +227,7 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
     cost_check.py --under --rarity Epic      # undercosted Epics
     cost_check.py --type spell               # spells only
     cost_check.py --explain giantape_01      # line-by-line math
+    cost_check.py --apply-gold               # preview shop prices; --write to apply
 
 ### Recipes
 - **New card**: write JSON → `cards.py validate` + `cost_check.py` → art script → Import All.
