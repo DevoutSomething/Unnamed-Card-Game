@@ -311,6 +311,16 @@
       "target": "Self",
       "costPerX": 2.0,
       "flatCost": 0.5
+    },
+    {
+      "abilityId": "entomb",
+      "displayName": "Entomb",
+      "description": "When played, both players put {X} card(s) from their hand on the bottom of their deck.",
+      "trigger": "OnPlay",
+      "effect": "ForceBottomDeck",
+      "target": "BothPlayers",
+      "costPerX": 0.5,
+      "flatCost": 0.25
     }
   ]
 }

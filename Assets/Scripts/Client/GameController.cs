@@ -112,12 +112,17 @@ namespace Game.Client
             get
             {
                 if (_actingPlayerId.HasValue) return _actingPlayerId.Value;
-                // Hot-seat, combat waiting on a hand choice: show the player who has
-                // to make it (their hand is the one that matters right now).
-                if (_server.State.AwaitingChoicesAfterCombat)
-                    foreach (var p in _server.State.Players)
+                var state = _server.State;
+                int active = state.ActivePlayerId;
+                // Hot-seat, someone owes a hand choice: show the player who has to
+                // make it (their hand is the one that matters right now) — after a
+                // combat, or once the active player has made their own picks
+                // (Discard / Stone Warden aimed at the opponent mid-turn).
+                // Otherwise the opponent could never see their hand to choose.
+                if (state.AwaitingChoicesAfterCombat ||
+                    (active >= 0 && !state.Players[active].HasPendingChoice))
+                    foreach (var p in state.Players)
                         if (p.HasPendingHandChoice) return p.Id;
-                int active = _server.State.ActivePlayerId;
                 return active >= 0 ? active : 0;
             }
         }

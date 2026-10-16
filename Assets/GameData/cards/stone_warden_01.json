@@ -1,0 +1,22 @@
+{
+  "cardId": "stone_warden_01",
+  "type": "guy",
+  "displayName": "Stone Warden",
+  "energyCost": 3,
+  "goldCost": 100,
+  "description": "When played both players put one card from their hand on the bottom of their deck.",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": ["Tank"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 2,
+  "baseHealth": 4,
+  "abilities": [
+    {
+      "id": "entomb",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 40
+}

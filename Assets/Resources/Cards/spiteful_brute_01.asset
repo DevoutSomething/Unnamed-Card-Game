@@ -36,7 +36,7 @@ MonoBehaviour:
     AttackBonus: 0
     HealthBonus: 0
   BaseAttack: 0
-  BaseHealth: 3
+  BaseHealth: 4
   Abilities:
   - Id: spite
     X: 1

@@ -62,6 +62,7 @@ namespace Game.Core.Abilities
         RandomEnemy,
         OwnedGuys,      // every guy the owner controls, anywhere on the board —
                         // including ones played later (augments)
+        BothPlayers,    // the owner AND the enemy, each on their own (Stone Warden's entomb)
     }
 
     /// <summary>
