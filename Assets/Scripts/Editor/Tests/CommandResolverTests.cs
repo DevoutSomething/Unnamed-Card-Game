@@ -749,7 +749,7 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Shop_EnteringPhase_SetsA45SecondDeadline()
+        public void Shop_EnteringPhase_SetsTheShopDeadline()
         {
             ConfigureShopCatalog();
             var state = NewGame();
@@ -762,8 +762,8 @@ namespace Game.Core.Tests
             Assert.Greater(pause.TotalSeconds, 0, "the pause is still ahead when the phase begins");
             Assert.LessOrEqual(pause.TotalSeconds, 10, "and it's brief");
             var shoppingTime = state.ShopDeadlineUtc.Value - state.InterludeOpensUtc.Value;
-            Assert.AreEqual(45, shoppingTime.TotalSeconds, 0.001,
-                "a full 45s of shopping, counted from when the shop actually opens");
+            Assert.AreEqual(CommandResolver.ShopTimeLimitSeconds, shoppingTime.TotalSeconds, 0.001,
+                "a full shop timer's worth of shopping, counted from when the shop actually opens");
         }
 
         [Test]

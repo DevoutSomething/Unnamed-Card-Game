@@ -296,7 +296,7 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
   **DOWN** first (4 of 6 heroes have no in-class Legendary today), and the two existing
   Mythics are undertuned enough that a pool-derived EV would price the Legendary pack
   *below* the Rare pack. Pack cards roll from the hero's classes (+ neutral cards), falling back to lower rarities. The pack column sizes its tiles to fit.
-  Must Add/Skip before Done Shopping. Shop timer **90 s** (`ShopTimeLimitSeconds`);
+  Must Add/Skip before Done Shopping. Shop timer **60 s** (`CommandResolver.ShopTimeLimitSeconds`, public);
   last 15 s: red pulsing timer + one-off banner, translucent 3-2-1 pop (`ShopView`).
   A pack still open at the timeout is **submitted**: the cards selected so far are
   added (`Player.OpenPackSelected`, synced on every click via `SelectPackCardsCommand`

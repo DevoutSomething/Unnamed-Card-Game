@@ -48,7 +48,10 @@ namespace Game.Core.Server
         private const int ShopOfferCount = 10;
         private const int ShopRemoveBaseCost = 5;
         private const int ShopRemoveCostIncrement = 5;
-        private const int ShopTimeLimitSeconds = 60; 
+        /// <summary>How long a shop visit lasts, from when the screen actually
+        /// opens (after the reveal pause). Public so tests and UI read the real
+        /// number rather than copying it. Easily changeable.</summary>
+        public const int ShopTimeLimitSeconds = 60;
 
         /// <summary>The pause after the rotation's last combat before a shop or
         /// augment screen opens, so its results can be seen. Easily changeable.</summary>
