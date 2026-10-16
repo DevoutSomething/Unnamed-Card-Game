@@ -221,8 +221,9 @@ namespace Game.Core.Server
 
         /// <summary>
         /// Queues the hand choices a card's <paramref name="trigger"/> abilities
-        /// force: ForceDiscard / ForceTopDeck aimed at the EnemyPlayer (the
-        /// source's opponent) or the Owner (a self-cost). The player then has to
+        /// force: ForceDiscard / ForceTopDeck / ForceBottomDeck aimed at the
+        /// EnemyPlayer (the source's opponent), the Owner (a self-cost) or
+        /// BothPlayers (each owes it — Stone Warden). The player then has to
         /// pick the cards themselves (ChooseHandCardCommand). Shared by every
         /// trigger — OnPlay (Discard), OnDamageHero (the Trasher's trash) — so a
         /// new card only needs a new abilities.json entry.
@@ -233,9 +234,13 @@ namespace Game.Core.Server
             if (source == null) return;
             foreach (var target in new[] { AbilityTarget.EnemyPlayer, AbilityTarget.Owner })
             {
-                int discards = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceDiscard, target);
-                int topDecks = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceTopDeck, target);
-                int bottomDecks = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceBottomDeck, target);
+                // "Both players" lands on each side as if it were aimed at them alone.
+                int discards = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceDiscard, target)
+                             + AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceDiscard, AbilityTarget.BothPlayers);
+                int topDecks = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceTopDeck, target)
+                             + AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceTopDeck, AbilityTarget.BothPlayers);
+                int bottomDecks = AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceBottomDeck, target)
+                                + AbilityRuntime.Sum(source, trigger, AbilityEffect.ForceBottomDeck, AbilityTarget.BothPlayers);
                 if (discards <= 0 && topDecks <= 0 && bottomDecks <= 0) continue;
 
                 var player = state.Players[target == AbilityTarget.Owner ? source.OwnerId : 1 - source.OwnerId];

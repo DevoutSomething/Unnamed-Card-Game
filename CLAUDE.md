@@ -250,6 +250,11 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
   Blocks acting like a tutor (no timer); dropped if the enemy side is full. Card: `rubble_master_01`.
 - **Spite** (`AttackPerEnemyHandCard`): +X attack per enemy hand card, a continuous effect like
   bulk (`CardInstance.HandSizeBonus`, attack only). Card: `spiteful_brute_01` (placeholder name).
+- **Symmetric hand choices** (`AbilityTarget.BothPlayers`, handled in `MutationHelper.QueueHandChoices`
+  for ForceDiscard/TopDeck/BottomDeck): each player owes X as if it were aimed at them alone. Ability
+  `entomb` (OnPlay, both bottom-deck X). Card: `stone_warden_01` (Tank Epic 2/3, 3 energy). Hot-seat:
+  `GameController.ActingPlayerId` hands the screen to whoever owes a hand choice once the active player
+  owes nothing (so the victim of Discard/Entomb can actually pick); both clocks start together.
 - **Augment triggers**: `DrawStep` = the regular start-of-turn draw in `ApplyStartOfTurn`.
   Study Habit (`turndraw`) uses it: +1 card only when you'd normally draw (not on spell
   slots, not in the opening stretch). StartOfTurn drives goldgen-style augments, same beat.

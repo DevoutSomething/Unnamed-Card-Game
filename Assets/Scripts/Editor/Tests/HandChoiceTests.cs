@@ -32,6 +32,8 @@ namespace Game.Core.Tests
                 Effect = AbilityEffect.StatsPerEnemyDeckCard, Target = AbilityTarget.Self });
             db.Register(new AbilityDefinition { AbilityId = "discard", Trigger = AbilityTrigger.OnPlay,
                 Effect = AbilityEffect.ForceDiscard, Target = AbilityTarget.EnemyPlayer });
+            db.Register(new AbilityDefinition { AbilityId = "entomb", Trigger = AbilityTrigger.OnPlay,
+                Effect = AbilityEffect.ForceBottomDeck, Target = AbilityTarget.BothPlayers });
             AbilityRuntime.Configure(db);
         }
 
@@ -81,6 +83,50 @@ namespace Game.Core.Tests
             Assert.IsFalse(p1.Deck.Contains(victim), "discarded, not put back");
             Assert.AreEqual(1, chose.OfType<CardDiscardedEvent>().Count());
             Assert.IsFalse(Rejected(Submit(state, new EndPhaseCommand(1))), "free to act again");
+        }
+
+        [Test]
+        public void Entomb_OnPlay_BothPlayersPutACardOnTheBottom()
+        {
+            var state = NewGame();
+            var p0 = state.Players[0];
+            var p1 = state.Players[1];
+            var warden = Guy(state, 0, 2, 3, ("entomb", 1));
+            p0.cardsInHand.Add(warden);
+            p0.CurrentEnergy = 9;
+
+            var events = Submit(state, new PlayCardCommand(0, warden.InstanceId, LaneIndex: 0));
+            Assert.AreEqual(1, p0.PendingBottomDecks, "the caster owes one too");
+            Assert.AreEqual(1, p1.PendingBottomDecks);
+            Assert.AreEqual(0, p0.PendingDiscards + p0.PendingTopDecks + p1.PendingDiscards + p1.PendingTopDecks);
+            Assert.AreEqual(2, events.OfType<HandChoiceRequiredEvent>().Count());
+            Assert.IsTrue(Rejected(Submit(state, new EndPhaseCommand(0))), "the caster picks before acting");
+
+            foreach (var p in new[] { p0, p1 })
+            {
+                var chosen = p.cardsInHand[0];
+                var chose = Submit(state, new ChooseHandCardCommand(p.Id, chosen.InstanceId));
+                Assert.AreEqual(1, chose.OfType<CardPutOnBottomOfDeckEvent>().Count());
+                Assert.AreSame(chosen, p.Deck.Last(), "it went to the bottom");
+                Assert.IsFalse(p.HasPendingHandChoice);
+            }
+            Assert.IsFalse(Rejected(Submit(state, new EndPhaseCommand(0))), "free to act again");
+        }
+
+        [Test]
+        public void Entomb_CasterWithAnEmptyHand_OnlyTheEnemyOwes()
+        {
+            var state = NewGame();
+            var p0 = state.Players[0];
+            p0.cardsInHand.Clear();
+            var warden = Guy(state, 0, 2, 3, ("entomb", 1));
+            p0.cardsInHand.Add(warden);
+            p0.CurrentEnergy = 9;
+
+            Submit(state, new PlayCardCommand(0, warden.InstanceId, LaneIndex: 0));
+            Assert.AreEqual(0, p0.PendingBottomDecks, "the Warden itself left the hand; nothing to give up");
+            Assert.AreEqual(1, state.Players[1].PendingBottomDecks);
+            Assert.IsFalse(Rejected(Submit(state, new EndPhaseCommand(0))));
         }
 
         [Test]
