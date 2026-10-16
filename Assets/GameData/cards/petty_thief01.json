@@ -1,0 +1,25 @@
+{
+  "cardId": "petty_thief01",
+  "type": "guy",
+  "displayName": "Petty Thief",
+  "energyCost": 1,
+  "goldCost": 35,
+  "description": "",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Bruiser",
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 2,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "rob",
+      "x": 3
+    }
+  ],
+  "killRewardGold": 20
+}

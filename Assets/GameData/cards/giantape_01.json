@@ -3,8 +3,8 @@
   "type": "guy",
   "displayName": "Giant Ape",
   "energyCost": 5,
-  "goldCost": 340,
-  "description": "Powerful and aggressive.",
+  "goldCost": 200,
+  "description": "big ape",
   "rarity": "Rare",
   "heroes": [],
   "archetypes": [
@@ -12,13 +12,13 @@
   ],
   "tribes": [],
   "tags": [],
-  "baseAttack": 7,
-  "baseHealth": 7,
+  "baseAttack": 6,
+  "baseHealth": 5,
   "abilities": [
     {
       "id": "overkill",
       "x": 1
     }
   ],
-  "killRewardGold": 80
+  "killRewardGold": 75
 }

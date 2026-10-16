@@ -1,0 +1,27 @@
+{
+  "cardId": "ghost",
+  "type": "guy",
+  "displayName": "Ghost",
+  "energyCost": 3,
+  "goldCost": 200,
+  "description": "",
+  "rarity": "Legendary",
+  "heroes": [
+    "thief"
+  ],
+  "archetypes": [
+    "Assassin",
+    "Bruiser"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 5,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "dodge",
+      "x": 5
+    }
+  ],
+  "killRewardGold": 65
+}
