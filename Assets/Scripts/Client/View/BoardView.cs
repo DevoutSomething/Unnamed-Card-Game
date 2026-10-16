@@ -160,6 +160,7 @@ namespace Game.Client.View
         bool _handDragInProgress;
         GameObject _gameOverOverlay;
         Text _gameOverLabel;
+        Button _gameOverRoomButton, _gameOverMenuButton;
         GameObject _canvasRoot;
         RectTransform _canvasRect;
 
@@ -349,6 +350,11 @@ namespace Game.Client.View
             rotRect.pivot = new Vector2(1, 0.5f);
             rotRect.sizeDelta = new Vector2(340, 0);   // room for "ROTATION n · ENDS WITH X"
             rotRect.anchoredPosition = new Vector2(-20, 0);
+
+            // Menu: a quiet button at the bar's left end — the way out of a match
+            // (GameController asks to confirm, and online tells the other player).
+            UiKit.Button(bar, "MenuButton", "MENU", new Color(1f, 1f, 1f, 0.14f), new Vector2(0f, 0.5f),
+                         new Vector2(12f, 0f), new Vector2(92f, 32f), () => _controller.OnMenuClicked(), 15, 10f);
         }
 
         void BuildStatBar(Transform canvas)
@@ -1267,18 +1273,21 @@ namespace Game.Client.View
                                       68, TextAnchor.MiddleCenter);
             _gameOverLabel.fontStyle = FontStyle.Bold;
 
-            // The one and only option here: back to the main menu. No in-place
-            // rematch, so there's nothing else this overlay needs to offer.
-            var btnRect = AddRect(rect, "MainMenuButton", new Vector2(0.5f, 0.38f), new Vector2(0.5f, 0.38f));
-            btnRect.sizeDelta = new Vector2(280, 72);
-            btnRect.gameObject.AddComponent<Image>().color = new Color(0.20f, 0.50f, 0.28f);
-            btnRect.gameObject.AddComponent<Button>().onClick.AddListener(() => _controller.ReturnToMainMenu());
-            var btnLabel = AddLabel(btnRect, "Label", Vector2.zero, Vector2.one, 26, TextAnchor.MiddleCenter);
-            btnLabel.text = "Main Menu";
-            btnLabel.fontStyle = FontStyle.Bold;
+            // Online: Back to Room (a rematch with the same opponent) or Leave.
+            // Local: just Main Menu. RedrawGameOver arranges them.
+            _gameOverRoomButton = UiKit.Button(rect, "BackToRoomButton", "Back to Room", UiKit.Go,
+                new Vector2(0.5f, 0.38f), new Vector2(-160f, 0f), new Vector2(280f, 72f),
+                () => _controller.OnBackToRoomClicked(), 26);
+            _gameOverMenuButton = UiKit.Button(rect, "MainMenuButton", "Main Menu", UiKit.Go,
+                new Vector2(0.5f, 0.38f), Vector2.zero, new Vector2(280f, 72f),
+                () => _controller.ReturnToMainMenu(), 26);
+            ((RectTransform)_gameOverRoomButton.transform).pivot = new Vector2(0.5f, 0.5f);
+            ((RectTransform)_gameOverMenuButton.transform).pivot = new Vector2(0.5f, 0.5f);
 
             _gameOverOverlay.SetActive(false);
         }
+
+        public bool Visible => _canvasRoot != null && _canvasRoot.activeSelf;
 
         /// <summary>Shows/hides the whole board canvas — used when backing out
         /// of an online match to the main menu, where the board would
@@ -1865,6 +1874,11 @@ namespace Game.Client.View
                 : viewerDead ? "You lose!" : "You win!";
             _gameOverLabel.color = (viewerDead && opponentDead) ? TextBright
                 : viewerDead ? AccentRed : AccentGreen;
+
+            bool online = _controller.IsOnline;
+            _gameOverRoomButton.gameObject.SetActive(online);
+            ((RectTransform)_gameOverMenuButton.transform).anchoredPosition = new Vector2(online ? 160f : 0f, 0f);
+            UiKit.SetButton(_gameOverMenuButton, true, online ? UiKit.Quiet : UiKit.Go, online ? "Leave" : "Main Menu");
             _gameOverOverlay.SetActive(true);
         }
 

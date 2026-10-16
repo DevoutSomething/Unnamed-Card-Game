@@ -48,36 +48,94 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   rides along automatically (computed get-only properties are written but ignored;
   use methods like `IsNewTurnPending()` for time-dependent checks).
   `Player.CardBack` is `[JsonIgnore]` (asset references can't cross the wire).
-- Handshake: guest sends `JoinRequestMessage { PlayerName, HeroId, Fingerprint }` →
-  host replies `WelcomeMessage { YourPlayerId = 1 }` or `JoinRejectedMessage { Reason }`
-  (lobby full, or **build mismatch**). Match starts when the host's first
-  `StateUpdateMessage` arrives. Drops raise `OnDisconnected`/`OnOpponentDisconnected`.
+- Handshake: guest sends `JoinRequestMessage { PlayerName, HeroId, Fingerprint, RejoinToken }`
+  → host replies `WelcomeMessage { YourPlayerId = 1, SessionToken, Rejoined }` or
+  `JoinRejectedMessage { Reason }` (game full, match in progress, **build mismatch**),
+  sent with `NetChannel.SendAndClose` so the reason arrives (no connection reset). A new
+  connection can do NOTHING until it has joined (pending list) and is dropped if silent
+  for `NetChannel.SilenceTimeoutMs` (10 s) — a stray connection can't lock the room.
+- **Liveness**: after the handshake both sides send `HeartbeatMessage` from a background
+  timer (every timeout/5); every read has the silence timeout, so a vanished peer (crash,
+  sleep, Wi-Fi) is noticed in ≤10 s. Heartbeats never reach the game. `Application.runInBackground
+  = true` (GameController.Start): the host's Update resolves BOTH players' moves.
+- **Room** (`Net/RoomState.cs`, owned by the host, broadcast as `RoomStateMessage` on every
+  change): two seats (name, hero, guest `Ready`, `InRoom`, `Connected`), `MatchRunning`,
+  chat (last 50, 200 chars; system lines have Seat -1). Guest → host: `RoomHeroMessage`
+  (ignored while Ready), `RoomReadyMessage`, `RoomChatMessage`, `RoomReturnMessage`
+  (back from results). `CanStart` = guest present, in room, ready. Game over (detected in
+  `ResolveAndBroadcast`) → `MatchRunning` false, both on results → Back to Room = rematch.
+  A match starts on the guest at the first `StateUpdateMessage` after the room says
+  `MatchRunning` (stray states outside a match are ignored).
+- **Rejoin**: a guest dropping mid-match keeps the seat (`Connected = false`); only the
+  holder of its `SessionToken` may retake it, and gets the current state immediately.
+  The guest's GameController retries every 2 s (~2 min) behind a blocking "reconnecting"
+  banner; the host sees "waiting for them to rejoin" + End Match. A deliberate leave sends
+  `ByeMessage { Reason }` (the text the OTHER player sees) — never mistaken for a drop.
+  `OnDestroy`/Menu ▸ Leave/Main Menu all say goodbye.
+- **Getting in** (no servers): `LanDiscovery` — the host's `LanBeacon` broadcasts a JSON beacon
+  (UDP 47777, every 1 s, all adapters' subnet broadcasts + loopback); `LanBrowser` lists
+  them (expire 3.5 s; status open/full/playing/rejoin; flags a different fingerprint).
+  `InviteCode` — IPv4+port+CRC-8 as Crockford base-32 `XXXX-XXXX-XXXX` (every 1-symbol
+  typo caught; O/I/L forgiven). `PortMapper` — UPnP (SSDP → device XML → SOAP AddPortMapping,
+  lease 2 h renewed, removed on close; 718/725 handled; CGNAT detected); the code is built
+  from the router's public address. "Find my public address" (api.ipify.org) only on click.
 - **Build fingerprint** (`NetProtocol`): a hash of `NetProtocol.Version` + every card's
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
-  hero archetypes. Needed because the guest renders cards/tooltips from **its own local
-  assets** while the host plays by its own. **Bump `NetProtocol.Version`** when adding a
-  command/event/state field an older build couldn't follow; content changes are hashed
-  automatically (so both players must have run Import All on the same data).
-- Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause) are
-  `DateTime` stamps set by the **host's** clock; both clients display countdowns with
-  their own clock (small skew = slightly off countdown, never a rules difference).
-  Deadlines are enforced by `ForceEnd*Command`s that are no-ops until the resolver's own
-  clock agrees.
+  hero archetypes + augment rarity/abilities. Needed because the guest renders
+  cards/tooltips from **its own local assets** while the host plays by its own. **Bump
+  `NetProtocol.Version`** (now **11**) when adding a command/event/message/state field an
+  older build couldn't follow; content changes are hashed automatically (so both players
+  must have run Import All on the same data).
+- Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
+  deadlines) are `DateTime` stamps set by the **host's** clock. Each `StateUpdateMessage`
+  carries `HostUtcTicks`; the guest estimates its clock skew (`ClockSkew`, least-delayed
+  of the last 20 samples) and `ClockSync.Rebase` moves EVERY public `DateTime?` on
+  GameState/Player onto its own clock (found by reflection — new stamps need no code).
+  Deadlines are enforced by `ForceEnd*Command`s, sent **only by the authority** (host /
+  local); they're no-ops until the resolver's own clock agrees.
 - Per-client identity: online `_actingPlayerId` is fixed (0/1), so `ShopViewerId`,
   `DrafterId`, the "YOUR TURN" popup and the hand/board perspective all use it; hot-seat
   (`IsHotSeat`) follows the active player and adds P1/P2 toggles in shop/augment.
 - Online is **never** `TestMode`: no dev tools, no Test Pack (resolver-enforced).
 - Not hidden-info safe: the guest receives both hands/decks (the UI only shows card
-  backs). Fine for friends; a redacted per-player view would be the fix.
-- LAN works directly; over the internet the host must port-forward TCP (default 7777).
+  backs). Fine for friends; a redacted per-player view would be the fix (user chose to
+  leave it for a later pass).
+- UI: main menu (`LobbyView`: name field, Play Online, Local Match, "Select Hero · X") ▸
+  **Play Online** (two cards: HOST A GAME | JOIN A GAME = LAN list with avatars + invite
+  code / IP box; "Playing as" name chip top-right; Back top-left) → **RoomView** (canvas
+  30: seat cards = avatar, name + **Rename** on your own seat, HOST/GUEST · YOU, hero ‹ ›,
+  status dot + READY chip; invite panel with code/Copy/router status; chat; Start/Ready +
+  Close/Leave) → match. Hero select = 3×2 tile grid with a Player 1/2 switch.
+- **Your name** lives in `GameController.PlayerName` (PlayerPrefs `ucg.playerName`; first
+  run = "Player NN"). Every name field (menu, Play Online chip, room Rename) calls
+  `SetPlayerName`, which saves it, refreshes the others, and in a room renames the seat
+  (host: `SetHostName`, which also updates the LAN beacon; guest: `RoomNameMessage`, v11).
+- **No-overlap layout rule** for these screens: cards are `UiKit.Card` flow layouts — every
+  label is a `FlowLabel` as tall as its wrapped text (never a fixed height for wrapping
+  text); single-line names in fixed slots go through `UiKit.SetFitted` (shortened with
+  "…"); long lines elsewhere use best-fit (router status, connection banner); chat runs
+  `UiKit.BreakLongWords`. Mocked with wrapping simulated (`lobby_mock.py` pattern): 0 overlaps
+  with 20-char names and long errors. `MatchOverlayView` (canvas 45, over
+  board/shop/draft) = connection banner + Leave confirm; the board's **MENU** button
+  (phase bar, left) opens it. Game over online: **Back to Room** / Leave. LobbyView canvas
+  is 60 (always above a match left behind). `UiKit` = the shared look (palette, rounded
+  buttons, inputs). Online flow lives in `GameController.Online.cs` (partial);
+  `UseServer()` swaps servers so rematches/rejoins never double-subscribe events.
+- Over the internet: works when UPnP opens the port (automatic), or with a manual TCP 7777
+  forward / a VPN like Tailscale (then "Find my public address" gives a code). CGNAT
+  connections can't host directly — the room says so.
 
 **Adding an online-safe feature checklist:** put the rule in `CommandResolver` behind a
 `Command` (never in a view); keep any new state in public fields/settable properties;
 use the acting player's id (`ShopViewerId`/`ActingPlayerId`), never "player 0"; any
-client-side-only gating (like the turn pause) must be safe if skipped; bump
-`NetProtocol.Version` if old builds can't follow; verify with a headless host+guest over
-localhost (both servers are in Assembly-CSharp and run outside Unity — pump both in a
-loop and compare `NetJson.Serialize(host.State)` with the guest's).
+client-side-only gating (like the turn pause) must be safe if skipped; time-based client
+polls go through the `authority` check in Update; bump `NetProtocol.Version` if old builds
+can't follow; verify with a headless host+guest over localhost (both servers are in
+Assembly-CSharp and run outside Unity — pump both in a loop and compare
+`NetJson.Serialize(host.State)` with the guest's, ignoring `*Utc` stamps, which the guest
+rebases). The `nettest` harness pattern (scratchpad) covered: room, lockstep, forged and
+pre-join commands, full/mismatch rejections, drop → rejoin, game over → rematch, Bye,
+silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
 
 ## Content pipeline (JSON is the source of truth)
 
@@ -181,7 +239,7 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. `NetProtocol.Version` is **9**.
+  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **11** — see Networking.)
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).

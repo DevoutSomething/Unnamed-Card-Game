@@ -2,52 +2,86 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Game.Core.Heroes;
+using Game.Net;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Game.Client.View
 {
     /// <summary>
-    /// Pre-match screens: main menu (local / host / join), the host's waiting
-    /// room, and the joining client's connection status. Built from code, same
-    /// philosophy as BoardView: this class only renders and forwards clicks —
-    /// GameController owns the actual LocalGameServer/NetworkHostServer/
-    /// NetworkClientServer and calls back in here to update status text.
+    /// The screens before a match:
+    ///   MAIN MENU    — your name (click to edit), Play Online, Local Match,
+    ///                  Select Hero (shows your current pick).
+    ///   PLAY ONLINE  — two columns: HOST A GAME, and JOIN A GAME (the games on
+    ///                  your network, found automatically — see LanBrowser — or
+    ///                  an invite code / IP). "Playing as" chip top-right renames you.
+    ///   SELECT HERO  — a grid of hero tiles with the classes each drafts, for
+    ///                  Player 1 or Player 2 (hot-seat).
+    /// The online room itself is RoomView.
+    ///
+    /// Layout rule that keeps text from ever overlapping: the screens are cards
+    /// built from UiKit flow rows — every label is as tall as its text needs
+    /// (wrapping pushes what's below it down), and single-line names in fixed
+    /// spots are shortened with "…" (UiKit.SetFitted).
+    ///
+    /// Pure view: renders and forwards clicks; GameController owns the servers
+    /// and your name (SetPlayerName — every name field shows the same one).
     /// </summary>
     public class LobbyView
     {
-        static readonly Color PanelColor = new Color(0f, 0f, 0f, 0.45f);
-        static readonly Color FieldColor = new Color(1f, 1f, 1f, 0.10f);
-        static readonly Color ErrorColor = new Color(1f, 0.55f, 0.5f);
-        static readonly Color HeroBoxColor = new Color(0.22f, 0.28f, 0.4f);
-        static readonly Color HeroBoxSelectedColor = new Color(0.3f, 0.55f, 0.35f);
+        const string PrefJoin = "ucg.joinText";
+        const int MaxListedGames = 5;
+
+        // Layout (easily changeable)
+        const float MenuW = 520f;
+        const float HostCardW = 440f, JoinCardW = 640f, CardGap = 24f;
+        const float CardsTop = 330f;   // the cards' top edge, up from screen centre
+        const float HeroTileW = 236f, HeroTileH = 96f, HeroGap = 14f;
 
         GameController _controller;
-
         GameObject _canvasRoot;
-        GameObject _mainMenuPanel;
-        GameObject _hostPanel;
-        GameObject _joinPanel;
+        GameObject _mainMenu, _online, _heroSelect;
 
-        InputField _nameInput;
-        InputField _addressInput;
-        Text _menuStatusLabel;
+        // Main menu
+        InputField _menuName;
+        Text _heroButtonLabel;
+        Text _menuStatus;
 
-        Text _hostAddressLabel;
-        Text _hostStatusLabel;
-        Button _startMatchButton;
+        // Play Online
+        InputField _onlineName;
+        Image _onlineAvatar;
+        Text _onlineInitial;
+        Text _onlineBackLabel;
+        Button _hostButton;
+        Text _searching;
+        readonly List<GameRow> _rows = new List<GameRow>();
+        Text _noGames;
+        Text _lanProblem;
+        InputField _codeInput;
+        Button _codeJoin;
+        Text _onlineStatus;
+        bool _connecting;
+        IReadOnlyList<LanGame> _games = Array.Empty<LanGame>();
 
-        Text _joinStatusLabel;
+        // Select Hero
+        readonly Button[] _playerTabs = new Button[2];
+        int _heroFor;   // which player the picker is assigning (0/1)
+        readonly List<HeroTile> _heroTiles = new List<HeroTile>();
 
-        GameObject _heroSelectPanel;
-        Text _heroToggleLabel;
-        int _heroSelectForPlayer;   // which player the picker is currently assigning (0/1)
-        readonly List<(string heroId, Image box)> _heroBoxes = new();
-        Text _heroTypesLabel;
-        string _hoveredHeroId;      // null = not hovering any hero box
+        class GameRow
+        {
+            public GameObject Root;
+            public Image Avatar;
+            public Text Initial, Name, Status;
+            public Button Join;
+        }
 
-        string PlayerName => string.IsNullOrWhiteSpace(_nameInput.text) ? "Player" : _nameInput.text.Trim();
+        class HeroTile
+        {
+            public string HeroId;
+            public Image Background, Accent;
+            public Text Name;
+        }
 
         // ------------------------------------------------------------------
         // Build (once)
@@ -57,25 +91,21 @@ namespace Game.Client.View
         {
             _controller = controller;
 
-            var canvasGo = new GameObject("LobbyCanvas",
-                typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
-            _canvasRoot = canvasGo;
-            var canvas = canvasGo.GetComponent<Canvas>();
-            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            var scaler = canvasGo.GetComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920, 1080);
-            scaler.matchWidthOrHeight = 0.5f;
-
+            _canvasRoot = UiKit.NewCanvas("LobbyCanvas", 60);   // above any match screen left behind it
             EnsureEventSystem();
 
-            var bg = AddRect(canvasGo.transform, "Background", Vector2.zero, Vector2.one);
-            bg.gameObject.AddComponent<Image>().color = new Color(0.09f, 0.11f, 0.13f);
+            var bg = UiKit.Fill(_canvasRoot.transform, "Background");
+            var bgImage = bg.gameObject.AddComponent<Image>();
+            bgImage.sprite = UiSprites.Load("fx/board_bg");
+            bgImage.color = bgImage.sprite != null ? new Color(0.62f, 0.64f, 0.70f) : new Color(0.06f, 0.07f, 0.09f);
+            bgImage.raycastTarget = true;
 
-            BuildMainMenuPanel(canvasGo.transform);
-            BuildHostPanel(canvasGo.transform);
-            BuildJoinPanel(canvasGo.transform);
-            BuildHeroSelectPanel(canvasGo.transform);
+            UiKit.Label(_canvasRoot.transform, "Build", $"Online version {NetProtocol.Version}", 12, UiKit.InkDim,
+                        new Vector2(0f, 0f), new Vector2(24f, 16f), new Vector2(300f, 20f));
+
+            BuildMainMenu();
+            BuildOnline();
+            BuildHeroSelect();
 
             ShowMainMenu();
         }
@@ -94,156 +124,340 @@ namespace Game.Client.View
 #endif
         }
 
-        void BuildMainMenuPanel(Transform canvas)
+        /// <summary>A whole screen: a full-size, initially hidden container.</summary>
+        GameObject Screen(string name) => UiKit.Fill(_canvasRoot.transform, name).gameObject;
+
+        static void ScreenTitle(Transform screen, string text, string subtitle = null)
         {
-            _mainMenuPanel = NewPanel(canvas, "MainMenu", 560f, out var content);
+            UiKit.Label(screen, "Title", text, 40, UiKit.Ink, new Vector2(0.5f, 1f), new Vector2(0f, -40f),
+                        new Vector2(1000f, 56f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            if (subtitle != null)
+                UiKit.Label(screen, "Subtitle", subtitle, 17, UiKit.InkDim, new Vector2(0.5f, 1f), new Vector2(0f, -96f),
+                            new Vector2(1000f, 26f), TextAnchor.MiddleCenter);
+        }
 
-            var title = AddLabel(content, "Title", 32, TextAnchor.MiddleCenter, 48);
-            title.text = "Unnamed Card Game";
-            title.fontStyle = FontStyle.Bold;
+        Text BackButton(Transform screen, Action onClick)
+        {
+            var back = UiKit.Button(screen, "Back", "‹  Back", UiKit.Quiet, new Vector2(0f, 1f), new Vector2(40f, -40f),
+                                    new Vector2(150f, 46f), onClick, 18);
+            return UiKit.LabelOf(back);
+        }
 
-            AddLabel(content, "NameLabel", 18, TextAnchor.MiddleLeft, 22).text = "Your name";
-            _nameInput = AddInputField(content, "NameInput", "Player", "Player", 48);
+        static void SectionLabel(Transform card, string text)
+        {
+            UiKit.FlowLabel(card, "Section", text, 13, UiKit.InkDim, FontStyle.Bold);
+        }
 
-            AddSpacer(content, 6f);
-            AddButton(content, "LocalButton", "Local Match (Hot-seat)", new Color(0.3f, 0.5f, 0.3f), 56,
-                () => _controller.OnLocalMatchClicked());
+        /// <summary>A name field in a flow row: commits on Enter or click-away.</summary>
+        InputField NameField(Transform row, float rightInset = 0f)
+        {
+            var field = UiKit.Input(row, "Name", "Your name", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, 20);
+            UiKit.Stretch((RectTransform)field.transform, 0f, rightInset);
+            field.characterLimit = RoomState.MaxNameLength;
+            field.text = _controller.PlayerName;
+            field.onEndEdit.AddListener(text => _controller.SetPlayerName(text));
+            return field;
+        }
+
+        // ------------------------------------------------------------------
+        // Main menu
+        // ------------------------------------------------------------------
+
+        void BuildMainMenu()
+        {
+            _mainMenu = Screen("MainMenu");
+            var screen = _mainMenu.transform;
+
+            UiKit.Label(screen, "Title", "UNNAMED CARD GAME", 50, UiKit.Ink, new Vector2(0.5f, 0.5f), new Vector2(0f, 300f),
+                        new Vector2(1200f, 64f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            UiKit.Label(screen, "Tagline", "A lane-battler card game", 18, UiKit.InkDim, new Vector2(0.5f, 0.5f),
+                        new Vector2(0f, 252f), new Vector2(800f, 28f), TextAnchor.MiddleCenter);
+
+            var card = UiKit.Card(screen, "Menu", new Vector2(0.5f, 0.5f), new Vector2(0f, 215f), MenuW, 32, 12f);
+            card.pivot = new Vector2(0.5f, 1f);
+
+            SectionLabel(card, "YOUR NAME");
+            _menuName = NameField(UiKit.FlowRow(card, "NameRow", 54f));
+            UiKit.FlowLabel(card, "NameHint", "This is how other players see you — click to change it.", 13, UiKit.InkDim);
+
+            UiKit.FlowGap(card, 6f);
+            UiKit.FlowButton(card, "PlayOnline", "Play Online", UiKit.Primary, 64f, () => _controller.OnPlayOnlineClicked(), 24);
+            UiKit.FlowButton(card, "LocalMatch", "Local Match (Hot-seat)", UiKit.Quiet, 56f, () => _controller.OnLocalMatchClicked());
+            var heroButton = UiKit.FlowButton(card, "SelectHero", "Select Hero", UiKit.Quiet, 56f, ShowHeroSelect);
+            _heroButtonLabel = UiKit.LabelOf(heroButton);
 
             // Dev builds only: what a local match starts on (cycles on click).
             // In the match, F1 opens the full dev tools panel.
             if (_controller.DevToolsAvailable)
             {
                 Text devLabel = null;
-                var devButton = AddButton(content, "DevStartButton", "", new Color(0.55f, 0.40f, 0.12f), 40, () =>
+                var devButton = UiKit.FlowButton(card, "DevStart", "", new Color(0.50f, 0.37f, 0.12f), 40f, () =>
                 {
                     _controller.CycleDevStart();
-                    devLabel.text = $"Dev start: {_controller.DevStartLabel}   (F1 in match = dev tools)";
-                });
-                devLabel = devButton.GetComponentInChildren<Text>(true);
-                devLabel.fontSize = 16;
-                devLabel.text = $"Dev start: {_controller.DevStartLabel}   (F1 in match = dev tools)";
+                    devLabel.text = DevStartText();
+                }, 15);
+                devLabel = UiKit.LabelOf(devButton);
+                devLabel.text = DevStartText();
             }
 
-            AddSpacer(content, 6f);
-            AddButton(content, "SelectHeroButton", "Select Hero", new Color(0.45f, 0.35f, 0.6f), 56,
-                () => ShowHeroSelect());
-
-            AddSpacer(content, 6f);
-            AddButton(content, "HostButton", "Host Online Game", new Color(0.25f, 0.45f, 0.75f), 56,
-                () => _controller.OnHostClicked(PlayerName));
-
-            AddSpacer(content, 14f);
-            AddLabel(content, "JoinLabel", 18, TextAnchor.MiddleLeft, 22).text = "Host address (IP:port)";
-            _addressInput = AddInputField(content, "AddressInput", "127.0.0.1:7777", "", 48);
-            AddButton(content, "JoinButton", "Join Online Game", new Color(0.6f, 0.45f, 0.2f), 56,
-                () => _controller.OnJoinClicked(PlayerName, _addressInput.text));
-
-            AddSpacer(content, 6f);
-            _menuStatusLabel = AddLabel(content, "Status", 16, TextAnchor.MiddleCenter, 44);
-            _menuStatusLabel.color = ErrorColor;
-
-            AddLabel(content, "Hint", 13, TextAnchor.MiddleCenter, 40).text =
-                "LAN play works out of the box. For the internet, the host must port-forward\n" +
-                "TCP and share their public address instead of a 192.168.x.x one.";
+            _menuStatus = UiKit.FlowLabel(card, "Status", "", 16, UiKit.Bad, FontStyle.Normal, TextAnchor.UpperCenter);
+            _mainMenu.SetActive(false);
         }
 
-        void BuildHostPanel(Transform canvas)
+        string DevStartText() => $"Dev start: {_controller.DevStartLabel}    (F1 in a match = dev tools)";
+
+        void RefreshHeroButton()
         {
-            _hostPanel = NewPanel(canvas, "HostLobby", 620f, out var content);
-
-            var title = AddLabel(content, "Title", 28, TextAnchor.MiddleCenter, 40);
-            title.text = "Hosting";
-            title.fontStyle = FontStyle.Bold;
-
-            _hostAddressLabel = AddLabel(content, "Address", 18, TextAnchor.MiddleCenter, 56);
-            AddSpacer(content, 8f);
-            _hostStatusLabel = AddLabel(content, "Status", 20, TextAnchor.MiddleCenter, 60);
-
-            AddSpacer(content, 10f);
-            _startMatchButton = AddButton(content, "StartButton", "Start Match", new Color(0.3f, 0.5f, 0.3f), 56,
-                () => _controller.OnStartMatchClicked());
-
-            AddSpacer(content, 6f);
-            AddButton(content, "CancelButton", "Cancel", new Color(0.5f, 0.25f, 0.25f), 48,
-                () => _controller.OnLobbyCancelClicked());
-        }
-
-        void BuildJoinPanel(Transform canvas)
-        {
-            _joinPanel = NewPanel(canvas, "JoinLobby", 560f, out var content);
-
-            var title = AddLabel(content, "Title", 28, TextAnchor.MiddleCenter, 40);
-            title.text = "Joining";
-            title.fontStyle = FontStyle.Bold;
-
-            _joinStatusLabel = AddLabel(content, "Status", 20, TextAnchor.MiddleCenter, 80);
-
-            AddSpacer(content, 10f);
-            AddButton(content, "CancelButton", "Cancel", new Color(0.5f, 0.25f, 0.25f), 48,
-                () => _controller.OnLobbyCancelClicked());
+            string heroId = _controller.GetSelectedHero(0);
+            string name = heroId != null && HeroRuntime.Database.TryGet(heroId, out var hero) ? hero.DisplayName : null;
+            _heroButtonLabel.text = name != null ? $"Select Hero   ·   {name}" : "Select Hero";
         }
 
         // ------------------------------------------------------------------
-        // Hero picker
+        // Play Online
         // ------------------------------------------------------------------
 
-        // One box per hero, built once from the loaded roster. For now each box
-        // is just the hero's name; the box is a natural home for a portrait image
-        // later (drop an Image on the same button and the selection tint still
-        // works). Which player a pick applies to is a top-of-panel toggle, so a
-        // local hot-seat game can choose Player 2's hero from the same screen.
-        void BuildHeroSelectPanel(Transform canvas)
+        void BuildOnline()
         {
-            _heroSelectPanel = NewPanel(canvas, "HeroSelect", 620f, out var content);
+            _online = Screen("PlayOnline");
+            var screen = _online.transform;
 
-            var title = AddLabel(content, "Title", 28, TextAnchor.MiddleCenter, 40);
-            title.text = "Select Hero";
-            title.fontStyle = FontStyle.Bold;
+            ScreenTitle(screen, "PLAY ONLINE", "Host a room, or join a friend's.");
+            _onlineBackLabel = BackButton(screen, () => _controller.OnOnlineBackClicked());
 
-            var toggle = AddButton(content, "PlayerToggle", "", new Color(0.25f, 0.45f, 0.75f), 48,
-                () => ToggleHeroPlayer());
-            // The panel is inactive while we build it, so include-inactive is
-            // required to find the button's label component.
-            _heroToggleLabel = toggle.GetComponentInChildren<Text>(true);
+            // "Playing as" chip, top-right: avatar + the name field.
+            var chip = UiKit.Rect(screen, "PlayingAs", new Vector2(1f, 1f), new Vector2(-40f, -36f), new Vector2(390f, 54f));
+            UiKit.Rounded(chip, UiKit.Panel, 14f, raycast: true);
+            _onlineInitial = UiKit.Avatar(chip, "Avatar", new Vector2(0f, 0.5f), new Vector2(10f, 0f), 38f, UiKit.You, out _onlineAvatar);
+            UiKit.Label(chip, "Caption", "PLAYING AS", 11, UiKit.InkDim, new Vector2(0f, 1f), new Vector2(58f, -4f),
+                        new Vector2(200f, 16f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            var fieldRect = UiKit.Rect(chip, "Field", new Vector2(0f, 0f), new Vector2(54f, 4f), new Vector2(390f - 54f - 8f, 28f));
+            _onlineName = UiKit.Input(fieldRect, "Name", "Your name", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, 18);
+            UiKit.Stretch((RectTransform)_onlineName.transform);
+            ((RectTransform)_onlineName.transform).offsetMin = Vector2.zero;
+            ((RectTransform)_onlineName.transform).offsetMax = Vector2.zero;
+            _onlineName.characterLimit = RoomState.MaxNameLength;
+            _onlineName.onEndEdit.AddListener(text => _controller.SetPlayerName(text));
 
-            AddLabel(content, "ToggleHint", 13, TextAnchor.MiddleCenter, 40).text =
-                "Tap to switch who you're choosing for. Online, you play your Player 1 pick;\n" +
-                "Player 2 only applies to local hot-seat.";
+            float total = HostCardW + CardGap + JoinCardW;
+            BuildHostCard(screen, -total * 0.5f + HostCardW * 0.5f);
+            BuildJoinCard(screen, total * 0.5f - JoinCardW * 0.5f);
+            _online.SetActive(false);
+        }
 
-            AddSpacer(content, 8f);
+        void BuildHostCard(Transform screen, float centerX)
+        {
+            var card = UiKit.Card(screen, "Host", new Vector2(0.5f, 0.5f), new Vector2(centerX, CardsTop), HostCardW, 28, 10f);
+            card.pivot = new Vector2(0.5f, 1f);
+
+            SectionLabel(card, "HOST A GAME");
+            UiKit.FlowLabel(card, "Headline", "Open a room", 26, UiKit.Ink, FontStyle.Bold);
+            UiKit.FlowLabel(card, "Body",
+                "Friends on your network see your room automatically. Anyone else joins with the invite code it shows.",
+                16, UiKit.InkDim);
+            UiKit.FlowLabel(card, "Body2", "The room stays open between matches, so rematches are one click.", 16, UiKit.InkDim);
+            UiKit.FlowGap(card, 8f);
+            _hostButton = UiKit.FlowButton(card, "HostButton", "Host a Game", UiKit.Primary, 60f, () => _controller.OnHostClicked(), 22);
+        }
+
+        void BuildJoinCard(Transform screen, float centerX)
+        {
+            var card = UiKit.Card(screen, "Join", new Vector2(0.5f, 0.5f), new Vector2(centerX, CardsTop), JoinCardW, 28, 10f);
+            card.pivot = new Vector2(0.5f, 1f);
+
+            // Section header with a live "searching" note on the right.
+            var header = UiKit.FlowRow(card, "Header", 20f);
+            UiKit.Label(header, "Section", "GAMES ON YOUR NETWORK", 13, UiKit.InkDim, new Vector2(0f, 0.5f), Vector2.zero,
+                        new Vector2(360f, 20f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            _searching = UiKit.Label(header, "Searching", "Searching", 13, UiKit.InkDim, new Vector2(1f, 0.5f), Vector2.zero,
+                                     new Vector2(200f, 20f), TextAnchor.MiddleRight);
+
+            for (int i = 0; i < MaxListedGames; i++) _rows.Add(BuildGameRow(card, i));
+            _noGames = UiKit.FlowLabel(card, "NoGames",
+                "No games found yet. When a friend on your network presses Host a Game, it shows up here.",
+                15, UiKit.InkDim, FontStyle.Italic, TextAnchor.UpperCenter);
+            _lanProblem = UiKit.FlowLabel(card, "LanProblem", "", 13, UiKit.Warn);
+
+            UiKit.FlowGap(card, 10f);
+            SectionLabel(card, "JOIN WITH AN INVITE CODE");
+            var codeRow = UiKit.FlowRow(card, "CodeRow", 52f);
+            _codeInput = UiKit.Input(codeRow, "Code", "Paste an invite code", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, 20);
+            UiKit.Stretch((RectTransform)_codeInput.transform, 0f, 132f);
+            _codeInput.text = PlayerPrefs.GetString(PrefJoin, "");
+            _codeInput.onEndEdit.AddListener(_ => { if (UiKit.EnterPressed()) JoinWithCode(); });
+            _codeJoin = UiKit.Button(codeRow, "Join", "Join", UiKit.Primary, new Vector2(1f, 0.5f), Vector2.zero,
+                                     new Vector2(120f, 52f), JoinWithCode, 20);
+            UiKit.FlowLabel(card, "CodeHint", "Your friend's room shows the code. An address like 192.168.1.12:7777 works too.",
+                            13, UiKit.InkDim);
+            _onlineStatus = UiKit.FlowLabel(card, "Status", "", 16, UiKit.Bad);
+        }
+
+        GameRow BuildGameRow(Transform card, int index)
+        {
+            var row = new GameRow();
+            var rect = UiKit.FlowRow(card, $"Game{index}", 62f);
+            UiKit.Rounded(rect, new Color(1f, 1f, 1f, 0.05f), 14f);
+            row.Root = rect.gameObject;
+
+            row.Initial = UiKit.Avatar(rect, "Avatar", new Vector2(0f, 0.5f), new Vector2(14f, 0f), 38f, UiKit.Them, out row.Avatar);
+            row.Name = UiKit.Label(rect, "Name", "", 19, UiKit.Ink, new Vector2(0f, 0.5f), new Vector2(64f, 10f),
+                                   new Vector2(400f, 26f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            row.Status = UiKit.Label(rect, "Status", "", 14, UiKit.InkDim, new Vector2(0f, 0.5f), new Vector2(64f, -13f),
+                                     new Vector2(420f, 22f), TextAnchor.MiddleLeft);
+            int slot = index;
+            row.Join = UiKit.Button(rect, "Join", "Join", UiKit.Go, new Vector2(1f, 0.5f), new Vector2(-12f, 0f),
+                                    new Vector2(112f, 40f), () =>
+                                    {
+                                        if (slot < _games.Count) _controller.OnJoinLanClicked(_games[slot]);
+                                    }, 17, 10f);
+            row.Root.SetActive(false);
+            return row;
+        }
+
+        void JoinWithCode()
+        {
+            if (_connecting) return;
+            string text = _codeInput.text.Trim();
+            PlayerPrefs.SetString(PrefJoin, text);
+            PlayerPrefs.Save();
+            _controller.OnJoinCodeClicked(text);
+        }
+
+        void RefreshGameRows()
+        {
+            _noGames.gameObject.SetActive(_games.Count == 0);
+            for (int i = 0; i < _rows.Count; i++)
+            {
+                var row = _rows[i];
+                bool shown = i < _games.Count;
+                row.Root.SetActive(shown);
+                if (!shown) continue;
+
+                var game = _games[i];
+                row.Initial.text = UiKit.Initial(game.HostName);
+                UiKit.SetFitted(row.Name, $"{game.HostName}'s game", 400f);
+                row.Status.text = !game.SameVersion ? "Different game version — update to join"
+                                : game.Status == "open" ? "Open — waiting for a player"
+                                : game.Status == "full" ? "Full"
+                                : game.Status == "rejoin" ? "Match in progress — holding a seat for a rejoin"
+                                : "Match in progress";
+                row.Status.color = game.Joinable ? UiKit.Good : UiKit.InkDim;
+                row.Join.interactable = game.Joinable && !_connecting;
+                row.Avatar.color = game.Joinable ? UiKit.Them : UiKit.Quiet;
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Select Hero
+        // ------------------------------------------------------------------
+
+        void BuildHeroSelect()
+        {
+            _heroSelect = Screen("HeroSelect");
+            var screen = _heroSelect.transform;
+            ScreenTitle(screen, "SELECT HERO", "Each hero drafts and shops from two classes.");
+            BackButton(screen, () => ShowMainMenu());
+
+            float width = 3 * HeroTileW + 2 * HeroGap + 2 * 28;
+            var card = UiKit.Card(screen, "Heroes", new Vector2(0.5f, 0.5f), new Vector2(0f, CardsTop), width, 28, 12f);
+            card.pivot = new Vector2(0.5f, 1f);
+
+            // Who you're choosing for: a two-way switch.
+            var tabs = UiKit.FlowRow(card, "Tabs", 48f);
+            for (int p = 0; p < 2; p++)
+            {
+                int player = p;
+                var tab = UiKit.Button(tabs, $"Player{p + 1}", $"Player {p + 1}", UiKit.Quiet,
+                                       new Vector2(p == 0 ? 0f : 1f, 0.5f), Vector2.zero,
+                                       new Vector2((width - 56f - 10f) * 0.5f, 48f), () =>
+                                       {
+                                           _heroFor = player;
+                                           RefreshHeroSelect();
+                                       }, 18);
+                _playerTabs[p] = tab;
+            }
+            UiKit.FlowLabel(card, "TabHint",
+                "Online you play Player 1's pick (you can still change it in the room). Player 2 is for local hot-seat.",
+                13, UiKit.InkDim);
 
             var roster = HeroRuntime.Database.All;
             if (roster.Count == 0)
             {
-                AddLabel(content, "NoHeroes", 16, TextAnchor.MiddleCenter, 44).text =
-                    "No heroes found — run Cards > Pipeline > Import All.";
+                UiKit.FlowLabel(card, "NoHeroes", "No heroes found — run Cards > Pipeline > Import All.", 16, UiKit.Warn);
             }
             else
             {
-                foreach (var hero in roster)
-                {
-                    string heroId = hero.HeroId;   // capture per-iteration for the closure
-                    var box = AddButton(content, $"Hero_{heroId}", hero.DisplayName, HeroBoxColor, 56,
-                        () => SelectHero(heroId));
-                    _heroBoxes.Add((heroId, box.GetComponent<Image>()));
-
-                    // Hovering a hero previews the two classes it drafts from.
-                    var hover = box.gameObject.AddComponent<EventTrigger>();
-                    AddTrigger(hover, EventTriggerType.PointerEnter, () => { _hoveredHeroId = heroId; RefreshHeroTypes(); });
-                    AddTrigger(hover, EventTriggerType.PointerExit, () =>
-                    {
-                        if (_hoveredHeroId == heroId) _hoveredHeroId = null;
-                        RefreshHeroTypes();
-                    });
-                }
-
-                AddSpacer(content, 6f);
-                _heroTypesLabel = AddLabel(content, "HeroTypes", 18, TextAnchor.MiddleCenter, 30);
+                var grid = BoardView.AddRect(card, "Grid", Vector2.zero, Vector2.zero);
+                var layout = grid.gameObject.AddComponent<GridLayoutGroup>();
+                layout.cellSize = new Vector2(HeroTileW, HeroTileH);
+                layout.spacing = new Vector2(HeroGap, HeroGap);
+                layout.constraint = GridLayoutGroup.Constraint.FixedColumnCount;
+                layout.constraintCount = 3;
+                foreach (var hero in roster) _heroTiles.Add(BuildHeroTile(grid, hero));
             }
 
-            AddSpacer(content, 10f);
-            AddButton(content, "BackButton", "Back", new Color(0.5f, 0.25f, 0.25f), 48,
-                () => ShowMainMenu());
+            UiKit.FlowGap(card, 4f);
+            UiKit.FlowButton(card, "Done", "Done", UiKit.Primary, 54f, () => ShowMainMenu(), 20);
+            _heroSelect.SetActive(false);
+        }
+
+        HeroTile BuildHeroTile(Transform grid, HeroDefinition hero)
+        {
+            var tile = new HeroTile { HeroId = hero.HeroId };
+            string heroId = hero.HeroId;
+            var button = UiKit.Button(grid, $"Hero_{heroId}", "", UiKit.Quiet, new Vector2(0.5f, 0.5f), Vector2.zero,
+                                      new Vector2(HeroTileW, HeroTileH), () =>
+                                      {
+                                          _controller.SetSelectedHero(_heroFor, heroId);
+                                          RefreshHeroSelect();
+                                      }, 16, 14f);
+            var rect = (RectTransform)button.transform;
+            tile.Background = (Image)button.targetGraphic;
+
+            var accent = UiKit.Rect(rect, "Accent", new Vector2(0f, 0.5f), new Vector2(0f, 0f), new Vector2(5f, HeroTileH - 28f));
+            tile.Accent = UiKit.Rounded(accent, UiKit.You, 2.5f);
+            tile.Name = UiKit.Label(rect, "HeroName", hero.DisplayName, 22, UiKit.Ink, new Vector2(0f, 1f), new Vector2(20f, -18f),
+                                    new Vector2(HeroTileW - 36f, 30f), TextAnchor.MiddleLeft, FontStyle.Bold);
+            var classes = hero.Archetypes.Where(a => a != Game.Cards.Archetype.Colorless).Distinct();
+            UiKit.Label(rect, "Classes", string.Join(" + ", classes), 14, UiKit.InkDim, new Vector2(0f, 1f),
+                        new Vector2(20f, -54f), new Vector2(HeroTileW - 36f, 22f), TextAnchor.MiddleLeft);
+            UiKit.LabelOf(button).text = "";   // the tile's own labels say it all
+            return tile;
+        }
+
+        void RefreshHeroSelect()
+        {
+            for (int p = 0; p < 2; p++)
+                UiKit.SetButton(_playerTabs[p], true, p == _heroFor ? UiKit.Primary : UiKit.Quiet);
+
+            string selected = _controller.GetSelectedHero(_heroFor);
+            foreach (var tile in _heroTiles)
+            {
+                bool on = tile.HeroId == selected;
+                tile.Background.color = on ? new Color(0.13f, 0.24f, 0.40f) : UiKit.Quiet;
+                tile.Accent.gameObject.SetActive(on);
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // Screen transitions (called by GameController)
+        // ------------------------------------------------------------------
+
+        void ShowOnly(GameObject screen)
+        {
+            _canvasRoot.SetActive(true);   // Hide() (entering a match / the room) may have switched it off
+            _mainMenu.SetActive(screen == _mainMenu);
+            _online.SetActive(screen == _online);
+            _heroSelect.SetActive(screen == _heroSelect);
+            RefreshName();
+        }
+
+        public void ShowMainMenu(string status = null)
+        {
+            ShowOnly(_mainMenu);
+            _menuStatus.text = status ?? "";
+            _menuStatus.gameObject.SetActive(!string.IsNullOrEmpty(status));
+            RefreshHeroButton();
         }
 
         public void ShowHeroSelect()
@@ -251,222 +465,70 @@ namespace Game.Client.View
             // Default any unpicked player to the first hero (the same defaulting a
             // match start applies), so the picker always shows a selection.
             _controller.EnsureHeroesPicked();
-
-            _mainMenuPanel.SetActive(false);
-            _hostPanel.SetActive(false);
-            _joinPanel.SetActive(false);
-            _heroSelectPanel.SetActive(true);
+            ShowOnly(_heroSelect);
             RefreshHeroSelect();
         }
 
-        void ToggleHeroPlayer()
+        /// <summary>The Play Online screen, ready to host or join — optionally with
+        /// a message (an error in red, or news in grey).</summary>
+        public void ShowOnline(string status = null, bool error = true)
         {
-            _heroSelectForPlayer = 1 - _heroSelectForPlayer;
-            RefreshHeroSelect();
+            ShowOnly(_online);
+            SetConnectingState(false);
+            SetOnlineStatus(status, error ? UiKit.Bad : UiKit.InkDim);
         }
 
-        void SelectHero(string heroId)
+        /// <summary>The Play Online screen while a join is in flight: the join
+        /// buttons hold, and Back becomes Cancel.</summary>
+        public void SetConnecting(string text)
         {
-            _controller.SetSelectedHero(_heroSelectForPlayer, heroId);
-            RefreshHeroSelect();
+            ShowOnly(_online);
+            SetConnectingState(true);
+            SetOnlineStatus(text, UiKit.InkDim);
         }
 
-        void RefreshHeroSelect()
+        void SetOnlineStatus(string text, Color color)
         {
-            _heroToggleLabel.text = $"Choosing for: Player {_heroSelectForPlayer + 1}";
-
-            string selected = _controller.GetSelectedHero(_heroSelectForPlayer);
-            foreach (var (heroId, box) in _heroBoxes)
-                box.color = heroId == selected ? HeroBoxSelectedColor : HeroBoxColor;
-            RefreshHeroTypes();
+            _onlineStatus.text = text ?? "";
+            _onlineStatus.color = color;
+            _onlineStatus.gameObject.SetActive(!string.IsNullOrEmpty(text));
         }
 
-        /// <summary>The hovered hero's draft classes, falling back to the
-        /// currently selected hero's when the pointer isn't over any box.</summary>
-        void RefreshHeroTypes()
+        void SetConnectingState(bool connecting)
         {
-            if (_heroTypesLabel == null) return;
-            string heroId = _hoveredHeroId ?? _controller.GetSelectedHero(_heroSelectForPlayer);
-            if (!HeroRuntime.Database.TryGet(heroId, out var hero))
-            {
-                _heroTypesLabel.text = "";
-                return;
-            }
-            var types = hero.Archetypes.Where(a => a != Game.Cards.Archetype.Colorless).Distinct();
-            _heroTypesLabel.text = $"{hero.DisplayName} drafts: {string.Join(" + ", types)}";
+            _connecting = connecting;
+            _hostButton.interactable = !connecting;
+            _codeJoin.interactable = !connecting;
+            _onlineBackLabel.text = connecting ? "‹  Cancel" : "‹  Back";
+            RefreshGameRows();
         }
 
-        static void AddTrigger(EventTrigger trigger, EventTriggerType type, Action action)
+        /// <summary>The games heard on the network (and why listening failed, if it did).</summary>
+        public void SetLanGames(IReadOnlyList<LanGame> games, string problem)
         {
-            var entry = new EventTrigger.Entry { eventID = type };
-            entry.callback.AddListener(_ => action());
-            trigger.triggers.Add(entry);
+            _games = games ?? Array.Empty<LanGame>();
+            _lanProblem.text = problem ?? "";
+            _lanProblem.gameObject.SetActive(!string.IsNullOrEmpty(problem));
+            RefreshGameRows();
         }
 
-        // ------------------------------------------------------------------
-        // Screen transitions (called by GameController)
-        // ------------------------------------------------------------------
-
-        public void ShowMainMenu(string status = null)
+        /// <summary>Puts the current name in every name field (except one being typed in).</summary>
+        public void RefreshName()
         {
-            _canvasRoot.SetActive(true);   // Hide() (entering a match) may have deactivated the whole canvas
-            _mainMenuPanel.SetActive(true);
-            _hostPanel.SetActive(false);
-            _joinPanel.SetActive(false);
-            _heroSelectPanel.SetActive(false);
-            _menuStatusLabel.text = status ?? "";
+            string name = _controller.PlayerName;
+            if (_menuName != null && !_menuName.isFocused) _menuName.text = name;
+            if (_onlineName != null && !_onlineName.isFocused) _onlineName.text = name;
+            if (_onlineInitial != null) _onlineInitial.text = UiKit.Initial(name);
         }
 
-        public void ShowHostLobby(int port, IReadOnlyList<string> addresses)
+        /// <summary>Per frame: the "Searching..." dots on Play Online.</summary>
+        public void Tick()
         {
-            _mainMenuPanel.SetActive(false);
-            _hostPanel.SetActive(true);
-            _joinPanel.SetActive(false);
-            _heroSelectPanel.SetActive(false);
-
-            _hostAddressLabel.text = $"Share with your opponent: {string.Join("  /  ", addresses)}   (port {port})";
-            SetHostOpponentStatus(false, null);
+            if (_online == null || !_online.activeInHierarchy) return;
+            int dots = 1 + (int)(Time.unscaledTime * 2.5f) % 3;
+            _searching.text = "Searching" + new string('.', dots);
         }
-
-        public void SetHostOpponentStatus(bool connected, string opponentName)
-        {
-            _hostStatusLabel.text = connected
-                ? $"Opponent connected: {opponentName}\nReady when you are."
-                : "Waiting for opponent to connect...";
-            _startMatchButton.interactable = connected;
-        }
-
-        public void ShowJoinLobby(string address)
-        {
-            _mainMenuPanel.SetActive(false);
-            _hostPanel.SetActive(false);
-            _joinPanel.SetActive(true);
-            _heroSelectPanel.SetActive(false);
-            SetJoinStatus($"Connecting to {address}...");
-        }
-
-        public void SetJoinStatus(string status) => _joinStatusLabel.text = status;
 
         public void Hide() => _canvasRoot.SetActive(false);
-
-        // ------------------------------------------------------------------
-        // helpers — same spirit as BoardView's, plus buttons/inputs it doesn't need
-        // ------------------------------------------------------------------
-
-        static GameObject NewPanel(Transform canvas, string name, float width, out RectTransform content)
-        {
-            var rect = AddRect(canvas, name, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
-            rect.sizeDelta = new Vector2(width, 900);
-            rect.gameObject.AddComponent<Image>().color = PanelColor;
-
-            var fitter = rect.gameObject.AddComponent<ContentSizeFitter>();
-            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-            var layout = rect.gameObject.AddComponent<VerticalLayoutGroup>();
-            layout.padding = new RectOffset(32, 32, 32, 32);
-            layout.spacing = 4f;
-            layout.childAlignment = TextAnchor.UpperCenter;
-            layout.childControlWidth = true;
-            layout.childControlHeight = false;
-            layout.childForceExpandWidth = true;
-            layout.childForceExpandHeight = false;
-
-            content = rect;
-            rect.gameObject.SetActive(false);
-            return rect.gameObject;
-        }
-
-        static void AddSpacer(Transform parent, float height)
-        {
-            var rect = AddRect(parent, "Spacer", Vector2.zero, Vector2.zero);
-            rect.sizeDelta = new Vector2(0, height);
-            rect.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
-        }
-
-        Button AddButton(Transform parent, string name, string label, Color color, float height, Action onClick)
-        {
-            var rect = AddRect(parent, name, Vector2.zero, Vector2.zero);
-            rect.sizeDelta = new Vector2(0, height);
-            rect.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
-
-            rect.gameObject.AddComponent<Image>().color = color;
-            var button = rect.gameObject.AddComponent<Button>();
-            button.onClick.AddListener(() => onClick());
-
-            var label_ = AddLabel(rect, "Label", 22, TextAnchor.MiddleCenter, 0, fill: true);
-            label_.text = label;
-            label_.fontStyle = FontStyle.Bold;
-            return button;
-        }
-
-        InputField AddInputField(Transform parent, string name, string placeholderText, string defaultText, float height)
-        {
-            var rect = AddRect(parent, name, Vector2.zero, Vector2.zero);
-            rect.sizeDelta = new Vector2(0, height);
-            rect.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
-
-            rect.gameObject.AddComponent<Image>().color = FieldColor;
-            var input = rect.gameObject.AddComponent<InputField>();
-
-            var placeholder = AddLabel(rect, "Placeholder", 20, TextAnchor.MiddleLeft, 0, fill: true);
-            placeholder.text = placeholderText;
-            placeholder.fontStyle = FontStyle.Italic;
-            placeholder.color = new Color(1f, 1f, 1f, 0.4f);
-            InsetHorizontally(placeholder.rectTransform, 12f);
-
-            var text = AddLabel(rect, "Text", 20, TextAnchor.MiddleLeft, 0, fill: true);
-            text.color = Color.white;
-            text.supportRichText = false;
-            InsetHorizontally(text.rectTransform, 12f);
-
-            input.textComponent = text;
-            input.placeholder = placeholder;
-            input.text = defaultText;
-            return input;
-        }
-
-        static void InsetHorizontally(RectTransform rect, float inset)
-        {
-            rect.offsetMin = new Vector2(inset, rect.offsetMin.y);
-            rect.offsetMax = new Vector2(-inset, rect.offsetMax.y);
-        }
-
-        static RectTransform AddRect(Transform parent, string name, Vector2 anchorMin, Vector2 anchorMax)
-        {
-            var go = new GameObject(name, typeof(RectTransform));
-            var rect = (RectTransform)go.transform;
-            rect.SetParent(parent, false);
-            rect.anchorMin = anchorMin;
-            rect.anchorMax = anchorMax;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-            return rect;
-        }
-
-        /// <param name="fill">true = stretch to fill the parent rect (used for
-        /// text nested inside a button/input field); false = a standalone row
-        /// under a VerticalLayoutGroup, sized to <paramref name="height"/>.</param>
-        static Text AddLabel(Transform parent, string name, int size, TextAnchor align, float height, bool fill = false)
-        {
-            var rect = fill
-                ? AddRect(parent, name, Vector2.zero, Vector2.one)
-                : AddRect(parent, name, Vector2.zero, Vector2.zero);
-
-            if (!fill)
-            {
-                rect.sizeDelta = new Vector2(0, height);
-                rect.gameObject.AddComponent<LayoutElement>().preferredHeight = height;
-            }
-
-            var text = rect.gameObject.AddComponent<Text>();
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = size;
-            text.alignment = align;
-            text.color = Color.white;
-            text.horizontalOverflow = HorizontalWrapMode.Wrap;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
-            text.raycastTarget = false;
-            return text;
-        }
     }
 }
