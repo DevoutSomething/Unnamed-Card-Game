@@ -161,9 +161,23 @@ loop and compare `NetJson.Serialize(host.State)` with the guest's).
   growth, draws) → next slot. So a top-decked card is drawn straight back; a bottom-decked
   one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
   `ActingPlayerId` switches to the chooser.
+- **Combat is simultaneous per lane** (`CombatResolver.ResolveLaneFight`): after the
+  StartOfCombat abilities, EVERY guy in the lane (front + back, both sides) swings, and only
+  then are the dead removed — no seat or row ever hits first. Rounds: round 0 = everyone's
+  first swing, round 1 = double tap's second (only if it **survived** round 0), etc. Each
+  round all targets are picked from the lane as it stood at the round's start (front-most
+  living enemy / whole lane for pierce / hero), then all swings land (a guy dropped to 0
+  this round still takes hits and still swings in round 0), then thorns reflect
+  (`DealCombatDamage`'s `deferredThorns`), so application order never matters. A back
+  guy therefore hits the enemy FRONT even if that front is dying. Lifesteal pays once at
+  the end. `CombatSimultaneityTests` checks each scenario from both seats.
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
-  TargetCardId, TargetPlayerId)` right before its damage (target both -1 = pierce;
-  0-attack guys emit nothing). `NetProtocol.Version` is **8**.
+  TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
+  Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
+  goldgen/goldsteal paid it. `NetProtocol.Version` is **8**.
+- **Augment triggers**: `DrawStep` (new `AbilityTrigger`) = the regular post-combat draw in
+  `StartNewEnergyBlock`. Study Habit (`turndraw`) uses it: +1 card only when you'd normally
+  draw — not every turn. StartOfTurn still drives goldgen-style augments.
 - **Continuous effects** run after every command (`CommandResolver.ApplyContinuousEffects`):
   `bulk` = +X/+X per enemy deck card (`CardInstance.DeckSizeBonus`, on board and in hand;
   losing bonus uses `RemoveStatModifier`, which never kills). Trasher = trash_bottom + bulk.
@@ -218,14 +232,24 @@ You normally **cannot** run Unity batch mode or the Test Runner. Instead:
   the top bar, deck piles with counts, fanned own hand (`HandFan*` consts, tuned for 9),
   "YOUR TURN" popup, glowing End Phase. Hero panels show energy as text only (the
   energy dot row was removed as clutter). A pulsing violet "OPPONENT IS SEARCHING
-  THEIR DECK..." plate shows while the opponent owes a tutor pick.
+  THEIR DECK..." plate shows while the opponent owes a tutor pick. Top-left **augment chip**
+  ("AUGMENTS · YOU n · OPP m"): hovering it drops a fixed-size (`AugmentBox*`) scrollable
+  box listing both players' augments; it stays open while hovering chip or box.
+- **Announcements are queued** (`BoardView.Announce`): "COMBAT", "YOUR TURN" / "PLAYER N'S
+  TURN" and match-event banners play strictly one at a time, in order, with a short gap —
+  never overlapping. In animated batches the event banner is raised by the animator in
+  sequence (after the fight, before its effects), and the combat summary line is written
+  after the fight plays (`Enqueue(events, afterFight)`). The shop/augment screen waits for
+  `AnnouncementsBusy` to clear before opening.
 
 ### Board animations (`Client/View/BoardAnimator.cs`)
 Event batches are **played out**, not snapped to. `GameController.HandleEvents` hands a
 batch to `BoardAnimator.Enqueue` when `IsWorthAnimating` (and no shop/augment is
 open); otherwise it redraws instantly as before. Per batch:
 1. **Old board** (before the redraw), walking the events in order: "COMBAT" popup,
-   each swing as a lunge (`CardAttackedEvent`), hit flash + floating damage/heal/buff
+   each **volley** (all swings of one lane + round, `VolleyEnd`) lunging together with
+   all its hits landing at once, overkill's excess as an orb streaking from the guy it went
+   through into the hero ("OVERKILL"), hit flash + floating damage/heal/buff
    numbers, hero jolt, deaths fade and tip over, **every spell** (both players)
    flies from the caster's hand to the left of the lanes with a line + ring on its
    target (`SpellCastEvent.DefinitionId`/targets), and **goldgen** (a coin arcs from
