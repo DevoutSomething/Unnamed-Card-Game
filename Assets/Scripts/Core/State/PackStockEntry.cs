@@ -42,6 +42,20 @@ namespace Game.Core.State
         /// false for a locked slot, so one check covers both.</summary>
         public bool Rerollable;
 
+        /// <summary>Reroll charges on THIS slot.
+        ///
+        /// Per slot rather than one pool per player, so an effect has somewhere
+        /// to be specific: "+1 reroll on every slot", "+2 on two random slots",
+        /// "+1 on the slots holding a Premium pack" are all different things,
+        /// and a single shared pool could only ever express the first. Seeded
+        /// from the authored <see cref="Game.Core.Packs.ShopSlot.Rerolls"/> plus
+        /// the player's ShopRerollBonus when the shop is stocked.</summary>
+        public int RerollsLeft;
+
+        /// <summary>A charge is available here. Says nothing about whether
+        /// there is another pack to roll — see ShopSlotEffects.CanReroll.</summary>
+        public bool HasReroll => Rerollable && RerollsLeft > 0;
+
         /// <summary>Sentinel for a slot that never runs out (the Test Pack).</summary>
         public const int Unlimited = -1;
 
@@ -51,6 +65,14 @@ namespace Game.Core.State
         public void TakeOne()
         {
             if (!IsUnlimited && Remaining > 0) Remaining--;
+        }
+
+        /// <summary>Add reroll charges to this slot. A slot that may not be
+        /// rerolled at all can't be given one — that is what locked means.</summary>
+        public void AddRerolls(int amount)
+        {
+            if (!Rerollable || amount <= 0) return;
+            RerollsLeft += amount;
         }
 
         /// <summary>Add to a limited slot's supply. An unlimited one is already

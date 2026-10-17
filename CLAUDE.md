@@ -84,7 +84,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
   hero archetypes + augment rarity/abilities. Needed because the guest renders
   cards/tooltips from **its own local assets** while the host plays by its own. **Bump
-  `NetProtocol.Version`** (now **14**) when adding a command/event/message/state field an
+  `NetProtocol.Version`** (now **15**) when adding a command/event/message/state field an
   older build couldn't follow; content changes are hashed automatically (so both players
   must have run Import All on the same data).
 - Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
@@ -305,7 +305,9 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
 
 ## Card packs (v2 — Python-authored, C#-compiled)
 
-Full design: `docs/PACKS_DESIGN.md`. How to author one: `docs/MAKING_PACKS.md`.
+**`docs/MAKING_PACKS.md` is the manual** - how the system works, how a pack opens,
+how it is priced, how the shop is built, every field, recipes and troubleshooting.
+Why it works this way: `docs/PACKS_DESIGN.md`.
 What is modelled but not yet wired: `docs/PACKS_TOWIRE.md` — **read that before
 assuming a pack field does anything.**
 
@@ -331,12 +333,21 @@ assuming a pack field does anything.**
   same pack in two slots is two supplies. A pack declares what it brings (`stock`,
   now 1 for everything but the Test Pack); a slot may override it
   (`ShopSlot.StockOverride`); `Player.PackStockBonus` deepens every limited slot.
+- **Rerolls are per SLOT too** (`PackStockEntry.RerollsLeft`, seeded from
+  `ShopSlot.Rerolls` + `Player.ShopRerollBonus` on entry). One pool per player could
+  only ever mean "more rerolls"; per slot, an effect can say "+1 on every slot", "+2 on
+  two random slots" or "+1 on the slots holding a Premium pack" and mean three different
+  things. A slot that may not be rerolled is never given a charge it couldn't spend, and
+  rerolling a slot deliberately does NOT refill the charge that paid for it.
 - **`ShopRoller`** (Core/Server) rolls the lineup — the pack-level twin of `PackRoller`,
   same no-fallback rules. **`ShopSlotEffects`** is the ONE place anything changes a
-  lineup afterwards: `AddStock` / `MakeFree` / `Reroll` / `BumpTier`, each driven by an
-  `Amount` ("all", "2 at random", "exactly 1"). A **locked** slot is skipped by all of
-  them, which is what protects the free slot. Nothing in the game grants these yet
-  (phase 4) — **F1 ▸ SHOP SLOTS** drives them by hand.
+  lineup afterwards: `AddStock` / `AddRerolls` / `MakeFree` / `Reroll` / `BumpTier`.
+  Each takes an `Amount` ("all", "2 at random", "exactly 1") AND an optional `PackFilter`
+  matched against the pack sitting in the slot, so an effect can be about a KIND of slot
+  without a second vocabulary. The filter runs before the amount, so "2 random Premium
+  slots" means two of the Premium ones. A **locked** slot is skipped by all of them,
+  which is what protects the free slot. Nothing in the game grants these yet (phase 4) —
+  **F1 ▸ SHOP SLOTS** drives them by hand.
 - **Packs are model-priced** (`PackPricing`):
   `price = SUM(slotEV x realization(keep) x slot.Mult) x Markup`, snapped to 25.
   `slotEV` is the average `goldCost` of the cards that slot can actually roll — so
@@ -352,9 +363,9 @@ assuming a pack field does anything.**
   state and reports the real rarity spread, price vs worth, and every dead filter.
 - **A shop tile** is the pack art, its price strip, and a row of two little chips
   underneath for the things that belong to the SLOT rather than the pack in it:
-  `REROLL n` (n = the player's whole charge pool, greyed at 0 rather than hidden, so
-  it says WHY it can't be clicked) and the stock (`3 LEFT` / `1 LEFT` / `0 LEFT` /
-  `NO LIMIT`). A locked slot shows only the stock chip.
+  `REROLL n` (n = **that slot's** charges, greyed at 0 rather than hidden, so it says
+  WHY it can't be clicked) and the stock (`3 LEFT` / `1 LEFT` / `0 LEFT` / `NO LIMIT`).
+  A locked slot shows only the stock chip; the header's "n REROLLS" is the shelf total.
 - **Hovering a shop tile** lifts it off the shelf with a shadow and a glow, and fills
   the details card below: description, the authored odds per rarity, where it draws
   from, that slot's stock, and tags. The odds are the AUTHORED ones, deliberately — a
@@ -418,8 +429,9 @@ assuming a pack field does anything.**
   (`PackPricing`, see Card packs below); the dead `packPricing` block that used to sit in
   `tools/costing.json` is gone. Buying names the SLOT (`BuyPackCommand.SlotIndex`), so the same
   pack in a free slot and a paid one is unambiguous and a stale click is refused rather than
-  redirected. Rerolls are charges (`Player.ShopRerolls`, `RerollShopSlotCommand`), refused
-  without spending one when the slot has no alternative. Deck thinning ("Edit Draw Pile")
+  redirected. Rerolls are charges **on the slot** (`PackStockEntry.RerollsLeft`,
+  `RerollShopSlotCommand`), refused without spending one when the slot is empty of
+  charges or has no alternative pack. Deck thinning ("Edit Draw Pile")
   stays. Must Add/Skip before Done Shopping. Shop timer **60 s** (`CommandResolver.ShopTimeLimitSeconds`, public);
   last 15 s: red pulsing timer + one-off banner, translucent 3-2-1 pop (`ShopView`).
   A pack still open at the timeout is **submitted**: the cards selected so far are
@@ -472,7 +484,7 @@ assuming a pack field does anything.**
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **14** — see Networking.)
+  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **15** — see Networking.)
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).

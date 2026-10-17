@@ -60,11 +60,29 @@ namespace Game.Core.State {
         /// state it is NOT cleared between shops.</summary>
         public int PackStockBonus;
 
-        /// <summary>Reroll charges: each one re-rolls which pack sits in one
-        /// unlocked shop slot (RerollShopSlotCommand). Granted by spells, guy
-        /// abilities, augments and tags; a lasting resource, so unspent ones
-        /// carry to the next shop.</summary>
-        public int ShopRerolls;
+        /// <summary>Extra reroll charges put on every rerollable slot when the
+        /// shop is stocked, on top of what the slot itself brings — the reroll
+        /// twin of PackStockBonus. Raised by spells, guy abilities, augments and
+        /// tags. A lasting effect, so unlike the rest of the shop-visit state it
+        /// is NOT cleared between shops.
+        ///
+        /// The charges themselves live on the SLOT (PackStockEntry.RerollsLeft),
+        /// because an effect may want to hand one to two random slots or only to
+        /// the slots holding a Premium pack. This is the "every slot, every
+        /// shop" case, which is the one that has to survive leaving the shop.</summary>
+        public int ShopRerollBonus;
+
+        /// <summary>Charges left across the whole lineup — the header's
+        /// at-a-glance number. Spending one is slot-specific.</summary>
+        public int TotalShopRerolls
+        {
+            get
+            {
+                int total = 0;
+                foreach (var entry in PackStock) total += entry.RerollsLeft;
+                return total;
+            }
+        }
 
         /// <summary>Every pack this player has been SHOWN this match, in the
         /// order it appeared. Only a pack marked OncePerMatch reads it, but it

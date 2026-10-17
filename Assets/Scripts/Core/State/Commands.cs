@@ -40,9 +40,10 @@ public record EndShopCommand(int PlayerId) : Command(PlayerId);
 /// pack that still has stock", which is what dev tools and tests want.</summary>
 public record BuyPackCommand(int PlayerId, string PackId, int SlotIndex = -1) : Command(PlayerId);
 
-/// <summary>Spends one of Player.ShopRerolls to roll a different pack into one
-/// unlocked shop slot. Refused — without spending the charge or touching the
-/// RNG — if that slot has no other pack it could hold.</summary>
+/// <summary>Spends one of THAT SLOT's reroll charges
+/// (PackStockEntry.RerollsLeft) to roll a different pack into it. Refused —
+/// without spending the charge or touching the RNG — if the slot has none left
+/// or has no other pack it could hold.</summary>
 public record RerollShopSlotCommand(int PlayerId, int SlotIndex) : Command(PlayerId);
 
 /// <summary>Finishes the open pack: the listed cards (any of them, or none —
@@ -107,7 +108,8 @@ public record ForceEndHandChoicesCommand() : Command(-1);
 ///   "draw" (Value cards), "give" (Arg = card id, into hand),
 ///   "skipdraft", "goto" (Arg = Shop | Augment | Event | Combat | Turn),
 ///   "simpack" (Arg = pack id, Value = runs), and the shop-slot effects
-///   "rerolls" (Value = charges granted), "packstock" (Value added to every
+///   "rerolls" (Value = charges on every slot, plus the standing bonus),
+///   "rerolls2" (the same on 2 random slots), "packstock" (Value added to every
 ///   unlocked slot), "rerollshop", "bumpshop" (Value = tiers).
 /// </summary>
 public record DevCommand(int PlayerId, string Action, int Value = 0, string Arg = null) : Command(PlayerId);

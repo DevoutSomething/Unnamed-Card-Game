@@ -6,12 +6,15 @@ namespace Game.Core.Server
 {
     /// <summary>
     /// What a spell, a guy's ability, an augment, a match event or a player tag
-    /// can DO to a shop lineup: deepen its stock, make a slot free, re-roll
-    /// which pack sits in it, or push a slot up a tier.
+    /// can DO to a shop lineup: deepen its stock, grant it rerolls, make a slot
+    /// free, re-roll which pack sits in it, or push a slot up a tier.
     ///
     /// Every one of them takes an <see cref="Amount"/>, so "all of them", "two
     /// at random" and "exactly the first one" mean the same thing in every
-    /// effect and a new effect gets all three for free.
+    /// effect and a new effect gets all three for free. Every one also takes an
+    /// optional <see cref="PackFilter"/>, so an effect can be about a KIND of
+    /// slot — "+1 reroll on the slots holding a Premium pack", "restock the
+    /// tribe packs" — without a second vocabulary for picking them.
     ///
     /// Two rules hold everywhere here:
     /// <list type="bullet">
@@ -30,20 +33,27 @@ namespace Game.Core.Server
     public static class ShopSlotEffects
     {
         /// <summary>
-        /// The slots an effect would hit: the unlocked ones, narrowed by the
-        /// amount. Ordered modes take from the left, random ones go through
-        /// <see cref="GameState.Rng"/>.
+        /// The slots an effect would hit: the unlocked ones, narrowed by
+        /// <paramref name="where"/> (matched against the pack currently sitting
+        /// in each slot) and then by the amount. Ordered modes take from the
+        /// left, random ones go through <see cref="GameState.Rng"/>.
+        ///
+        /// The filter runs BEFORE the amount, so "2 random Premium slots" means
+        /// two of the Premium ones rather than two at random that might not be
+        /// Premium.
         /// </summary>
         public static List<PackStockEntry> Affected(GameState state, Player player,
-            Amount which, bool rerollableOnly = false)
+            Amount which, bool rerollableOnly = false, PackFilter where = null)
         {
             var eligible = new List<PackStockEntry>();
             if (player?.PackStock == null) return eligible;
 
+            var context = where == null ? null : new PackContext(state, player);
             foreach (var entry in player.PackStock)
             {
                 if (entry == null || entry.Locked) continue;
                 if (rerollableOnly && !entry.Rerollable) continue;
+                if (where != null && !where.Matches(PackCatalog.Get(entry.PackId), context)) continue;
                 eligible.Add(entry);
             }
 
@@ -53,11 +63,12 @@ namespace Game.Core.Server
 
         /// <summary>Deepen some slots' supply. An unlimited slot is already as
         /// deep as it gets and doesn't count as changed.</summary>
-        public static int AddStock(GameState state, Player player, Amount which, int perSlot)
+        public static int AddStock(GameState state, Player player, Amount which,
+            int perSlot, PackFilter where = null)
         {
             if (perSlot <= 0) return 0;
             int changed = 0;
-            foreach (var entry in Affected(state, player, which))
+            foreach (var entry in Affected(state, player, which, where: where))
             {
                 if (entry.IsUnlimited) continue;
                 entry.AddStock(perSlot);
@@ -66,11 +77,33 @@ namespace Game.Core.Server
             return changed;
         }
 
+        /// <summary>
+        /// Hand some slots reroll charges. Charges belong to the SLOT, so this
+        /// is the one effect that can say "every slot", "two random slots" or
+        /// "only the expensive slots" and mean three different things.
+        ///
+        /// A slot that may not be rerolled at all is skipped rather than given
+        /// a charge it could never spend.
+        /// </summary>
+        public static int AddRerolls(GameState state, Player player, Amount which,
+            int perSlot = 1, PackFilter where = null)
+        {
+            if (perSlot <= 0) return 0;
+            int changed = 0;
+            foreach (var entry in Affected(state, player, which, rerollableOnly: true, where))
+            {
+                entry.AddRerolls(perSlot);
+                changed++;
+            }
+            return changed;
+        }
+
         /// <summary>Make some slots cost nothing for the rest of this visit.</summary>
-        public static int MakeFree(GameState state, Player player, Amount which)
+        public static int MakeFree(GameState state, Player player, Amount which,
+            PackFilter where = null)
         {
             int changed = 0;
-            foreach (var entry in Affected(state, player, which))
+            foreach (var entry in Affected(state, player, which, where: where))
             {
                 if (entry.Free) continue;
                 entry.Free = true;
@@ -85,10 +118,10 @@ namespace Game.Core.Server
         /// it already had.
         /// </summary>
         public static int Reroll(GameState state, Player player, Amount which,
-            List<string> problems = null)
+            List<string> problems = null, PackFilter where = null)
         {
             int changed = 0;
-            foreach (var entry in Affected(state, player, which, rerollableOnly: true))
+            foreach (var entry in Affected(state, player, which, rerollableOnly: true, where))
                 if (TryReroll(state, player, entry, problems)) changed++;
             return changed;
         }
@@ -100,11 +133,11 @@ namespace Game.Core.Server
         /// what it had, and says so.
         /// </summary>
         public static int BumpTier(GameState state, Player player, Amount which,
-            int steps = 1, List<string> problems = null)
+            int steps = 1, List<string> problems = null, PackFilter where = null)
         {
             if (steps <= 0) return 0;
             int changed = 0;
-            foreach (var entry in Affected(state, player, which, rerollableOnly: true))
+            foreach (var entry in Affected(state, player, which, rerollableOnly: true, where))
             {
                 var current = PackCatalog.Get(entry.PackId);
                 if (current == null) continue;
@@ -125,9 +158,14 @@ namespace Game.Core.Server
         // ------------------------------------------------------------------
 
         /// <summary>
-        /// Whether rerolling this slot would actually change anything, and why
-        /// not if it wouldn't. Safe to call before spending a charge: it reads
+        /// Whether the PLAYER may reroll this slot right now — it allows
+        /// rerolling, it has a charge, and there is another pack it could
+        /// hold — and why not if they may not. Safe to call first: it reads
         /// the catalog and never touches the RNG.
+        ///
+        /// An EFFECT that rerolls slots calls <see cref="TryReroll"/> directly
+        /// and pays no charge; the charge is what a player spends, not what a
+        /// reroll costs.
         /// </summary>
         public static bool CanReroll(GameState state, Player player, PackStockEntry entry,
             out string reason)
@@ -137,6 +175,12 @@ namespace Game.Core.Server
             if (!entry.Rerollable)
             {
                 reason = entry.Locked ? "that slot is locked" : "that slot can't be rerolled";
+                return false;
+            }
+            // Charges are per slot: having one somewhere else is no help here.
+            if (entry.RerollsLeft <= 0)
+            {
+                reason = "that slot has no rerolls left";
                 return false;
             }
             if (Alternatives(state, player, entry, null).Count == 0)
@@ -175,7 +219,9 @@ namespace Game.Core.Server
             entry.Remaining = fresh.Remaining;
             // Free is deliberately NOT reset: a slot made free by an effect
             // stays free when its pack changes. Its authored value is already
-            // baked into `fresh` and would undo that.
+            // baked into `fresh` and would undo that. The same goes for the
+            // charges left here — rerolling must not refill the thing that
+            // paid for it.
             entry.Free = entry.Free || fresh.Free;
             player.PacksOfferedThisMatch.Add(picked.Id);
             return true;

@@ -269,10 +269,90 @@ namespace Game.Core.Tests
         }
 
         [Test]
+        public void Rerolls_AreGrantedPerSlot_NotFromOnePool()
+        {
+            // The whole point of per-slot charges: an effect can hand one to
+            // some slots and not others, and spending it somewhere else is no
+            // help. A single pool could only ever say "more rerolls".
+            var state = NewGameInShop();
+            var p0 = state.Players[0];
+            Assert.AreEqual(0, p0.TotalShopRerolls, "nothing grants rerolls by default");
+
+            int touched = ShopSlotEffects.AddRerolls(state, p0, Amount.Random(2), 1);
+            Assert.AreEqual(2, touched);
+            Assert.AreEqual(2, p0.TotalShopRerolls);
+            Assert.AreEqual(2, p0.PackStock.Count(e => e.RerollsLeft == 1));
+
+            // A slot with no charge is refused even while another slot has one.
+            var without = p0.PackStock.First(e => e.Rerollable && e.RerollsLeft == 0);
+            Assert.IsFalse(ShopSlotEffects.CanReroll(state, p0, without, out string why));
+            StringAssert.Contains("no rerolls left", why);
+            AssertRejected(Submit(state, new RerollShopSlotCommand(0, without.SlotIndex)));
+            Assert.AreEqual(2, p0.TotalShopRerolls, "and the other slots keep theirs");
+        }
+
+        [Test]
+        public void Rerolls_CanTargetOnlyTheSlotsHoldingACertainKindOfPack()
+        {
+            // "+1 reroll on the Premium-or-better slots" — the targeting an
+            // augment or a tag will want, with no second vocabulary for it.
+            var state = NewGameInShop();
+            var p0 = state.Players[0];
+            var premium = new PackFilter { TierAtLeast = PackTier.Premium };
+
+            int touched = ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1, premium);
+            Assert.Greater(touched, 0, "the authored shop has a Premium slot");
+
+            foreach (var entry in p0.PackStock)
+            {
+                bool isPremium = PackCatalog.Get(entry.PackId).Tier >= PackTier.Premium;
+                if (entry.Locked || !entry.Rerollable) continue;
+                Assert.AreEqual(isPremium ? 1 : 0, entry.RerollsLeft,
+                    $"slot {entry.SlotIndex} holds {entry.PackId}");
+            }
+        }
+
+        [Test]
+        public void Rerolls_NeverLandOnASlotThatCouldNotSpendThem()
+        {
+            var state = NewGameInShop();
+            var p0 = state.Players[0];
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 3);
+
+            foreach (var entry in p0.PackStock)
+                if (!entry.Rerollable)
+                    Assert.AreEqual(0, entry.RerollsLeft,
+                        $"slot {entry.SlotIndex} can't be rerolled, so a charge there is dead");
+        }
+
+        [Test]
+        public void ShopRerollBonus_SeedsEveryRerollableSlotOnEntry()
+        {
+            // The standing, survives-the-shop half — the reroll twin of
+            // PackStockBonus.
+            var state = NewGameInShop();
+            foreach (var player in state.Players) player.ShopRerollBonus = 2;
+
+            // Walk to the next shop so the lineup is stocked with the bonus.
+            Submit(state, new EndShopCommand(0));
+            Submit(state, new EndShopCommand(1));
+            int guard = 0;
+            while (state.CurrentSlotType != SlotType.Shop && guard++ < 200)
+                Submit(state, new EndPhaseCommand(state.ActivePlayerId));
+            Assert.AreEqual(SlotType.Shop, state.CurrentSlotType);
+
+            var p0 = state.Players[0];
+            foreach (var entry in p0.PackStock)
+                Assert.AreEqual(entry.Rerollable ? 2 : 0, entry.RerollsLeft,
+                    $"slot {entry.SlotIndex}");
+        }
+
+        [Test]
         public void Reroll_SwapsThePack_AndNeverRerollsIntoWhatWasAlreadyThere()
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1);
             var entry = p0.PackStock.FirstOrDefault(
                 e => ShopSlotEffects.CanReroll(state, p0, e, out _));
             Assert.IsNotNull(entry, "some slot in the authored shop has an alternative");
@@ -289,6 +369,7 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1);
 
             // The free slot names its pack outright, so there is no pool to
             // roll — and it is locked besides.
@@ -296,7 +377,7 @@ namespace Game.Core.Tests
             Assert.IsNotNull(why);
 
             // A pool slot whose filter only one pack passes is the subtler
-            // case: unlocked, rerollable, and still nothing to roll.
+            // case: unlocked, rerollable, charged, and still nothing to roll.
             var stuck = p0.PackStock.FirstOrDefault(e =>
                 e.Rerollable && !ShopSlotEffects.CanReroll(state, p0, e, out _));
             if (stuck != null)
@@ -337,14 +418,17 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 2);
             var entry = p0.PackStock.First(e => ShopSlotEffects.CanReroll(state, p0, e, out _));
             string before = entry.PackId;
-            p0.ShopRerolls = 2;
+            int elsewhere = p0.TotalShopRerolls - entry.RerollsLeft;
 
             var events = Submit(state, new RerollShopSlotCommand(0, entry.SlotIndex));
 
             AssertNoRejections(events);
-            Assert.AreEqual(1, p0.ShopRerolls, "exactly one charge spent");
+            Assert.AreEqual(1, entry.RerollsLeft, "exactly one of THIS slot's charges spent");
+            Assert.AreEqual(elsewhere, p0.TotalShopRerolls - entry.RerollsLeft,
+                "and no other slot paid for it");
             var rerolled = events.OfType<ShopSlotRerolledEvent>().Single();
             Assert.AreEqual(before, rerolled.FromPackId);
             Assert.AreEqual(entry.PackId, rerolled.ToPackId);
@@ -356,9 +440,10 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1);
             var entry = p0.PackStock.First(e => ShopSlotEffects.CanReroll(state, p0, e, out _));
             string before = entry.PackId;
-            p0.ShopRerolls = 0;
+            entry.RerollsLeft = 0;
 
             AssertRejected(Submit(state, new RerollShopSlotCommand(0, entry.SlotIndex)));
             Assert.AreEqual(before, entry.PackId);
@@ -369,15 +454,16 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            p0.ShopRerolls = 1;
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1);
+            int before = p0.TotalShopRerolls;
 
-            // The locked free slot can never be rerolled; the charge survives.
+            // The locked free slot can never be rerolled; nothing is spent.
             AssertRejected(Submit(state, new RerollShopSlotCommand(0, p0.PackStock[0].SlotIndex)));
-            Assert.AreEqual(1, p0.ShopRerolls, "a refused reroll costs nothing");
+            Assert.AreEqual(before, p0.TotalShopRerolls, "a refused reroll costs nothing");
             Assert.AreEqual("free", p0.PackStock[0].PackId);
 
             AssertRejected(Submit(state, new RerollShopSlotCommand(0, 9999)));
-            Assert.AreEqual(1, p0.ShopRerolls);
+            Assert.AreEqual(before, p0.TotalShopRerolls);
         }
 
         [Test]
@@ -385,13 +471,13 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            p0.ShopRerolls = 1;
+            ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1);
             Submit(state, new BuyPackCommand(0, "free"));
             Assert.AreEqual(4, p0.OpenPack.Count);
 
             var entry = p0.PackStock.First(e => e.Rerollable);
             AssertRejected(Submit(state, new RerollShopSlotCommand(0, entry.SlotIndex)));
-            Assert.AreEqual(1, p0.ShopRerolls);
+            Assert.AreEqual(1, entry.RerollsLeft);
         }
 
         // ---------- once per match ----------

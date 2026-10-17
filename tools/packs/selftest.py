@@ -274,6 +274,9 @@ def test_the_shop_validator_catches_mistakes() -> None:
         "a pool naming an unknown pack": [model.ShopSlot(pack_ids=["ghost"])],
         "all-zero tier weights": [
             model.ShopSlot(weights_by_tier={model.STANDARD: 0})],
+        "negative rerolls": [model.ShopSlot(rerolls=-1)],
+        "rerolls on a slot that cannot be rerolled": [
+            model.ShopSlot(rerolls=2, locked=True)],
         "an impossible price range": [model.ShopSlot(price_min=500, price_max=100)],
     }
     for name, slots in cases.items():
@@ -307,6 +310,7 @@ def test_the_shop_survives_a_gui_save() -> None:
     same = len(reread) == len(before) and all(
         a.pack == b.pack and a.free == b.free and a.locked == b.locked
         and a.rerollable == b.rerollable and a.stock == b.stock
+        and a.rerolls == b.rerolls
         and a.weights_by_tier == b.weights_by_tier and a.pool == b.pool
         for a, b in zip(reread, before))
     check("every slot comes back identical", same,

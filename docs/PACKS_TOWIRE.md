@@ -3,14 +3,14 @@
 Everything the authoring model accepts that the **game does not act on yet**. Authoring any
 of it today is safe; it simply does nothing until the line below is done.
 
-Kept separate from `PACKS_DESIGN.md` (the decisions) and `MAKING_PACKS.md` (how to author)
+Kept separate from `PACKS_DESIGN.md` (the decisions) and `MAKING_PACKS.md` (the manual)
 so there is one list to burn down, and so nothing quietly stays inert because it was only
 ever mentioned in a chat message.
 
 | # | Thing | Where it lives now | What wiring it means | Phase |
 |---|---|---|---|---|
 | 3 | **Player tags** | `requires_tags_all`, `requires_tags_any`; `PackDefinition.RequiresTags*` | `Player.Tags`, derived tags each shop, the tag-effect registry, `grantsTags` on augments. `ShopRoller.IsOfferable` has the hook and deliberately skips the check until then | 4 |
-| 4 | **Effect granters** | `Player.PackStockBonus` and `Player.ShopRerolls` both work; `ShopSlotEffects` does the acting | Nothing in the game raises either. A spell/ability/augment/tag has to call `ShopSlotEffects.*` or set the counters. F1 ▸ SHOP SLOTS does it by hand today | 4 |
+| 4 | **Effect granters** | `Player.PackStockBonus`, `Player.ShopRerollBonus` and `PackStockEntry.RerollsLeft` all work; `ShopSlotEffects` does the acting | Nothing in the game raises any of them. A spell/ability/augment/tag has to call `ShopSlotEffects.*` or set the bonuses. F1 ▸ SHOP SLOTS does it by hand today | 4 |
 | 7b | **Per-slot discount** | — | `MakeFree` exists; "packs cost 20% less" has nowhere to live. Needs a price modifier on `PackStockEntry` and a `PackPricing` hook | 4 |
 | 8b | **Rerolling a card inside an open pack** | `slot.rerollable` on a PACK slot | Recorded and unread. Different thing from a SHOP slot reroll, which is done | 6 |
 | 9 | **Keep modes in the UI** | all five roll correctly | `AUTO` / `PICK_1_OF(k)` / `AT_MOST(k)` / `EXACTLY(k)` still display as plain ticking | 6 |
@@ -42,10 +42,14 @@ ever mentioned in a chat message.
   pack; only the Test Pack is unlimited, and deliberately so.
 - **Buying names the slot.** `BuyPackCommand.SlotIndex`; a stale click is refused, not
   redirected. `-1` = any slot with stock, for dev commands and tests.
-- **Shop rerolls work** (`RerollShopSlotCommand` + `Player.ShopRerolls`), and are refused
-  without spending a charge or any randomness when the slot has no alternative.
-- **`ShopSlotEffects`** is the one place a lineup changes: AddStock / MakeFree / Reroll /
-  BumpTier, each driven by an `Amount`. Locked slots are skipped by all of them.
+- **Shop rerolls are per SLOT** (`PackStockEntry.RerollsLeft`, seeded from
+  `ShopSlot.Rerolls` + `Player.ShopRerollBonus`), not one pool per player — that is what
+  lets an effect target all slots, N random slots, or only the slots holding a certain
+  kind of pack. Refused without spending a charge or any randomness when the slot has
+  none left or no alternative pack; a successful reroll does not refill its own charge.
+- **`ShopSlotEffects`** is the one place a lineup changes: AddStock / AddRerolls /
+  MakeFree / Reroll / BumpTier, each driven by an `Amount` plus an optional `PackFilter`
+  on the pack in the slot. Locked slots are skipped by all of them.
 - Unreachable rarity weights renormalize and are reported **once per pack**, not per slot.
 - Affordability is checked **before** rolling, so a rejected buy doesn't consume RNG.
-- `NetProtocol.Version` is **14**.
+- `NetProtocol.Version` is **15**.

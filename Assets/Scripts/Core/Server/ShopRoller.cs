@@ -64,6 +64,10 @@ namespace Game.Core.Server
                 ? System.Math.Max(1, slot.StockOverride + (player?.PackStockBonus ?? 0))
                 : pack.StockFor(player);
 
+            // One flag to check later: a locked slot is never rerollable,
+            // whatever the author wrote.
+            bool rerollable = slot.Rerollable && !slot.Locked;
+
             return new PackStockEntry
             {
                 SlotIndex = slotIndex,
@@ -71,9 +75,13 @@ namespace Game.Core.Server
                 Remaining = remaining,
                 Free = slot.Free,
                 Locked = slot.Locked,
-                // One flag to check later: a locked slot is never rerollable,
-                // whatever the author wrote.
-                Rerollable = slot.Rerollable && !slot.Locked,
+                Rerollable = rerollable,
+                // Same shape as stock: what the slot brings, plus the player's
+                // standing bonus. A slot nobody may reroll gets no charges, so
+                // they can't pile up invisibly on the free slot.
+                RerollsLeft = rerollable
+                    ? System.Math.Max(0, slot.Rerolls + (player?.ShopRerollBonus ?? 0))
+                    : 0,
             };
         }
 

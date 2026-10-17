@@ -125,7 +125,8 @@ namespace Game.Client.View
             // work — open a shop first, since they act on its lineup.
             Label(panel, "SHOP SLOTS   <size=13><color=#A0A8B8>open a shop first</color></size>", 16, 26);
             var shopRow = Row(panel);
-            Button(shopRow, "+1 Reroll", ButtonColor, () => Send("rerolls", 1));
+            Button(shopRow, "+1 Reroll (all)", ButtonColor, () => Send("rerolls", 1));
+            Button(shopRow, "+1 Reroll (2 slots)", ButtonColor, () => Send("rerolls2", 1));
             Button(shopRow, "+2 Stock", ButtonColor, () => Send("packstock", 2));
             Button(shopRow, "Reroll All", JumpColor, () => Send("rerollshop"));
             Button(shopRow, "Bump a Tier", JumpColor, () => Send("bumpshop", 1));

@@ -289,7 +289,7 @@ def shop_slot_expr(slot: model.ShopSlot) -> str:
     args += pack_filter_args(slot.pool)
     if slot.weights_by_tier is not None:
         args.append("weights_by_tier=" + tier_weights_expr(slot.weights_by_tier))
-    for name in ("stock", "free", "locked", "rerollable"):
+    for name in ("stock", "rerolls", "free", "locked", "rerollable"):
         value = getattr(slot, name)
         if value != _default(slot, name):
             args.append(f"{name}={py(value)}")

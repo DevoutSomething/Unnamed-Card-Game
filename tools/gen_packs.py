@@ -107,6 +107,7 @@ SHOP_SLOT_MAP = {
     "free": "Free",
     "locked": "Locked",
     "rerollable": "Rerollable",
+    "rerolls": "Rerolls",
 }
 
 PACK_FILTER_MAP = {
@@ -241,6 +242,12 @@ def validate_shop(slots, packs) -> tuple[list[str], list[str]]:
         if slot.stock is not None and slot.stock < 1:
             bad(f"stock must be 1 or more, or None to use what the pack brings "
                 f"(got {slot.stock})")
+
+        if slot.rerolls < 0:
+            bad(f"rerolls cannot be negative (got {slot.rerolls})")
+        if slot.rerolls and (slot.locked or not slot.rerollable):
+            bad(f"has rerolls={slot.rerolls} but cannot be rerolled "
+                "(locked / rerollable=False), so the charges could never be spent")
 
         for name in ("tier", "tier_at_least", "tier_at_most"):
             value = getattr(slot.pool, name)

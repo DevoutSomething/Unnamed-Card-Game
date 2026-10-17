@@ -588,12 +588,12 @@ namespace Game.Client.View
                     var reroll = AddButton(footer, "Reroll",
                         new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                         new Vector2(-chipX, 0), new Vector2(chipW, chipH),
-                        $"REROLL {player.ShopRerolls}", 12,
+                        $"REROLL {entry.RerollsLeft}", 12,
                         () => _controller.RerollShopSlot(slotIndex));
-                    reroll.interactable = !locked && !packOpen && player.ShopRerolls > 0;
+                    reroll.interactable = !locked && !packOpen && entry.RerollsLeft > 0;
                     // Greyed at zero rather than hidden: "REROLL 0" says why it
                     // can't be clicked, where a missing button says nothing.
-                    reroll.image.color = player.ShopRerolls > 0
+                    reroll.image.color = entry.RerollsLeft > 0
                         ? RerollChipColor : RerollChipSpentColor;
                 }
 
@@ -1327,11 +1327,13 @@ namespace Game.Client.View
 
             UpdateTimerLabel(state);
             _goldLabel.text = $"GOLD {player.Gold}";
-            // Rerolls are granted, not bought, so the chip only exists when
-            // the player actually has some — an always-visible "REROLLS 0"
-            // would advertise a resource most matches never see.
-            _rerollLabel.gameObject.SetActive(player.ShopRerolls > 0);
-            _rerollLabel.text = player.ShopRerolls == 1 ? "1 REROLL" : $"{player.ShopRerolls} REROLLS";
+            // The header's number is the whole shelf's; spending one is
+            // slot-specific, which is what the chips under each pack say. The
+            // chip only exists when there are some — an always-visible
+            // "REROLLS 0" would advertise a resource most matches never see.
+            int rerolls = player.TotalShopRerolls;
+            _rerollLabel.gameObject.SetActive(rerolls > 0);
+            _rerollLabel.text = rerolls == 1 ? "1 REROLL" : $"{rerolls} REROLLS";
             _statusLabel.text = opponent.ShopReady && !player.ShopReady ? "opponent is waiting on you..." : "";
 
             bool locked = player.ShopReady;

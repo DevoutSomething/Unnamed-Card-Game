@@ -171,19 +171,25 @@ authored rather than hardcoded.
 - **Buying names the slot.** `BuyPackCommand.SlotIndex`, because the same pack can sit
   in a free slot and a paid one. A click whose slot has since been rerolled is refused
   rather than redirected. `stock=1` is now the rule for every pack but the Test Pack.
-- **Shop rerolls**, as charges (`Player.ShopRerolls`, `RerollShopSlotCommand`). Whether
-  a slot has anything else to roll is decided before the charge is spent and before any
-  randomness is used, so a refused reroll costs nothing and shifts no later roll.
+- **Shop rerolls are charges on the SLOT** (`PackStockEntry.RerollsLeft`, authored as
+  `ShopSlot(rerolls=N)` and topped up by `Player.ShopRerollBonus`), not one pool per
+  player — a pool could only ever mean "more rerolls", where per-slot charges let an
+  effect grant one to every slot, to two random slots, or only to the slots holding a
+  Premium pack. Whether a slot has anything else to roll is decided before the charge is
+  spent and before any randomness is used, so a refused reroll costs nothing and shifts
+  no later roll; a successful one doesn't refill the charge that paid for it.
 - **`ShopSlotEffects`** is the one place a lineup changes afterwards: `AddStock`,
-  `MakeFree`, `Reroll`, `BumpTier` — each driven by an `Amount` ("all", "2 at random",
-  "exactly 1"), each skipping locked slots. This is the surface spells, guy abilities,
-  augments and tags will call; until they do, **F1 ▸ SHOP SLOTS** has a button for each.
+  `AddRerolls`, `MakeFree`, `Reroll`, `BumpTier` — each driven by an `Amount` ("all",
+  "2 at random", "exactly 1") plus an optional `PackFilter` matched against the pack in
+  the slot, so an effect can be about a kind of slot. Each skips locked slots. This is
+  the surface spells, guy abilities, augments and tags will call; until they do,
+  **F1 ▸ SHOP SLOTS** has a button for each.
 - **The shop looks different.** One shelf of pack tiles across the screen, sized to
   however many slots the lineup has. Under each pack sit two little chips — `REROLL n`
-  (n = charges left) and the slot's stock (`3 LEFT` / `0 LEFT` / `NO LIMIT`) — so both
-  numbers are readable without hovering anything. Hovering lifts a tile off the shelf
+  (n = **that slot's** charges) and the slot's stock (`3 LEFT` / `0 LEFT` / `NO LIMIT`)
+  — so both numbers are readable without hovering anything. Hovering lifts a tile off the shelf
   with a shadow and a glow and fills a details card below it: description, the authored
   odds per rarity, where the pack draws from, that slot's stock, and its tags.
-- `NetProtocol.Version` **14**.
+- `NetProtocol.Version` **15**.
 - The dead `packPricing` block in `tools/costing.json` is removed — nothing had read it
   since packs became model-priced.

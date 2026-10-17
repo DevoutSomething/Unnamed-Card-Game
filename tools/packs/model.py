@@ -179,8 +179,9 @@ class ShopSlot:
 
         ShopSlot(tier_at_least=PREMIUM, weights_by_tier={PREMIUM: 70, FEATURE: 30})
 
-    Stock is per slot, so the same pack rolled into two slots gives two
-    independent supplies.
+    Stock and reroll charges are both per slot, so the same pack rolled into
+    two slots gives two independent supplies, and an effect can hand a reroll
+    to one slot without touching the rest.
     """
 
     pack: Optional[str] = None          # a fixed pack id; None = roll from the pool
@@ -191,6 +192,13 @@ class ShopSlot:
     free: bool = False                  # this slot's pack costs nothing
     locked: bool = False                # rerolls and slot effects skip it
     rerollable: bool = True
+
+    # Reroll charges THIS SLOT starts each visit with. 0 is the rule - a reroll
+    # is something an effect grants, not something the shop hands out. Charges
+    # live on the slot, not in one pool per player, so an effect can say "+1 on
+    # every slot", "+2 on two random slots" or "+1 on the Premium slots" and
+    # mean three different things. Player.ShopRerollBonus adds on top of this.
+    rerolls: int = 0
 
     def __init__(self, pack: Optional[str] = None, pool: Optional[PackFilter] = None, **kwargs):
         inline = {k: kwargs.pop(k) for k in list(kwargs) if k in _PACK_FILTER_FIELDS}
@@ -205,6 +213,7 @@ class ShopSlot:
         self.free = kwargs.pop("free", False)
         self.locked = kwargs.pop("locked", False)
         self.rerollable = kwargs.pop("rerollable", True)
+        self.rerolls = kwargs.pop("rerolls", 0)
         if kwargs:
             raise ValueError(f"ShopSlot(): unknown argument(s) {sorted(kwargs)}")
 

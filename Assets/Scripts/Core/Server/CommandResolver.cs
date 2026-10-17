@@ -1579,9 +1579,33 @@ namespace Game.Core.Server
                 // long before a spell or an augment grants one. Each is the
                 // same ShopSlotEffects call that plumbing will make.
                 case "rerolls":
-                    foreach (var p in targets) p.ShopRerolls += Math.Max(1, cmd.Value);
-                    events.Add(new DevActionEvent($"+{Math.Max(1, cmd.Value)} shop reroll(s)"));
+                {
+                    // Both halves, so the button behaves like a real grant:
+                    // the standing bonus (every slot, every future shop) and a
+                    // top-up of the lineup that is open right now.
+                    int amount = Math.Max(1, cmd.Value);
+                    int touched = 0;
+                    foreach (var p in targets)
+                    {
+                        p.ShopRerollBonus += amount;
+                        touched += ShopSlotEffects.AddRerolls(state, p, Amount.All(), amount);
+                    }
+                    events.Add(new DevActionEvent(
+                        $"+{amount} reroll(s) on {touched} slot(s), and on every slot from now on"));
                     break;
+                }
+
+                case "rerolls2":
+                {
+                    // The targeted form, so the per-slot-ness is visible: two
+                    // random slots rather than the whole shelf.
+                    int amount = Math.Max(1, cmd.Value);
+                    int touched = 0;
+                    foreach (var p in targets)
+                        touched += ShopSlotEffects.AddRerolls(state, p, Amount.Random(2), amount);
+                    events.Add(new DevActionEvent($"+{amount} reroll(s) on {touched} random slot(s)"));
+                    break;
+                }
 
                 case "packstock":
                 {
@@ -2249,7 +2273,8 @@ namespace Game.Core.Server
         }
 
         /// <summary>
-        /// Spends a reroll charge to put a different pack in one shop slot.
+        /// Spends one of THAT SLOT's reroll charges to put a different pack in
+        /// it. Charges are per slot, so having one elsewhere is no help here.
         ///
         /// Whether anything COULD change is decided before the charge is spent
         /// and before any randomness is used — rolling to find out would shift
@@ -2265,12 +2290,6 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, "finish the pack you're opening first"));
                 return;
             }
-            if (player.ShopRerolls <= 0)
-            {
-                events.Add(new CommandRejectedEvent(cmd, "you have no rerolls left"));
-                return;
-            }
-
             var entry = player.FindSlot(cmd.SlotIndex);
             if (entry == null)
             {
@@ -2293,7 +2312,9 @@ namespace Game.Core.Server
                 return;
             }
 
-            player.ShopRerolls--;
+            // The charge belongs to THIS slot, and TryReroll deliberately
+            // leaves it alone — a reroll must not refill what paid for it.
+            entry.RerollsLeft--;
             foreach (string problem in problems)
                 events.Add(new PackContentWarningEvent(player.Id, "", problem));
             events.Add(new ShopSlotRerolledEvent(player.Id, entry.SlotIndex, before, entry.PackId, 1));

@@ -139,5 +139,10 @@ namespace Game.Core.Packs
 
         /// <summary>Whether a reroll effect may re-roll which pack sits here.</summary>
         public bool Rerollable = true;
+
+        /// <summary>Reroll charges this slot starts each visit with. 0 is the
+        /// rule — a reroll is something an effect grants, not something the
+        /// shop hands out — but a slot can be authored generous.</summary>
+        public int Rerolls;
     }
 }

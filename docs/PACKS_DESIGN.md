@@ -1,8 +1,11 @@
 # Pack system v2 — design
 
-Status: **design agreed, not yet implemented.** This file is the decision record so the
-reasoning doesn't have to be re-derived. `CHANGELOG.md` gets the history once it ships;
-`CLAUDE.md` gets a short section once the code exists.
+Status: **phases 1-5 are built** - the model, the roller, pricing, and the packs-only
+shop. See the phase list at the bottom for what is left, and
+[PACKS_TOWIRE.md](PACKS_TOWIRE.md) for the field-by-field backlog.
+
+This file is the decision record, so the reasoning doesn't have to be re-derived. For how
+to actually use any of it, read **[MAKING_PACKS.md](MAKING_PACKS.md)**, the manual.
 
 ## The one rule
 
@@ -178,13 +181,19 @@ pack slot, unchanged. Deck thinning ("Edit Draw Pile") stays.
   what to charge or whose stock to spend. A click whose slot now holds something
   else is refused rather than redirected. `SlotIndex = -1` means "any slot with
   stock left", which is what dev commands and tests want.
-- **Shop rerolls** — `Player.ShopRerolls` charges; one re-rolls one unlocked slot
-  (`RerollShopSlotCommand`). Whether anything *could* change is decided before
-  the charge is spent and before any randomness is used, so a refused reroll
-  neither costs a charge nor shifts a later roll.
-- **Slot effects** — `ShopSlotEffects.AddStock / MakeFree / Reroll / BumpTier`,
-  each taking an `Amount`. This is the surface spells, abilities, augments and
-  tags will call; F1 ▸ SHOP SLOTS drives it until they do.
+- **Shop rerolls are charges ON THE SLOT** (`PackStockEntry.RerollsLeft`,
+  seeded from the authored `ShopSlot.Rerolls` plus `Player.ShopRerollBonus`).
+  Per slot rather than one pool per player, because a pool can only ever say
+  "more rerolls" — per slot, an effect can hand one to every slot, to two random
+  slots, or only to the slots holding a Premium pack, and those are three
+  different effects. Whether anything *could* change is decided before the charge
+  is spent and before any randomness is used, so a refused reroll neither costs a
+  charge nor shifts a later roll; and a successful one does not refill the charge
+  that paid for it.
+- **Slot effects** — `ShopSlotEffects.AddStock / AddRerolls / MakeFree / Reroll /
+  BumpTier`, each taking an `Amount` **and** an optional `PackFilter` matched
+  against the pack in the slot. This is the surface spells, abilities, augments
+  and tags will call; F1 ▸ SHOP SLOTS drives it until they do.
 - **Slot rerolls inside an open pack** — still to come (`slot.rerollable` on a
   PACK slot is recorded and unread).
 - **Hover** — the pack lifts off the table with a shadow and a glow; a panel below shows
