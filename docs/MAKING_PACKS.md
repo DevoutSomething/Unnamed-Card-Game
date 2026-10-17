@@ -866,6 +866,20 @@ runs the generator, so Unity recompiles on its own.
   new is allowed — the list is a convenience, not a vocabulary.
 - **New pack** starts valid and sensible: four in-class cards. You are never staring at a
   form of blanks.
+- Slots are edited as **slot types with a copy count**. Each slot has a **Copies in pack**
+  field, so a pack of 3 of one slot and 12 of another is two slot editors, not fifteen. It
+  is exactly `Slot(...) * n` in `catalog.py`: every copy rolls its own card, and the pack
+  still holds a flat list, so the generator, pricing and roller see no difference. On
+  load, consecutive identical slots group into one type (the same rule the writer uses to
+  collapse runs). So a duplicated type that you leave unedited merges back into its
+  neighbour on the next save.
+- The **Slot library** row under the Slots heading lists ★ saved slots plus every distinct
+  slot already used in any pack. Pick one, set ×n, **Insert**. Each slot's **Save to
+  library…** button names and saves it. Inserting **copies**: editing or removing a library
+  entry never changes a pack that already used it. The library lives in
+  `tools/packs/slot_library.py` (authoring only — the game never reads it). It is written
+  in the same canonical `Slot(...)` style, saved at once (not by Save + generate), refused
+  if it wouldn't round-trip, and backed up to `.bak`.
 - **Hover any pack in the list** to see its tier, price, stock, every slot in plain words,
   and how it relates to other packs.
 

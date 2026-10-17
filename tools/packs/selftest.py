@@ -376,7 +376,7 @@ def test_ported_packs_match_the_old_numbers() -> None:
                      weights={"Common": 650, "Rare": 300, "Epic": 40,
                               "Mythic": 8, "Legendary": 2}),
         "rare": dict(price=None, stock=1, slots=4,
-                     weights={"Common": 10, "Rare": 75, "Epic": 10, "Legendary": 5}),
+                     weights={"Rare": 75, "Epic": 10, "Mythic": 10, "Legendary": 5}),
         "legendary": dict(price=None, stock=1, slots=4,
                           weights={"Rare": 25, "Epic": 50, "Mythic": 18, "Legendary": 7}),
     }

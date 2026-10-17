@@ -102,6 +102,10 @@ class Collapsible(ttk.Frame):
         """Re-read the summary — call after the fields inside change."""
         self._redraw_header()
 
+    def set_title(self, title: str):
+        self._title = title
+        self._redraw_header()
+
     def _redraw_header(self):
         arrow = "▾" if self._open.get() else "▸"
         self._button.configure(text=f"{arrow}  {self._title}")

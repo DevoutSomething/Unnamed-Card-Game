@@ -29,12 +29,12 @@ import pathlib
 import subprocess
 import sys
 import tkinter as tk
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-from packs import cardmatch, model, writer  # noqa: E402
+from packs import cardmatch, library, model, writer  # noqa: E402
 from packs import catalog as _catalog  # noqa: E402,F401  (importing registers the packs)
 from packui import (BODY, Collapsible, H1, HoverCard, IntField, PALETTE,  # noqa: E402
                     SMALL, Scroller, SearchCombo, TagBox, labelled)
@@ -188,6 +188,37 @@ SLOT_SECTIONS = [
 SLOT_OWN_FIELDS = {"mult", "rerollable", "link", "allow_duplicate",
                    "gold", "augment", "max_energy", "pack"}
 
+# Easily changeable: the most copies one slot type may ask for.
+MAX_COPIES = 99
+
+
+def slot_key(slot: model.Slot) -> str:
+    """Two slots are the same TYPE when the writer would write them the same
+    way — the exact rule it uses to collapse a run into `Slot(...) * n`."""
+    return writer.slot_expr(slot, "")
+
+
+def group_slots(slots) -> list[list]:
+    """[a, b, b, b, c] -> [[a, 1], [b, 3], [c, 1]].
+
+    The form edits slot TYPES, each with a copy count, rather than every copy
+    one by one. Only the form thinks this way: the pack still holds a flat list
+    (that is what the roller, pricing and generator read), and `expand_groups`
+    turns the groups back into it after every edit. Because grouping uses the
+    writer's own rule, the groups are exactly the `* n` runs catalog.py shows."""
+    groups: list[list] = []
+    for slot in slots:
+        if groups and slot_key(groups[-1][0]) == slot_key(slot):
+            groups[-1][1] += 1
+        else:
+            groups.append([slot, 1])
+    return groups
+
+
+def expand_groups(groups) -> list[model.Slot]:
+    """Back to the flat list: every copy is independent, like `Slot(...) * n`."""
+    return [library.instance(slot) for slot, count in groups for _ in range(count)]
+
 
 class FieldBinder:
     """Builds widgets from a spec list and moves values to and from an object.
@@ -292,16 +323,18 @@ class FieldBinder:
 
 
 class SlotEditor(ttk.Frame):
-    """One slot, as a stack of folding sections."""
+    """One slot TYPE, as a stack of folding sections, plus how many copies of
+    it the pack holds. `group` is the studio's [slot, count] pair, edited in
+    place."""
 
-    def __init__(self, parent, studio, slot: model.Slot, index: int):
+    def __init__(self, parent, studio, group: list, index: int):
         super().__init__(parent)
         self.studio = studio
-        self.slot = slot
+        self.group = group
+        self.slot = group[0]
         self.index = index
 
-        self.outer = Collapsible(self, f"Slot {index + 1}", opened=(index == 0),
-                                 summary=self._summary)
+        self.outer = Collapsible(self, "", opened=(index == 0), summary=self._summary)
         self.outer.pack(fill="x")
 
         bar = ttk.Frame(self.outer.body)
@@ -314,6 +347,19 @@ class SlotEditor(ttk.Frame):
                    command=lambda: studio.move_slot(index, -1)).pack(side="left", padx=(4, 0))
         ttk.Button(bar, text="Move down", width=11,
                    command=lambda: studio.move_slot(index, 1)).pack(side="left", padx=(4, 0))
+        ttk.Button(bar, text="Save to library…", width=16,
+                   command=lambda: studio.save_slot_to_library(index)).pack(side="left", padx=(12, 0))
+
+        # How many of this slot the pack holds. Each copy rolls on its own,
+        # exactly like Slot(...) * n in catalog.py.
+        copies_row = ttk.Frame(self.outer.body)
+        copies_row.pack(fill="x", pady=(0, 4))
+        ttk.Label(copies_row, text="Copies in pack").pack(side="left", padx=(0, 8))
+        self.copies = IntField(copies_row, on_change=studio.form_changed, width=5,
+                               blank_is_none=True)
+        self.copies.pack(side="left")
+        ttk.Label(copies_row, text=f"each copy rolls its own card · 1-{MAX_COPIES}",
+                  font=SMALL, foreground=PALETTE["dim"]).pack(side="left", padx=(10, 0))
 
         keep_row = ttk.Frame(self.outer.body)
         keep_row.pack(fill="x", pady=(0, 4))
@@ -375,25 +421,21 @@ class SlotEditor(ttk.Frame):
         return text if len(text) <= 70 else text[:67] + "..."
 
     def _summary(self) -> str:
-        flt = self.slot.filter
-        bits = []
-        if flt.rarity:
-            bits.append(flt.rarity)
-        elif flt.rarity_at_least:
-            bits.append(f"{flt.rarity_at_least}+")
-        if flt.hero_pool:
-            bits.append("in class")
-        if flt.sharing_any:
-            bits.append("/".join(s.lower() for s in flt.sharing_any))
-        if flt.tribes_any:
-            bits.append("/".join(flt.tribes_any))
-        if self.slot.weights:
-            bits.append("weighted")
-        if self.slot.keep != model.ANY:
-            bits.append(keep_label(self.slot.keep).split(" (")[0].lower())
-        return " · ".join(bits) or "any card"
+        return describe_slot(self.slot)
+
+    def copies_value(self) -> int:
+        """Blank or nonsense counts as 1 — a slot type with no copies would be
+        a delete, and that has its own button."""
+        value = self.copies.get()
+        return 1 if value is None else max(1, min(MAX_COPIES, value))
+
+    def refresh_title(self, first: int):
+        count = self.group[1]
+        cards = f"slot {first}" if count == 1 else f"slots {first}-{first + count - 1}"
+        self.outer.set_title(f"Slot type {self.index + 1}   ×{count}   ({cards})")
 
     def load(self):
+        self.copies.set(self.group[1])
         self.keep.set(keep_label(self.slot.keep))
         for rarity, field in self.weights.items():
             field.set((self.slot.weights or {}).get(rarity))
@@ -401,6 +443,7 @@ class SlotEditor(ttk.Frame):
             binder.load(self.slot)
 
     def save(self):
+        self.group[1] = self.copies_value()
         self.slot.keep = KEEP_LABELS.get(self.keep.get() or "", model.ANY)
         weights = {r: f.get() for r, f in self.weights.items() if f.get()}
         self.slot.weights = weights or None
@@ -431,6 +474,29 @@ class SlotEditor(ttk.Frame):
                         "bad": PALETTE["bad"]}[severity])
 
 
+def describe_slot(slot: model.Slot) -> str:
+    """A slot in a few words, for headers and the library list."""
+    flt = slot.filter
+    bits = []
+    if flt.rarity:
+        bits.append(flt.rarity)
+    elif flt.rarity_at_least:
+        bits.append(f"{flt.rarity_at_least}+")
+    if flt.hero_pool:
+        bits.append("in class")
+    if flt.sharing_any:
+        bits.append("/".join(s.lower() for s in flt.sharing_any))
+    if flt.tribes_any:
+        bits.append("/".join(flt.tribes_any))
+    if slot.weights:
+        bits.append("weighted")
+    if slot.keep != model.ANY:
+        bits.append(keep_label(slot.keep).split(" (")[0].lower())
+    if slot.payload != "Card":
+        bits.append(slot.payload.lower())
+    return " · ".join(bits) or "any card"
+
+
 class PackStudio(tk.Tk):
     def __init__(self):
         super().__init__()
@@ -447,6 +513,16 @@ class PackStudio(tk.Tk):
 
         self.current: model.Pack | None = None
         self.slot_editors: list[SlotEditor] = []
+        # The current pack's slots as [slot, copies] TYPES - see group_slots.
+        self.groups: list[list] = []
+        # Saved library entries (tools/packs/slot_library.py), and what the
+        # library box's labels currently stand for.
+        try:
+            self.library = library.load()
+        except Exception as exc:     # a broken library must not stop pack editing
+            self.library = {}
+            print(f"Pack Studio: couldn't read the slot library ({exc})", file=sys.stderr)
+        self.library_choices: dict[str, tuple[str | None, model.Slot]] = {}
         # Depth counter, not a bool: rebuilding slots happens inside loading a
         # pack, and a bool would be cleared by the inner one finishing.
         self._suspend = 0
@@ -552,11 +628,12 @@ class PackStudio(tk.Tk):
             lines.append("tags: " + ", ".join(pack.tags))
 
         lines.append("")
+        groups = group_slots(pack.slots)
         lines.append(f"{len(pack.slots)} slot(s):")
-        for index, slot in enumerate(pack.slots[:8]):
-            lines.append(f"  {index + 1}. " + self._slot_line(slot))
-        if len(pack.slots) > 8:
-            lines.append(f"  ... and {len(pack.slots) - 8} more")
+        for index, (slot, count) in enumerate(groups[:8]):
+            lines.append(f"  {index + 1}. ×{count}  " + self._slot_line(slot))
+        if len(groups) > 8:
+            lines.append(f"  ... and {len(groups) - 8} more slot type(s)")
 
         lines.append("")
         if pack._parent is not None:
@@ -647,6 +724,26 @@ class PackStudio(tk.Tk):
                                     foreground=PALETTE["dim"])
         self.slots_note.pack(side="left", padx=(12, 0))
 
+        # The slot library: saved slots (★) plus every slot type any pack
+        # already uses, so a slot built once never has to be rebuilt by hand.
+        lib_row = ttk.Frame(body)
+        lib_row.pack(fill="x", pady=(2, 2))
+        ttk.Label(lib_row, text="Slot library").pack(side="left", padx=(0, 8))
+        self.library_box = SearchCombo(lib_row, [], allow_blank=False, width=64, rows=14)
+        self.library_box.pack(side="left")
+        ttk.Label(lib_row, text="×").pack(side="left", padx=(8, 2))
+        self.library_copies = IntField(lib_row, width=4, blank_is_none=True)
+        self.library_copies.set(1)
+        self.library_copies.pack(side="left")
+        ttk.Button(lib_row, text="Insert", width=8,
+                   command=self.insert_from_library).pack(side="left", padx=(6, 0))
+        ttk.Button(lib_row, text="Remove from library", width=19,
+                   command=self.forget_library_entry).pack(side="left", padx=(6, 0))
+        HoverCard(self.library_box.entry, self._library_hover)
+        ttk.Label(body, text="★ = saved to the library · the rest are slots already in "
+                             "a pack · inserting makes an independent copy",
+                  font=SMALL, foreground=PALETTE["dim"]).pack(anchor="w")
+
         self.slots_body = ttk.Frame(body)
         self.slots_body.pack(fill="x")
         return wrapper
@@ -727,8 +824,10 @@ class PackStudio(tk.Tk):
             self.header.configure(text=f"{pack.name}")
             for _block, binder in self.binders:
                 binder.load(pack)
+            self.groups = group_slots(pack.slots)
             self.rebuild_slots()
             self.rebuild_transmutes()
+        self.refresh_library()
         self.refresh_summaries()
 
     # --- the form ------------------------------------------------------
@@ -740,6 +839,7 @@ class PackStudio(tk.Tk):
             binder.save(self.current)
         for editor in self.slot_editors:
             editor.save()
+        self.sync_slots()
         self.header.configure(text=self.current.name)
         self.refresh_summaries()
         self.refresh_list()
@@ -786,11 +886,15 @@ class PackStudio(tk.Tk):
         for block, _binder in self.binders:
             block.refresh()
         self.transmutes_block.refresh()
+        first = 1
         for editor in self.slot_editors:
+            editor.refresh_title(first)
+            first += editor.group[1]
             editor.refresh_summaries()
         if self.current:
             self.slots_note.configure(
-                text=f"{len(self.current.slots)} slot(s) — the player sees "
+                text=f"{len(self.groups)} slot type(s), {len(self.current.slots)} slot(s)"
+                     f" — the player sees "
                      f"{sum(s.keep.count if s.keep.mode == 'PickOne' else 1 for s in self.current.slots)} card(s)")
 
     def rebuild_slots(self):
@@ -803,8 +907,8 @@ class PackStudio(tk.Tk):
         self.slot_editors = []
         if not self.current:
             return
-        for index, slot in enumerate(self.current.slots):
-            editor = SlotEditor(self.slots_body, self, slot, index)
+        for index, group in enumerate(self.groups):
+            editor = SlotEditor(self.slots_body, self, group, index)
             editor.pack(fill="x", pady=(4, 0))
             self.slot_editors.append(editor)
 
@@ -872,42 +976,147 @@ class PackStudio(tk.Tk):
 
     # --- slots ---------------------------------------------------------
 
+    def sync_slots(self):
+        """The groups are what the form edits; the pack keeps the flat list."""
+        if self.current:
+            self.current.slots = expand_groups(self.groups)
+
+    def _slots_edited(self):
+        self.sync_slots()
+        self.rebuild_slots()
+        self.refresh_summaries()
+        self.refresh_list()
+
     def add_slot(self):
         if not self.current:
             return
         self.form_changed()
-        self.current.slots.append(model.Slot(hero_pool=True))
-        self.rebuild_slots()
-        self.refresh_summaries()
-        self.refresh_list()
+        self.groups.append([model.Slot(hero_pool=True), 1])
+        self._slots_edited()
 
     def duplicate_slot(self, index: int):
-        import copy
+        """A new, separate slot TYPE to edit. Left identical to the one it came
+        from, the next save writes the two as one `* n` run."""
         self.form_changed()
-        self.current.slots.insert(index + 1, copy.deepcopy(self.current.slots[index]))
-        self.rebuild_slots()
-        self.refresh_summaries()
-        self.refresh_list()
+        slot, count = self.groups[index]
+        self.groups.insert(index + 1, [library.instance(slot), count])
+        self._slots_edited()
 
     def delete_slot(self, index: int):
-        if len(self.current.slots) <= 1:
+        if len(self.groups) <= 1:
             self.say("a pack needs at least one slot", "warn")
             return
         self.form_changed()
-        del self.current.slots[index]
-        self.rebuild_slots()
-        self.refresh_summaries()
-        self.refresh_list()
+        del self.groups[index]
+        self._slots_edited()
 
     def move_slot(self, index: int, delta: int):
         target = index + delta
-        if not (0 <= target < len(self.current.slots)):
+        if not (0 <= target < len(self.groups)):
             return
         self.form_changed()
-        slots = self.current.slots
-        slots[index], slots[target] = slots[target], slots[index]
-        self.rebuild_slots()
-        self.refresh_summaries()
+        groups = self.groups
+        groups[index], groups[target] = groups[target], groups[index]
+        self._slots_edited()
+
+    # --- slot library --------------------------------------------------
+
+    def refresh_library(self):
+        """Rebuild the library box: saved entries first, then every distinct
+        slot type in any pack (skipping ones already saved)."""
+        choices: dict[str, tuple[str | None, model.Slot]] = {}
+        seen: set[str] = set()
+
+        def add(label, name, slot):
+            base, n = label, 2
+            while label in choices:
+                label, n = f"{base}  #{n}", n + 1
+            choices[label] = (name, slot)
+
+        for name, slot in self.library.items():
+            seen.add(slot_key(slot))
+            add(f"★ {name}  —  {self._slot_line(slot)}", name, slot)
+
+        used: dict[str, tuple[model.Slot, list[str]]] = {}
+        for pack in model.ALL_PACKS:
+            for slot, _count in group_slots(pack.slots):
+                key = slot_key(slot)
+                if key in seen:
+                    continue
+                entry = used.setdefault(key, (slot, []))
+                if pack.id not in entry[1]:
+                    entry[1].append(pack.id)
+        for slot, pack_ids in used.values():
+            add(f"{self._slot_line(slot)}  —  in {', '.join(pack_ids)}", None, slot)
+
+        self.library_choices = choices
+        picked = self.library_box.get()
+        self.library_box.set_values(list(choices))
+        self.library_box.set(picked if picked in choices else next(iter(choices), ""))
+
+    def _library_hover(self, _event) -> str | None:
+        picked = self.library_choices.get(self.library_box.get() or "")
+        if not picked:
+            return None
+        name, slot = picked
+        head = f"saved as '{name}'" if name else "a slot already used in a pack"
+        return head + "\n\n" + writer.slot_expr(slot, "")
+
+    def insert_from_library(self):
+        if not self.current:
+            return
+        picked = self.library_choices.get(self.library_box.get() or "")
+        if not picked:
+            self.say("pick a slot from the library first", "warn")
+            return
+        copies = max(1, min(MAX_COPIES, self.library_copies.get() or 1))
+        self.form_changed()
+        self.groups.append([library.instance(picked[1]), copies])
+        self._slots_edited()
+        self.say(f"inserted ×{copies} '{describe_slot(picked[1])}' — an independent "
+                 "copy; not saved until you save", "ok")
+
+    def save_slot_to_library(self, index: int):
+        self.form_changed()
+        slot = self.groups[index][0]
+        name = simpledialog.askstring("Save to slot library", "Name this slot:",
+                                      initialvalue=describe_slot(slot), parent=self)
+        name = (name or "").strip()
+        if not name:
+            return
+        if name in self.library and not messagebox.askyesno(
+                "Replace?", f"The library already has '{name}'. Replace it?\n\n"
+                            "Packs that already used it keep their own copy."):
+            return
+        self._write_library({**self.library, name: library.instance(slot)},
+                            f"saved '{name}' to the slot library")
+
+    def forget_library_entry(self):
+        picked = self.library_choices.get(self.library_box.get() or "")
+        if not picked or picked[0] is None:
+            self.say("only ★ saved entries can be removed — the others are slots "
+                     "in a pack", "warn")
+            return
+        name = picked[0]
+        if not messagebox.askyesno("Remove from library",
+                                   f"Remove '{name}' from the slot library?\n\n"
+                                   "Packs that already used it keep their copy."):
+            return
+        remaining = {k: v for k, v in self.library.items() if k != name}
+        self._write_library(remaining, f"removed '{name}' from the slot library")
+
+    def _write_library(self, entries, done: str):
+        """The library saves at once - it is its own file, separate from the
+        catalog, and not part of Save + generate."""
+        try:
+            message = library.save(entries)
+        except Exception as exc:
+            self.say(f"slot library not saved: {exc}", "bad")
+            messagebox.showerror("Not saved", str(exc))
+            return
+        self.library = entries
+        self.refresh_library()
+        self.say(f"{done} · {message}", "ok")
 
     # --- packs ---------------------------------------------------------
 
@@ -1017,6 +1226,7 @@ class PackStudio(tk.Tk):
             messagebox.showerror("Generation failed",
                                  (result.stderr or result.stdout).strip())
             return
+        self.refresh_library()
         self.say(f"{message} · {result.stdout.strip()} · "
                  "Unity will recompile on its own.", "ok")
 

@@ -378,7 +378,11 @@ assuming a pack field does anything.**
   searchable choice boxes, tag chips, hover details, and linked (`derive`) vs separate
   (`copy`) duplicates. Each slot shows **how many cards it can actually roll** as you
   type, red when that is zero — the roller leaves an unmatched slot EMPTY rather than
-  substituting, so it is the one number worth seeing while authoring. Saving rewrites `catalog.py` in a canonical style via
+  substituting, so it is the one number worth seeing while authoring. Slots are edited
+  as **types × copies** (GUI-only grouping via `group_slots`/`expand_groups`; the pack
+  stays a flat list, i.e. `Slot(...) * n`), and a **slot library**
+  (`tools/packs/library.py` → `slot_library.py`, authoring-only, insert = copy) offers
+  saved slots plus every slot any pack already uses. Saving rewrites `catalog.py` in a canonical style via
   `tools/packs/writer.py`, which **refuses to write anything it cannot round-trip**
   and keeps a `.bak`. Per-pack comments belong in the pack's `note=` field; loose
   comments in `catalog.py` do not survive a GUI save.
