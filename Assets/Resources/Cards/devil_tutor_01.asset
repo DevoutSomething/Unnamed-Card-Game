@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: devil_tutor_01
   DisplayName: Devil Tutor
   EnergyCost: 2
-  GoldCost: 60
+  GoldCost: 15
   Description: As an extra cost, lose 2 life. Search your deck for a card and put
     it into your hand, then shuffle your deck.
   Rarity: 3

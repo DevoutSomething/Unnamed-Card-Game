@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: apprentice_01
   DisplayName: Apprentice
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 40
   Description: Guy Damage 1.
   Rarity: 0
   Archetypes: 0400000000000000

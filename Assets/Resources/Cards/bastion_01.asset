@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: bastion_01
   DisplayName: Bastion
   EnergyCost: 3
-  GoldCost: 0
+  GoldCost: 40
   Description: Thorns 1.
   Rarity: 0
   Archetypes: 0100000000000000

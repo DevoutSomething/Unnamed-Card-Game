@@ -143,7 +143,7 @@ namespace Game.Core.Tests
             var defender = CardFactory.Create(state, Guy(health: 5), 1);
             defender.Abilities.Add(new AbilityRef { Id = "defend", X = 2 });
 
-            MutationHelper.DealCombatDamage(defender, attacker, new List<GameEvent>());
+            MutationHelper.DealCombatDamage(defender, attacker, state.Rng, new List<GameEvent>());
 
             Assert.AreEqual(4, defender.CurrentHealth, "3 damage - 2 defend = 1");
         }
@@ -156,7 +156,7 @@ namespace Game.Core.Tests
             var hedgehog = CardFactory.Create(state, Guy(health: 5), 1);
             hedgehog.Abilities.Add(new AbilityRef { Id = "thorns", X = 2 });
 
-            MutationHelper.DealCombatDamage(hedgehog, attacker, new List<GameEvent>());
+            MutationHelper.DealCombatDamage(hedgehog, attacker, state.Rng, new List<GameEvent>());
 
             Assert.AreEqual(4, hedgehog.CurrentHealth, "took the hit");
             Assert.AreEqual(0, attacker.CurrentHealth, "thorns killed the attacker");

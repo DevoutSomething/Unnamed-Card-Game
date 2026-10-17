@@ -15,8 +15,8 @@ MonoBehaviour:
   CardId: giantape_01
   DisplayName: Giant Ape
   EnergyCost: 5
-  GoldCost: 25
-  Description: Powerful and aggressive.
+  GoldCost: 200
+  Description: big ape
   Rarity: 1
   Archetypes: 02000000
   Heroes: []
@@ -35,9 +35,9 @@ MonoBehaviour:
     CostReduction: 0
     AttackBonus: 0
     HealthBonus: 0
-  BaseAttack: 7
-  BaseHealth: 7
+  BaseAttack: 6
+  BaseHealth: 5
   Abilities:
   - Id: overkill
     X: 1
-  KillRewardGold: 80
+  KillRewardGold: 75

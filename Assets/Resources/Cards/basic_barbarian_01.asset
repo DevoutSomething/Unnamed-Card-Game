@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: basic_barbarian_01
   DisplayName: Basic Barbarian
   EnergyCost: 0
-  GoldCost: 0
+  GoldCost: 15
   Description: Blood Price 1.
   Rarity: 0
   Archetypes: 

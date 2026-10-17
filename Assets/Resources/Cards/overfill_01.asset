@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: overfill_01
   DisplayName: Overfill
   EnergyCost: 2
-  GoldCost: 35
+  GoldCost: 15
   Description: Shuffle a Clutter (2-cost 0/2) into the enemy player's deck. Draw
     a card.
   Rarity: 1

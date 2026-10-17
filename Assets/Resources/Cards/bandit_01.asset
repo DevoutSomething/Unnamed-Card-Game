@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: bandit_01
   DisplayName: Bandit
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 40
   Description: Hero Damage 1. He steals.
   Rarity: 0
   Archetypes: 0300000000000000

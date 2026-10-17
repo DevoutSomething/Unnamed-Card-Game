@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: battle_healer_01
   DisplayName: Battle Healer
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 35
   Description: Lifesteal 1.
   Rarity: 0
   Archetypes: 

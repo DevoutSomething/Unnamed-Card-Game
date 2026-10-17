@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: merman_01
   DisplayName: Merman
   EnergyCost: 2
-  GoldCost: 0
+  GoldCost: 35
   Description: Precision. Aquatic.
   Rarity: 0
   Archetypes: 0300000000000000

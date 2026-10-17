@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: arcane_surge_01
   DisplayName: Arcane Surge
   EnergyCost: 4
-  GoldCost: 30
+  GoldCost: 65
   Description: Conjure 3 random spells into your hand.
   Rarity: 1
   Archetypes: 04000000

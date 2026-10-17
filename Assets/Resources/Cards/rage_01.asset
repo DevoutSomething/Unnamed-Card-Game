@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: rage_01
   DisplayName: Rage
   EnergyCost: 2
-  GoldCost: 0
+  GoldCost: 20
   Description: Give a friendly guy +1 Attack and Overkill.
   Rarity: 1
   Archetypes: 

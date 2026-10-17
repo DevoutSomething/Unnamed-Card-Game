@@ -47,6 +47,7 @@ namespace Game.Core.Abilities
         StatsPerEnemyDeckCard, // +X/+X for every card in the enemy's deck, kept in step as it changes (bulk)
         PlaceCardOnEnemyBoard, // the owner puts X fresh copies of CardId into empty slots of their choice on the enemy's side (rubble)
         AttackPerEnemyHandCard, // +X attack for every card in the enemy's hand, kept in step as it changes (spite)
+        DodgeDamage,    // X in TENS OF PERCENT: chance to avoid an incoming combat hit entirely (dodge)
     }
 
     /// <summary>Who an ability affects.</summary>

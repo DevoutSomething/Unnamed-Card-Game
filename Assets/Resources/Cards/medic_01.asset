@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: medic_01
   DisplayName: Medic
   EnergyCost: 2
-  GoldCost: 0
+  GoldCost: 40
   Description: Pierce.
   Rarity: 0
   Archetypes: 0500000000000000

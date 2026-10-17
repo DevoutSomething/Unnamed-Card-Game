@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: pugilist_01
   DisplayName: Pugilist
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 30
   Description: 
   Rarity: 0
   Archetypes: 0200000000000000

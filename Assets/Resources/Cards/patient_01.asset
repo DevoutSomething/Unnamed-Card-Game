@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: patient_01
   DisplayName: Patient
   EnergyCost: 3
-  GoldCost: 0
+  GoldCost: 45
   Description: When you heal this, it gains +1/+1.
   Rarity: 0
   Archetypes: 0500000000000000

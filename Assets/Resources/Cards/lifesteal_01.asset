@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: lifesteal_01
   DisplayName: Lifesteal
   EnergyCost: 2
-  GoldCost: 0
+  GoldCost: 15
   Description: Give a friendly guy Lifesteal 1.
   Rarity: 0
   Archetypes: 

@@ -249,7 +249,7 @@ namespace Game.Core.Server
                 foreach (var target in targets)
                 {
                     int healthBefore = target.CurrentHealth;
-                    int overflow = MutationHelper.DealCombatDamage(target, _attacker, _events, thorns);
+                    int overflow = MutationHelper.DealCombatDamage(target, _attacker, _state.Rng, _events, thorns);
                     _lifestealDamage += healthBefore - target.CurrentHealth;
                     if (_overkill && !_hitsWholeLane && overflow > 0)
                         HitPlayer(overflow);   // HitPlayer also folds the overflow into lifesteal

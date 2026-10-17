@@ -14,8 +14,4 @@ the entry disappears on its own.
      across regenerations; everything else is rewritten. -->
 
 
-1 ability(s) pending.
-
-| Ability | Name | Behaviour | Why it can't run | Notes |
-| --- | --- | --- | --- | --- |
-| `dodge` | Dodge | when this takes combat damage → DodgeDamage to this guy | 'DodgeDamage' is not a value of the AbilityEffect enum. AbilityLoader can't parse it, logs an error and falls back, so the ability does nothing. Add the value, then write what it does. Used by: ghost. |  |
+**Nothing pending — every authored ability is wired.**

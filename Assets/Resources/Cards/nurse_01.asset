@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: nurse_01
   DisplayName: Nurse
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 45
   Description: Heal 2.
   Rarity: 0
   Archetypes: 0500000000000000

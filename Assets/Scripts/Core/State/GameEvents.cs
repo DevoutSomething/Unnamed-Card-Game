@@ -32,6 +32,10 @@ namespace Game.Core.Events
     public record PlayerLostHealthEvent(int PlayerId, int Amount, int RemainingHealth) : GameEvent;
     public record PlayerHealedEvent(int PlayerId, int Amount, int DamageHealed) : GameEvent;
     public record CardDamagedEvent(int CardInstanceId, int Amount, int DamageTaken) : GameEvent;
+    /// <summary>A combat hit that was avoided entirely by the dodge keyword. Emitted
+    /// INSTEAD of CardDamagedEvent, so a dodge is visibly different from a hit that
+    /// armour happened to absorb (which stays silent, as it always has).</summary>
+    public record CardDodgedEvent(int CardInstanceId, int AttackerCardId, int DamageAvoided) : GameEvent;
     public record CardHealedEvent(int CardInstanceId, int Amount, int DamageHealed) : GameEvent;
     public record CardBuffedEvent(int CardInstanceId, int AttackChange, int HealthChange) : GameEvent;
     public record CardGainedAbilityEvent(int CardInstanceId, string AbilityId, int X) : GameEvent;

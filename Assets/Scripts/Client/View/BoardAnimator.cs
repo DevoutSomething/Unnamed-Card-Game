@@ -71,6 +71,7 @@ namespace Game.Client.View
         static readonly Color CombatColor = new Color(1f, 0.55f, 0.3f);
         static readonly Color TutorColor = new Color(0.78f, 0.5f, 1f);
         static readonly Color OverkillColor = new Color(1f, 0.45f, 0.2f);
+        static readonly Color DodgeColor = new Color(0.72f, 0.88f, 1f);
         static readonly Color SpellTargetColor = new Color(1f, 0.85f, 0.3f);
 
         BoardView _board;
@@ -104,6 +105,7 @@ namespace Game.Client.View
                 {
                     case CardAttackedEvent _:
                     case CardDamagedEvent _:
+                    case CardDodgedEvent _:
                     case CardDiedEvent _:
                     case CardHealedEvent _:
                     case PlayerDamagedEvent _:
@@ -292,6 +294,10 @@ namespace Game.Client.View
                 case CardDamagedEvent d when d.Amount > 0:
                     Hit(_board.FindCardView(d.CardInstanceId), d.Amount);
                     break;
+                case CardDodgedEvent dodged:
+                    // No hit flash: the point is that nothing landed.
+                    FloatOnCard(dodged.CardInstanceId, "DODGED", DodgeColor);
+                    break;
                 case CardHealedEvent h when h.Amount > 0:
                     FloatOnCard(h.CardInstanceId, $"+{h.Amount}", HealColor);
                     break;
@@ -332,7 +338,7 @@ namespace Game.Client.View
                     if (a.LaneIndex != first.LaneIndex || a.Wave != first.Wave || !attackers.Add(a.AttackerId)) break;
                     continue;
                 }
-                if (e is CardDamagedEvent || e is PlayerDamagedEvent || e is CardHealedEvent || e is GoldGainedEvent
+                if (e is CardDamagedEvent || e is CardDodgedEvent || e is PlayerDamagedEvent || e is CardHealedEvent || e is GoldGainedEvent
                     || e is GoldLostEvent || e is CardBuffedEvent || e is HandChoiceRequiredEvent) continue;
                 break;
             }

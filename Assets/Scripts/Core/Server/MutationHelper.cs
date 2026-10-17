@@ -8,6 +8,13 @@ namespace Game.Core.Server
 {
     public static class MutationHelper
     {
+        // ------------------------------------------------- easily changeable
+        /// <summary>What one point of the dodge keyword's X is worth, as a percentage.
+        /// X is in TENS OF PERCENT so it stays in the 1-10 band the costing model is
+        /// tuned for — at a raw percent the cost curve's quadratic ramp is unusable
+        /// (dodge:100 would price in the thousands). So dodge:3 = 30%, dodge:10 = 100%.</summary>
+        public const int DodgePercentPerX = 10;
+
         /// <summary>
         /// An attacker hits a card. Applies defend/armor reduction and thorns
         /// retaliation. Returns the overkill overflow — damage beyond what the
@@ -21,6 +28,7 @@ namespace Game.Core.Server
         public static int DealCombatDamage(
             CardInstance damagedCard,
             CardInstance attackingCard,
+            Game.Core.Util.GameRng rng,
             List<GameEvent> events,
             List<(CardInstance target, int amount, int sourceId)> deferredThorns = null)
         {
@@ -34,6 +42,27 @@ namespace Game.Core.Server
             if (incomingDamage == 0)
             {
                 return 0;
+            }
+
+            // Dodge: a chance to avoid the hit outright. Rolled only once the hit
+            // would actually land, so a 0-attack swing or one armour already ate
+            // doesn't burn a roll (or pop "DODGED" over a hit that couldn't hurt).
+            //
+            // Rolling BEFORE the damage lands means a dodged attack also reflects no
+            // thorns and carries no overkill — you weren't hit, so nothing that keys
+            // off being hit happens. Same shape as the full-armour path above.
+            int dodge = AbilityRuntime.Sum(
+                damagedCard, AbilityTrigger.OnDamaged, AbilityEffect.DodgeDamage, AbilityTarget.Self);
+            if (dodge > 0 && rng != null)
+            {
+                // Stacks additively and clamps: dodge:10 is flat immunity to guys.
+                double chance = Math.Min(1.0, dodge * DodgePercentPerX / 100.0);
+                if (rng.Chance(chance))
+                {
+                    events.Add(new CardDodgedEvent(
+                        damagedCard.InstanceId, attackingCard.InstanceId, incomingDamage));
+                    return 0;
+                }
             }
 
             int healthBefore = damagedCard.CurrentHealth;

@@ -7,8 +7,10 @@
       "trigger": "OnDamaged",
       "effect": "ReduceDamage",
       "target": "Self",
-      "costPerX": 1.0,
-      "flatCost": 0.5
+      "costBase": 15,
+      "costPerX": 15,
+      "costRamp": 5,
+      "costNote": "Ramps: defend:3 is flat immunity to every 3-attack guy, worth far more than 3x defend:1."
     },
     {
       "abilityId": "thorns",
@@ -17,8 +19,9 @@
       "trigger": "OnDamaged",
       "effect": "DealDamage",
       "target": "Attacker",
-      "costPerX": 0.75,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0
     },
     {
       "abilityId": "bounty",
@@ -27,8 +30,10 @@
       "trigger": "OnKill",
       "effect": "GainGold",
       "target": "Owner",
-      "costPerX": 0.05,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 2,
+      "costRamp": 0,
+      "costNote": "X is GOLD, so costPerX is sub-5. OnKill, and a guy only kills ~1-2 times."
     },
     {
       "abilityId": "herodamage",
@@ -37,8 +42,10 @@
       "trigger": "StartOfCombat",
       "effect": "DealDamage",
       "target": "EnemyPlayer",
-      "costPerX": 1.0,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 15,
+      "costRamp": 0,
+      "costNote": "Straight to the hero - an unblockable clock."
     },
     {
       "abilityId": "guydamage",
@@ -47,8 +54,10 @@
       "trigger": "StartOfCombat",
       "effect": "DealDamage",
       "target": "RandomEnemy",
-      "costPerX": 0.8,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Random target, so a shade under herodamage."
     },
     {
       "abilityId": "heal",
@@ -57,8 +66,9 @@
       "trigger": "StartOfCombat",
       "effect": "Heal",
       "target": "AlliesInLane",
-      "costPerX": 0.75,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0
     },
     {
       "abilityId": "rob",
@@ -67,8 +77,10 @@
       "trigger": "OnAttack",
       "effect": "StealGold",
       "target": "Owner",
-      "costPerX": 0.05,
-      "flatCost": 0.25
+      "costBase": 5,
+      "costPerX": 2,
+      "costRamp": 0,
+      "costNote": "X is GOLD. Hero damage only, so nothing when blocked - hence the low base."
     },
     {
       "abilityId": "overkill",
@@ -77,8 +89,10 @@
       "trigger": "OnAttack",
       "effect": "Overkill",
       "target": "EnemyPlayer",
-      "costPerX": 0.5,
-      "flatCost": 0.5
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Much better on a big body; body size is deliberately not modelled."
     },
     {
       "abilityId": "draw",
@@ -87,8 +101,10 @@
       "trigger": "OnPlay",
       "effect": "DrawCard",
       "target": "Owner",
-      "costPerX": 0.75,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 15,
+      "costRamp": 0,
+      "costNote": "The deck is only 10 cards, so one draw is a big slice of it."
     },
     {
       "abilityId": "pierce",
@@ -97,8 +113,9 @@
       "trigger": "OnAttack",
       "effect": "HitAllInLane",
       "target": "EnemiesInLane",
-      "costPerX": 0.75,
-      "flatCost": 0.5
+      "costBase": 15,
+      "costPerX": 15,
+      "costRamp": 0
     },
     {
       "abilityId": "precision",
@@ -107,8 +124,9 @@
       "trigger": "Passive",
       "effect": "TargetPlayer",
       "target": "Self",
-      "costPerX": 0.5,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 0
     },
     {
       "abilityId": "growth",
@@ -117,8 +135,10 @@
       "trigger": "StartOfCombat",
       "effect": "BuffStats",
       "target": "Self",
-      "costPerX": 1.5,
-      "flatCost": 0.25
+      "costBase": 20,
+      "costPerX": 15,
+      "costRamp": 5,
+      "costNote": "Ramps: permanent +X/+X every combat compounds over a match."
     },
     {
       "abilityId": "doubletap",
@@ -127,8 +147,10 @@
       "trigger": "Passive",
       "effect": "ExtraAttack",
       "target": "Self",
-      "costPerX": 1.5,
-      "flatCost": 0.5
+      "costBase": 20,
+      "costPerX": 20,
+      "costRamp": 10,
+      "costNote": "Ramps hard: extra attacks multiply attack and compound with buffs and overkill."
     },
     {
       "abilityId": "mending",
@@ -137,8 +159,10 @@
       "trigger": "OnHealed",
       "effect": "BuffStats",
       "target": "Self",
-      "costPerX": 1.0,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Only pays off in a deck that can actually heal it."
     },
     {
       "abilityId": "regen",
@@ -147,8 +171,10 @@
       "trigger": "StartOfTurn",
       "effect": "Heal",
       "target": "Self",
-      "costPerX": 1.0,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "StartOfTurn fires on all FOUR of a player's action slots per rotation."
     },
     {
       "abilityId": "heroregen",
@@ -157,8 +183,10 @@
       "trigger": "StartOfTurn",
       "effect": "Heal",
       "target": "Owner",
-      "costPerX": 0.5,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 5,
+      "costRamp": 0,
+      "costNote": "Undoes chip damage but never affects the board."
     },
     {
       "abilityId": "goldgen",
@@ -167,8 +195,10 @@
       "trigger": "StartOfTurn",
       "effect": "GainGold",
       "target": "Owner",
-      "costPerX": 0.05,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 2,
+      "costRamp": 0,
+      "costNote": "X is GOLD. StartOfTurn, so goldgen:10 returns 40 a rotation, not 10."
     },
     {
       "abilityId": "goldsteal",
@@ -177,8 +207,10 @@
       "trigger": "StartOfTurn",
       "effect": "StealGold",
       "target": "Owner",
-      "costPerX": 0.05,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 2,
+      "costRamp": 0,
+      "costNote": "X is GOLD. A two-way swing, so above goldgen; capped by the victim's purse."
     },
     {
       "abilityId": "instakill",
@@ -187,8 +219,10 @@
       "trigger": "OnAttack",
       "effect": "Instakill",
       "target": "EnemiesInLane",
-      "costPerX": 0.5,
-      "flatCost": 0.5
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Best on a CHEAP body, so it stays flat-ish."
     },
     {
       "abilityId": "bloodprice",
@@ -197,8 +231,10 @@
       "trigger": "OnPlay",
       "effect": "LoseHealth",
       "target": "Owner",
-      "costPerX": 1.0,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 5,
+      "costNote": "DRAWBACK - subtracted. You choose when to pay it, so it is already discounted."
     },
     {
       "abilityId": "lifesteal",
@@ -207,8 +243,10 @@
       "trigger": "OnAttack",
       "effect": "LifeSteal",
       "target": "Self",
-      "costPerX": 1.0,
-      "flatCost": 0.25
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Scales with damage dealt, so strong on big attackers."
     },
     {
       "abilityId": "turndraw",
@@ -217,8 +255,10 @@
       "trigger": "DrawStep",
       "effect": "DrawCard",
       "target": "Owner",
-      "costPerX": 1.5,
-      "flatCost": 0.5
+      "costBase": 20,
+      "costPerX": 20,
+      "costRamp": 5,
+      "costNote": "Ramps: card advantage compounds."
     },
     {
       "abilityId": "energyboost",
@@ -227,8 +267,10 @@
       "trigger": "Passive",
       "effect": "GainEnergy",
       "target": "Owner",
-      "costPerX": 2.0,
-      "flatCost": 0.5
+      "costBase": 30,
+      "costPerX": 30,
+      "costRamp": 10,
+      "costNote": "Ramps hardest: permanent max energy plays more cards every turn for the rest of the match."
     },
     {
       "abilityId": "armyboost",
@@ -237,8 +279,10 @@
       "trigger": "Passive",
       "effect": "BuffStats",
       "target": "OwnedGuys",
-      "costPerX": 2.0,
-      "flatCost": 0.5
+      "costBase": 30,
+      "costPerX": 25,
+      "costRamp": 5,
+      "costNote": "Ramps: buffs every guy you own, present and future, across 5 lanes x 2 slots."
     },
     {
       "abilityId": "clutter",
@@ -248,8 +292,10 @@
       "effect": "AddCardToDeck",
       "target": "EnemyPlayer",
       "cardId": "clutter_01",
-      "costPerX": 1.0,
-      "flatCost": 0.5
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Dilutes every future draw they make."
     },
     {
       "abilityId": "trash_top",
@@ -258,8 +304,10 @@
       "trigger": "OnDamageHero",
       "effect": "ForceTopDeck",
       "target": "EnemyPlayer",
-      "costPerX": 1.0,
-      "flatCost": 0.5
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Needs the hero hit to land first, so it is conditional."
     },
     {
       "abilityId": "trash_bottom",
@@ -268,8 +316,10 @@
       "trigger": "OnDamageHero",
       "effect": "ForceBottomDeck",
       "target": "EnemyPlayer",
-      "costPerX": 1.25,
-      "flatCost": 0.5
+      "costBase": 20,
+      "costPerX": 15,
+      "costRamp": 0,
+      "costNote": "Worse for the victim than trash_top - the card is gone for the match."
     },
     {
       "abilityId": "bulk",
@@ -278,8 +328,10 @@
       "trigger": "Passive",
       "effect": "StatsPerEnemyDeckCard",
       "target": "Self",
-      "costPerX": 3.0,
-      "flatCost": 0.5
+      "costBase": 60,
+      "costPerX": 50,
+      "costRamp": 10,
+      "costNote": "ESTIMATE of a moving target: +X/+X per enemy DECK card, so X=1 is ~+6/+6 once decks deplete. Any card using bulk needs a human look."
     },
     {
       "abilityId": "discard",
@@ -288,8 +340,10 @@
       "trigger": "OnPlay",
       "effect": "ForceDiscard",
       "target": "EnemyPlayer",
-      "costPerX": 1.5,
-      "flatCost": 0.25
+      "costBase": 20,
+      "costPerX": 15,
+      "costRamp": 0,
+      "costNote": "One-shot, but strips their options immediately."
     },
     {
       "abilityId": "rubble",
@@ -299,18 +353,9 @@
       "effect": "PlaceCardOnEnemyBoard",
       "target": "EnemyPlayer",
       "cardId": "clutter_01",
-      "costPerX": 1.0,
-      "flatCost": 0.5
-    },
-    {
-      "abilityId": "spite",
-      "displayName": "Spite",
-      "description": "Gets +{X} attack for each card in the enemy's hand.",
-      "trigger": "Passive",
-      "effect": "AttackPerEnemyHandCard",
-      "target": "Self",
-      "costPerX": 2.0,
-      "flatCost": 0.5
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0
     },
     {
       "abilityId": "entomb",
@@ -319,8 +364,34 @@
       "trigger": "OnPlay",
       "effect": "ForceBottomDeck",
       "target": "BothPlayers",
-      "costPerX": 0.5,
-      "flatCost": 0.25
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Symmetric - it bottom-decks YOUR hand too, so it is worth about half of the one-sided discard (20/15/0)."
+    },
+    {
+      "abilityId": "spite",
+      "displayName": "Spite",
+      "description": "Gets +{X} attack for each card in the enemy's hand.",
+      "trigger": "Passive",
+      "effect": "AttackPerEnemyHandCard",
+      "target": "Self",
+      "costBase": 15,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "CONTINUOUS: attack scales with the enemy's hand size, so this is an estimate."
+    },
+    {
+      "abilityId": "dodge",
+      "displayName": "Dodge",
+      "description": "{X}0% chance to avoid a combat hit entirely.",
+      "trigger": "OnDamaged",
+      "effect": "DodgeDamage",
+      "target": "Self",
+      "costBase": 20,
+      "costPerX": 15,
+      "costRamp": 10,
+      "costNote": "X is in TENS OF PERCENT (MutationHelper.DodgePercentPerX): dodge:3 is 30%, dodge:10 is flat immunity to guys. Ramps hard - total immunity is not 2x a 50% chance."
     }
   ]
 }

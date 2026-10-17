@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: spellslinger_01
   DisplayName: Spellslinger
   EnergyCost: 3
-  GoldCost: 0
+  GoldCost: 50
   Description: Double Tap.
   Rarity: 0
   Archetypes: 0400000000000000

@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: spiteful_brute_01
   DisplayName: Spiteful Brute
   EnergyCost: 4
-  GoldCost: 60
+  GoldCost: 35
   Description: Has +1 attack for each card in the enemy's hand.
   Rarity: 3
   Archetypes: 01000000

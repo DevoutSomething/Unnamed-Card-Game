@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: empower_01
   DisplayName: Empower
   EnergyCost: 2
-  GoldCost: 25
+  GoldCost: 30
   Description: Give one of your guys +2/+2.
   Rarity: 0
   Archetypes: 02000000

@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: rend_01
   DisplayName: Rend
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 30
   Description: Deal 2 damage to any guy or hero.
   Rarity: 0
   Archetypes: 

@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: field_study_01
   DisplayName: Field Study
   EnergyCost: 3
-  GoldCost: 30
+  GoldCost: 70
   Description: Draw 2 cards and heal a guy for 4.
   Rarity: 1
   Archetypes: 05000000

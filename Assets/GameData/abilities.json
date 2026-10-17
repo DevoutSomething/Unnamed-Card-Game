@@ -358,6 +358,18 @@
       "costRamp": 0
     },
     {
+      "abilityId": "entomb",
+      "displayName": "Entomb",
+      "description": "When played, both players put {X} card(s) from their hand on the bottom of their deck.",
+      "trigger": "OnPlay",
+      "effect": "ForceBottomDeck",
+      "target": "BothPlayers",
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "Symmetric - it bottom-decks YOUR hand too, so it is worth about half of the one-sided discard (20/15/0)."
+    },
+    {
       "abilityId": "spite",
       "displayName": "Spite",
       "description": "Gets +{X} attack for each card in the enemy's hand.",
@@ -368,6 +380,18 @@
       "costPerX": 10,
       "costRamp": 0,
       "costNote": "CONTINUOUS: attack scales with the enemy's hand size, so this is an estimate."
+    },
+    {
+      "abilityId": "dodge",
+      "displayName": "Dodge",
+      "description": "{X}0% chance to avoid a combat hit entirely.",
+      "trigger": "OnDamaged",
+      "effect": "DodgeDamage",
+      "target": "Self",
+      "costBase": 20,
+      "costPerX": 15,
+      "costRamp": 10,
+      "costNote": "X is in TENS OF PERCENT (MutationHelper.DodgePercentPerX): dodge:3 is 30%, dodge:10 is flat immunity to guys. Ramps hard - total immunity is not 2x a 50% chance."
     }
   ]
 }

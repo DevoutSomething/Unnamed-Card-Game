@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: mermaid_01
   DisplayName: Mermaid
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 20
   Description: Aquatic.
   Rarity: 0
   Archetypes: 0400000000000000

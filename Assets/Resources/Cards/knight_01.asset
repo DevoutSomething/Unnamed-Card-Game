@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: knight_01
   DisplayName: Knight
   EnergyCost: 1
-  GoldCost: 0
+  GoldCost: 35
   Description: Defend 1. Hes a Guy.
   Rarity: 0
   Archetypes: 0100000000000000

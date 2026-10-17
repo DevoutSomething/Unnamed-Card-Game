@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: monk_01
   DisplayName: Monk
   EnergyCost: 3
-  GoldCost: 0
+  GoldCost: 45
   Description: Growth 1.
   Rarity: 0
   Archetypes: 0200000000000000

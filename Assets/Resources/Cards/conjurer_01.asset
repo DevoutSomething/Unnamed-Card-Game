@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: conjurer_01
   DisplayName: Conjurer
   EnergyCost: 2
-  GoldCost: 40
+  GoldCost: 35
   Description: 'On play: conjure a random guy that costs 1 less.'
   Rarity: 2
   Archetypes: 04000000

@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: trash_sender_01
   DisplayName: Trash Sender
   EnergyCost: 4
-  GoldCost: 35
+  GoldCost: 70
   Description: When played, shuffle 2 Clutter (2-cost 0/2) into the enemy player's
     deck.
   Rarity: 1

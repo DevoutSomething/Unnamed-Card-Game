@@ -157,7 +157,7 @@ namespace Game.Core.Server
             var target = MakeGuy(2, 1, attack: 2, health: 5);
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             Assert(target.CurrentHealth == 2, "target should be at 5 - 3 = 2 HP");
         }
@@ -169,7 +169,7 @@ namespace Game.Core.Server
             var target = MakeGuy(2, 1, attack: 1, health: 3);
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             Assert(target.CurrentHealth == 0, "target should clamp at 0, never go negative");
         }
@@ -182,7 +182,7 @@ namespace Game.Core.Server
             target.Abilities.Add(new AbilityRef { Id = "defend", X = 1 });
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             Assert(target.CurrentHealth == 3, "armored target should take 3-1=2 damage, ending at 3 HP");
         }
@@ -195,7 +195,7 @@ namespace Game.Core.Server
             target.Abilities.Add(new AbilityRef { Id = "defend", X = 1 });
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             Assert(target.CurrentHealth == 5, "1 attack vs armor should be 0 damage, target unchanged");
         }
@@ -207,7 +207,7 @@ namespace Game.Core.Server
             var target = MakeGuy(2, 1, attack: 1, health: 5);
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             Assert(target.CurrentHealth == 5, "zero-attack should not reduce health");
             Assert(events.Count == 0, "zero-attack should not emit any event");
@@ -220,7 +220,7 @@ namespace Game.Core.Server
             var target = MakeGuy(2, 1, attack: 2, health: 5);
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             var dmg = events.OfType<CardDamagedEvent>().ToList();
             Assert(dmg.Count == 1, "should emit exactly 1 CardDamagedEvent");
@@ -234,7 +234,7 @@ namespace Game.Core.Server
             var target = MakeGuy(2, 1, attack: 2, health: 5);
 
             var events = new List<GameEvent>();
-            MutationHelper.DealCombatDamage(target, attacker, events);
+            MutationHelper.DealCombatDamage(target, attacker, new Game.Core.Util.GameRng(1), events);
 
             Assert(target.LastDamageWasCombatDamage == true, "combat damage should set the flag to true");
         }

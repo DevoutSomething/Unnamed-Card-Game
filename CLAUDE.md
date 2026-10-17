@@ -83,7 +83,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
   hero archetypes + augment rarity/abilities. Needed because the guest renders
   cards/tooltips from **its own local assets** while the host plays by its own. **Bump
-  `NetProtocol.Version`** (now **11**) when adding a command/event/message/state field an
+  `NetProtocol.Version`** (now **12**) when adding a command/event/message/state field an
   older build couldn't follow; content changes are hashed automatically (so both players
   must have run Import All on the same data).
 - Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
@@ -150,14 +150,61 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
 - Import never deletes: removing/renaming a card JSON leaves an **orphan `.asset` that
   the game still loads** (this caused a "PLACEHOLDER" card to linger). Delete the old
   `.asset` + `.meta` when renaming.
+- `python tools/card_editor.py` — **the GUI**; see **Card Studio** below. Prefer it over
+  hand-editing card/ability JSON.
 - `python tools/cards.py validate | list | new | set | batch | rename` — run `validate`
   after editing card JSON. Costing is a separate tool; see **Costing audit** below.
 - `python tools/gen_placeholder_art.py` — placeholder card art (guys: stick figure,
   spells: violet orb), borders, pack art + torn halves, UI fx sprites. Only writes missing
   files; `--force` regenerates **placeholders only** — it recognises its own output and
   never touches real art (it once overwrote Giant Ape's real art; restored from git).
-  `giantape_01__base.png` is the only real art so far.
+  **That restore didn't work**: `giantape_01__base.png` is today a flat green square (the
+  only 1-colour file of the 51), i.e. the Unity-side `Create Placeholder Art` tint, not the
+  real art. `--force` won't replace it (it isn't this script's output); Card Studio's
+  "Generate placeholder" button will. So there is currently **no real art at all**.
 - `python tools/fire_preview.py out.png [lean=… rise=…]` — numpy port of the fire shader.
+
+### Card Studio (`tools/card_editor.py` + `tools/carddata.py`)
+The authoring GUI (tkinter; needs `pip install tkinterdnd2`). Three tabs: **Cards**
+(every field in its own section, the gold each one spends shown beside it, live
+COST vs BUDGET header, drag-drop artwork), **Abilities** (abilities.json incl. the
+cost dials), **To implement**. Create / edit / duplicate only — **no cardId rename
+and no delete**, because both strand a baked `.asset` that keeps loading as a ghost.
+
+The **Conjure** section is hidden until count > 0 and shows a live "picks N at random from
+M matching cards: …" preview (`carddata.conjure_matches`, a mirror of `ConjureSpec.Matches`),
+because filters that match nothing conjure nothing, silently — `ConjureFromSpec` returns
+early rather than falling back. Each card is an independent `Rng.Pick`, so a small pool
+repeats; the preview warns about that too.
+
+`carddata.py` is the shared data layer and the only thing that writes these files:
+canonical house style (2-space, CRLF, canonical key order, defaults omitted), verified
+to round-trip every card with zero data change. It imports `cost_check.py` for the model
+and `cards.py` for validation, so there is no second copy of either.
+
+**The useful idea: `scan_wired()` reads the C# to find every `(trigger, effect, target)`
+the engine actually asks for.** Abilities have no event bus — ~30 hand-written call sites
+ask `AbilityRuntime.Sum(card, TRIGGER, EFFECT, TARGET)` at the moment each matters, so the
+triple IS the behaviour and the name is decoration. A triple no call site asks for loads
+cleanly and then does **nothing, with no error**. So the ability tab shows trigger / effect /
+target as three free-form fields (any of the three can be an invented value) and grades the
+combination live, in tiers that say how much work it is:
+`THIS COMBO EXISTS` (one of the **43 card-wired triples** — zero C#) · `AUGMENTS ONLY`
+(turndraw, energyboost, armyboost: `AugmentRuntime`-only, dead on a card) ·
+`NEEDS CODE — one call site` (all three values real, nobody asks for the combination) ·
+`NEEDS CODE — new trigger/effect/target` (not in the enum, so `AbilityLoader` can't even
+parse it). When a combination isn't wired it also lists what IS wired with that trigger and
+with that effect. Everything saves to `abilities.json` regardless; the dead ones land in
+`tools/PENDING_ABILITIES.md`. The scanner knows three call-site shapes (`*Runtime.Sum*`,
+handler guards, and `QueueHandChoices`, whose trigger is a parameter) — **a new shape must
+be added to it**, and `self_check()` catches that, since every shipped ability must read as
+wired.
+
+It also diffs `Assets/GameData` against the baked `Assets/Resources` copies on launch.
+That check exists because `entomb` was lost from abilities.json during the costing pass and
+only the stale Resources copy kept Stone Warden working — the next Import All would have
+silently killed it. Restored at `10/10/0` (half of one-sided `discard`, since entomb is
+symmetric).
 
 ### Costing audit (`tools/cost_check.py`)
 **Advisory only** — it reports and filters, never edits a card, never blocks authoring,
@@ -332,10 +379,23 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
   (`DealCombatDamage`'s `deferredThorns`), so application order never matters. A back
   guy therefore hits the enemy FRONT even if that front is dying. Lifesteal pays once at
   the end. `CombatSimultaneityTests` checks each scenario from both seats.
+- **Dodge** (`DodgeDamage` effect, ability `dodge`): a chance to avoid a combat hit
+  outright. **X is in TENS OF PERCENT** (`MutationHelper.DodgePercentPerX = 10`), so
+  dodge:3 = 30% and dodge:10 = flat immunity to guys — that unit keeps X inside the 1-10
+  band the costing model is tuned for (at a raw percent the cost curve's quadratic ramp
+  prices dodge:100 in the thousands). Rolled in `DealCombatDamage` **after** armour and
+  only once the hit would actually land, so a 0-attack swing or one `defend` already ate
+  never burns a roll. A dodge therefore reflects **no thorns** and carries **no overkill**
+  — you weren't hit. Stacks additively, clamped at 100%. Emits `CardDodgedEvent` (a
+  "DODGED" float in `BoardAnimator`) instead of `CardDamagedEvent`, so it reads differently
+  from a hit armour absorbed, which stays silent as it always has. `DealCombatDamage` takes
+  a `GameRng` for this (null = never dodges, so a forgetful call site can't crash combat);
+  the host rolls and ships the result in state, so there is nothing for a guest to desync on.
+  Card: `ghost` (Thief Legendary 5/1, 3 energy, dodge:5). 14 tests in `DodgeTests`.
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **11** — see Networking.)
+  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **12** — see Networking.)
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).

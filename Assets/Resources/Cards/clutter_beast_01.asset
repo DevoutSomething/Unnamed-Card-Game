@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: clutter_beast_01
   DisplayName: Clutter Beast
   EnergyCost: 5
-  GoldCost: 100
+  GoldCost: 110
   Description: When played, shuffle 2 Clutter (2-cost 0/2) into the enemy player's
     deck.
   Rarity: 1

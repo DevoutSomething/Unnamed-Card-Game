@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: incinerate_01
   DisplayName: Incinerate
   EnergyCost: 2
-  GoldCost: 25
+  GoldCost: 60
   Description: Deal 4 damage to a guy.
   Rarity: 1
   Archetypes: 04000000

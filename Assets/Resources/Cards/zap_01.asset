@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: zap_01
   DisplayName: Zap
   EnergyCost: 1
-  GoldCost: 15
+  GoldCost: 30
   Description: Deal 2 damage to anything.
   Rarity: 0
   Archetypes: 04000000

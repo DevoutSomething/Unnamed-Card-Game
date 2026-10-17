@@ -15,7 +15,7 @@ MonoBehaviour:
   CardId: rubble_master_01
   DisplayName: Rubble Master
   EnergyCost: 3
-  GoldCost: 40
+  GoldCost: 65
   Description: When played, put a Clutter (2-cost 0/2) into an empty slot of your
     choice on the enemy's side.
   Rarity: 2
