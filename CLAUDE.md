@@ -376,10 +376,25 @@ assuming a pack field does anything.**
   and a tile becomes permanently unbuyable.
 - **Pack Studio** (`python tools/pack_editor.py`) edits all of it: folding sections,
   searchable choice boxes, tag chips, hover details, and linked (`derive`) vs separate
-  (`copy`) duplicates. Saving rewrites `catalog.py` in a canonical style via
+  (`copy`) duplicates. Each slot shows **how many cards it can actually roll** as you
+  type, red when that is zero — the roller leaves an unmatched slot EMPTY rather than
+  substituting, so it is the one number worth seeing while authoring. Saving rewrites `catalog.py` in a canonical style via
   `tools/packs/writer.py`, which **refuses to write anything it cannot round-trip**
   and keeps a `.bak`. Per-pack comments belong in the pack's `note=` field; loose
   comments in `catalog.py` do not survive a GUI save.
+- **`tools/packs/cardmatch.py`** is the Python mirror of `CardFilter.Matches` plus the
+  hero-pool rule, so the GUIs can answer "what does this slot roll?" without Unity. It is
+  only trustworthy because it is **diffed against the real C#**: the headless pool audit
+  runs the compiled `CardFilter` over the real cards for a battery of filters x every hero
+  and dumps the matching ids; `check_filter_parity.py` rebuilds the same battery in Python
+  and requires an exact match (currently 180 rows, 30 filters). It deliberately cannot
+  judge `allow_in_deck` / `only_in_deck` / `energy_at_most_my_max` (they need a live
+  player) and reports them via `ignored_fields` instead of guessing.
+- **Both studios share `tools/packui.py`**: `SearchCombo` (entry + ▾ + a scrollable
+  `DropdownList` that typing narrows in place) and `TagBox` (the same list, adding chips).
+  `SearchCombo` takes `textvariable=`, which is how Card Studio adopted it without
+  rewriting its form plumbing. A break here breaks every choice field in both tools, so
+  it has its own smoke test.
 - `python tools/packs/selftest.py` checks the authoring layer (copy vs derive, the
   validator, deterministic generation, and that the generated C# matches the source).
 
@@ -437,7 +452,52 @@ assuming a pack field does anything.**
   A pack still open at the timeout is **submitted**: the cards selected so far are
   added (`Player.OpenPackSelected`, synced on every click via `SelectPackCardsCommand`
   so the host's clock can submit the guest's picks), unselected ones discarded.
-- **Neutral cards**: a card with no real class (Colorless-only, or no archetypes) is offered to **every** hero in shop/draft/packs (`CardPoolRoller.ArchetypeMatches`); tokens never are.
+- **Who can be offered a card** — one rule, `CardPoolRoller.ClassifyForPlayer`, used by
+  the shop, the draft, every `hero_pool` pack slot, random starter decks and conjures.
+  Read in this order: **signed** (`heroes: [...]`) is exclusive to those heroes and the
+  archetypes aren't even looked at — it is a LIST, so it is also how a card is shared
+  between named heroes with no class at all (`heroes: ["thief","berserker"]`), and a
+  signed card's archetypes still describe what it IS for conjure/pack filters; **no real
+  class** (Colorless-only or none) is neutral and offered to everybody; otherwise the
+  card's own **`archetypeMatch`** decides —
+  `"All"` (the default) wants a hero holding *every* archetype listed, `"Any"` wants just
+  one. Heroes have exactly two classes, so the modes only differ on a card listing two or
+  more: `All` makes it hero-defining, `Any` shares it across both classes. Tokens are
+  never offered. `All` is the enum's zero value, so cards baked before the field existed
+  keep the behaviour they had. `cards.py validate` **errors** on a card no hero can reach
+  (three classes under `All`, or a bad hero id) and **warns** on a two-class card that
+  doesn't say which mode it means; `carddata.heroes_offered` mirrors the rule for the
+  tools, and Card Studio prints the hero list live under the archetype ticks.
+- **Never pad a class with `Colorless`** on a card. It means "no class" and every reader
+  strips it, so `[Assassin, Colorless]` was always just `[Assassin]` — but beside the new
+  `archetypeMatch` it reads like the sharing switch. The 22 cards that carried it were
+  stripped (no behaviour change, verified); `cards.py validate` warns if it returns.
+  A pack slot filters on the new axis with **`sharing_any`** (`CardFilter.SharingAny`,
+  `CardDefinition.Sharing`): every card is exactly ONE of `Universal` / `OneClass` /
+  `CrossClass` / `HeroDefining` / `Signed`, decided in eligibility order, so a slot takes
+  a LIST of shapes and they **union**. It is the only filter field that widens — every
+  other one ANDs, and no amount of narrowing can add the universal cards back in, which
+  is why "cross-class or universal or signed" was previously unsayable. A single-class
+  card is `OneClass`, NOT `CrossClass`: the modes are identical with one class, so
+  "cross-class" has to mean deliberately shared across two or more to be worth filtering
+  on.
+- **Narrowing to the pool** (`CardPoolRoller.IsInPool`) is NOT the same as filtering by it:
+  a player with no hero and no archetypes is *unconfigured* (headless tools, logic tests),
+  not a hero with nothing, so `CardPoolRoller.HasPool` gates the narrowing off entirely for
+  them. Without that gate, every pool-narrowed feature silently collapses to neutral cards
+  in every test.
+- **Conjures respect the hero pool.** `ConjureFromSpec` narrows candidates to cards the
+  opener could be offered, unless the spec sets `anyHero` (JSON `conjure.anyHero`). The
+  check lives in the resolver, not `ConjureSpec.Matches`, because only the resolver knows
+  who is conjuring — so Card Studio's preview takes an optional hero and reports the real
+  per-hero count alongside the catalog-wide one.
+- **An empty draw pile** conjures a **Common from your own pool** (`EmptyDeckDraw`), not
+  from the whole catalog. Decks are ten cards, so every draw from mid-match on comes
+  through here; unfiltered it was by far the biggest source of off-class cards and read
+  exactly like the shop leaking. Random **starter decks** are pool-filtered the same way
+  (five of six heroes have an empty `baseDeck` and so get one), falling back to the whole
+  catalog only if the hero's pool is empty — an empty deck looks like the match failing to
+  start. The draft's own `RollFallbackDraftOffers` already worked this way.
 - **Tutor** (`SpellCardDefinition.TutorCount`, JSON `tutorCount`) + **life cost** (`LifeCost`, `lifeCost`, paid like Blood Price — not damage): the caster owes `Player.PendingTutors`, picks from their own deck in a full-screen picker (`BoardView.RedrawTutorPicker`, deck shown sorted by cost/name so draw order isn't leaked) via `ChooseTutorCardCommand`; the deck is shuffled after. Blocks acting like hand choices (`Player.HasPendingChoice`); fizzles if the deck is empty or the hand full. Card: `devil_tutor_01` (Colorless Mythic spell, 2 energy + 2 life).
 - **Hand choices** (`ForceDiscard` / `ForceTopDeck` / `ForceBottomDeck` effects, queued
   by `MutationHelper.QueueHandChoices` from any trigger — `OnPlay`, `OnDamageHero`): the
@@ -514,7 +574,10 @@ assuming a pack field does anything.**
 - Local matches start with `GameState.TestMode = true`; online never does. Test mode
   unlocks the **Test Pack** (`test_*_01` cards, tagged `token`+`test`) and **dev tools**.
 - **F1** = dev panel (Editor/dev builds only): set gold/energy/health per player, draw,
-  add any card to hand (searchable list), jump to Shop/Augment/Event/Combat/P1 turn, skip draft. Lobby has a
+  add any card to hand (searchable list), jump to Shop/Augment/Event/Combat/P1 turn, skip draft, and **CARD POOL ▸ Who am I?**
+  (`"pool"`), which prints each player's hero, its archetypes and every card
+  `ClassifyForPlayer` will deal them — the first thing to check when a card looks
+  off-class, since an unpicked seat silently defaults to the roster's first hero. Lobby has a
   "Dev start" cycle button. All go through `DevCommand`, which the resolver refuses
   unless TestMode — so cheats can't reach an online game.
 

@@ -19,6 +19,7 @@ MonoBehaviour:
   Description: Placeholder Mythic for testing pack animations. Test Pack only.
   Rarity: 3
   Archetypes: 00000000
+  ArchetypeMatch: 0
   Heroes: []
   Tribes: []
   Tags:
@@ -31,6 +32,7 @@ MonoBehaviour:
     Rarity: 0
     Archetypes: 
     RequiredTags: []
+    AnyHero: 0
     FilterByEnergyCost: 0
     MinEnergyCost: 0
     MaxEnergyCost: 0

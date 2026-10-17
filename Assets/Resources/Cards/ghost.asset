@@ -19,6 +19,7 @@ MonoBehaviour:
   Description: 
   Rarity: 4
   Archetypes: 0300000002000000
+  ArchetypeMatch: 0
   Heroes:
   - thief
   Tribes: []
@@ -30,6 +31,7 @@ MonoBehaviour:
     Rarity: 0
     Archetypes: 
     RequiredTags: []
+    AnyHero: 0
     FilterByEnergyCost: 0
     MinEnergyCost: 0
     MaxEnergyCost: 0

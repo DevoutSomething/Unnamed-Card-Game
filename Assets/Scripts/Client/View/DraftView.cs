@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Game.Cards;
+using Game.Core.Heroes;
 using Game.Core.State;
 using UnityEngine;
 using UnityEngine.UI;
@@ -224,6 +225,13 @@ namespace Game.Client.View
             _timerLabel.color = remaining <= 10 ? new Color(1f, 0.4f, 0.35f) : Color.white;
         }
 
+        /// <summary>A player's hero by display name, or null when they have none
+        /// (an unconfigured catalog, or a match started without a pick).</summary>
+        static string HeroNameOf(Player player)
+            => !string.IsNullOrEmpty(player?.HeroId) &&
+               HeroRuntime.Database.TryGet(player.HeroId, out var hero)
+                ? hero.DisplayName : null;
+
         /// <param name="viewerPlayerId">Online, this client's fixed player id: while
         /// it isn't their turn they get a waiting screen over their OWN slots —
         /// never the opponent's offers. Null in hot-seat, where the screen always
@@ -249,7 +257,14 @@ namespace Game.Client.View
 
             if (myTurn)
             {
-                _statusLabel.text = viewerPlayerId.HasValue ? "YOUR PICKS" : $"PLAYER {state.DraftingPlayerId + 1} — choose";
+                // Name the hero. These cards come from that hero's pool and
+                // nothing else does, so if an offer looks off-class this line is
+                // the first thing to read.
+                string hero = HeroNameOf(player);
+                _statusLabel.text = viewerPlayerId.HasValue
+                    ? (hero == null ? "YOUR PICKS" : $"YOUR PICKS   ·   {hero}")
+                    : $"PLAYER {state.DraftingPlayerId + 1} — choose"
+                      + (hero == null ? "" : $"   ·   {hero}");
 
                 bool hasCard = player.DraftIndex >= 0 && player.DraftIndex < player.DraftOffers.Count;
                 _current = hasCard ? player.DraftOffers[player.DraftIndex] : null;
@@ -271,7 +286,10 @@ namespace Game.Client.View
                 // their progress, never which cards they're looking at.
                 _current = null;
                 _canKeep = _canCut = false;
-                _statusLabel.text = "OPPONENT IS DRAFTING";
+                string theirs = HeroNameOf(drafter);
+                _statusLabel.text = theirs == null
+                    ? "OPPONENT IS DRAFTING"
+                    : $"OPPONENT IS DRAFTING   ·   {theirs}";
                 _waitingLabel.text = player.DraftReady
                     ? "Your picks are locked in.\nWaiting for your opponent to finish theirs…"
                     : "Your opponent picks first.\nYour cards are up next…";

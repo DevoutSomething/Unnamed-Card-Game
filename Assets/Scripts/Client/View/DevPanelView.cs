@@ -106,6 +106,14 @@ namespace Game.Client.View
             _cardFilter.onValueChanged.AddListener(_ => RefreshCardList());
             _cardList = CardList(panel);
 
+            // "Why was I offered that?" — prints the hero the game actually gave
+            // this player and every card it can deal them. Checking the hero is
+            // the first thing to do when a card looks off-class, because an
+            // unpicked seat silently defaults to the first hero on the roster.
+            Label(panel, "CARD POOL", 16, 26);
+            var poolRow = Row(panel);
+            Button(poolRow, "Who am I? (pool)", JumpColor, () => Send("pool"));
+
             Label(panel, "JUMP TO", 16, 26);
             var jumpA = Row(panel);
             Button(jumpA, "Skip Draft", JumpColor, () => Send("skipdraft"));

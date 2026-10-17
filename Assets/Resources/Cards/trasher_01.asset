@@ -21,6 +21,7 @@ MonoBehaviour:
     opponent's deck.
   Rarity: 4
   Archetypes: 01000000
+  ArchetypeMatch: 0
   Heroes: []
   Tribes: []
   Tags: []
@@ -31,6 +32,7 @@ MonoBehaviour:
     Rarity: 0
     Archetypes: 
     RequiredTags: []
+    AnyHero: 0
     FilterByEnergyCost: 0
     MinEnergyCost: 0
     MaxEnergyCost: 0

@@ -53,6 +53,12 @@ namespace Game.Cards {
                  "Matched against the card's Tribes and Tags. Empty = any card.")]
         public List<string> RequiredTags = new();
 
+        [Tooltip("Off (the default) = only cards the opener's hero could be offered anyway, " +
+                 "so a random conjure can't hand you another class's card. Turn ON for a " +
+                 "conjure that deliberately reaches the whole catalog. Checked by the " +
+                 "resolver, which knows who is conjuring — Matches() below cannot see it.")]
+        public bool AnyHero;
+
         [Tooltip("Turn on to bound the conjured card's printed energy cost.")]
         public bool FilterByEnergyCost;
         public int MinEnergyCost;

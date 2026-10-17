@@ -70,6 +70,7 @@ namespace Game.Cards.EditorTools {
             public string rarity = "Common";
             public List<string> archetypes = new();
             public List<string> requiredTags = new();
+            public bool anyHero;
             public bool filterByEnergyCost;
             public int minEnergyCost;
             public int maxEnergyCost;
@@ -88,6 +89,9 @@ namespace Game.Cards.EditorTools {
             public string description;
             public string rarity;
             public List<string> archetypes = new();
+            // "All" (hero needs every archetype listed) or "Any" (hero needs one).
+            // Absent in older files, which is why the default spells out All.
+            public string archetypeMatch = "All";
             public List<string> heroes = new();
             public List<string> tribes = new();
             public List<string> tags = new();
@@ -240,6 +244,8 @@ namespace Game.Cards.EditorTools {
             def.Archetypes = dto.archetypes
                 .Select(a => ParseEnum(a, Archetype.Colorless, dto.cardId, "archetype"))
                 .ToList();
+            def.ArchetypeMatch = ParseEnum(dto.archetypeMatch, ArchetypeMatch.All,
+                                           dto.cardId, "archetypeMatch");
             def.Heroes = new List<string>(dto.heroes);
             def.Tribes = new List<string>(dto.tribes);
             def.Tags = new List<string>(dto.tags);
@@ -254,6 +260,7 @@ namespace Game.Cards.EditorTools {
                     .Select(a => ParseEnum(a, Archetype.Colorless, dto.cardId, "conjure.archetype"))
                     .ToList(),
                 RequiredTags = new List<string>(conjure.requiredTags),
+                AnyHero = conjure.anyHero,
                 FilterByEnergyCost = conjure.filterByEnergyCost,
                 MinEnergyCost = conjure.minEnergyCost,
                 MaxEnergyCost = conjure.maxEnergyCost,
@@ -384,6 +391,7 @@ namespace Game.Cards.EditorTools {
                     description = def.Description,
                     rarity = def.Rarity.ToString(),
                     archetypes = def.Archetypes.Select(a => a.ToString()).ToList(),
+                    archetypeMatch = def.ArchetypeMatch.ToString(),
                     heroes = new List<string>(def.Heroes),
                     tribes = new List<string>(def.Tribes),
                     tags = new List<string>(def.Tags),
@@ -396,6 +404,7 @@ namespace Game.Cards.EditorTools {
                         rarity = def.Conjure.Rarity.ToString(),
                         archetypes = def.Conjure.Archetypes.Select(a => a.ToString()).ToList(),
                         requiredTags = new List<string>(def.Conjure.RequiredTags),
+                        anyHero = def.Conjure.AnyHero,
                         filterByEnergyCost = def.Conjure.FilterByEnergyCost,
                         minEnergyCost = def.Conjure.MinEnergyCost,
                         maxEnergyCost = def.Conjure.MaxEnergyCost,

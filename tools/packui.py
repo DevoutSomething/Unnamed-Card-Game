@@ -114,18 +114,147 @@ class Collapsible(ttk.Frame):
         self._hint.configure(text=text)
 
 
+class DropdownList:
+    """A scrollable list that floats under a widget.
+
+    Shared by SearchCombo and TagBox. It is a borderless Toplevel rather than a
+    frame in the form, because the form is a tall scrolling column — an inline
+    list either gets clipped or shoves everything below it around as you type.
+
+    Focus deliberately stays in the entry that owns it: the list is driven by
+    the entry's Up/Down/Return bindings, so typing never stops going where the
+    user is looking.
+    """
+
+    def __init__(self, owner: tk.Widget, on_pick: Callable[[str], None], rows: int = 10):
+        self._owner = owner
+        self._on_pick = on_pick
+        self._rows = rows
+        self._win: tk.Toplevel | None = None
+        self.listbox: tk.Listbox | None = None
+        self._items: list[str] = []
+
+    @property
+    def visible(self) -> bool:
+        return self._win is not None
+
+    @property
+    def items(self) -> list[str]:
+        return list(self._items)
+
+    def show(self, items: Sequence[str]):
+        """Show exactly these items, or hide if there are none."""
+        items = list(items)
+        self._items = items
+        if not items:
+            self.hide()
+            return
+        if self._win is None:
+            self._build()
+        self.listbox.delete(0, "end")
+        for item in items:
+            self.listbox.insert("end", item)
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(0)
+        self.listbox.activate(0)
+        self._place()
+
+    def _build(self):
+        self._win = tk.Toplevel(self._owner)
+        self._win.wm_overrideredirect(True)
+        self._win.attributes("-topmost", True)
+        frame = tk.Frame(self._win, bg=PALETTE["line"], bd=0)
+        frame.pack(fill="both", expand=True)
+        self.listbox = tk.Listbox(frame, font=BODY, exportselection=False,
+                                  activestyle="none", bd=0, highlightthickness=0,
+                                  bg=PALETTE["panel"], fg=PALETTE["text"],
+                                  selectbackground=PALETTE["chip"],
+                                  selectforeground=PALETTE["text"])
+        bar = ttk.Scrollbar(frame, orient="vertical", command=self.listbox.yview)
+        self.listbox.configure(yscrollcommand=bar.set)
+        self.listbox.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        bar.pack(side="right", fill="y", padx=(0, 1), pady=1)
+        self.listbox.bind("<ButtonRelease-1>", lambda e: self._pick_clicked())
+        self.listbox.bind("<Motion>", self._hover)
+
+    def _hover(self, event):
+        index = self.listbox.nearest(event.y)
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(index)
+
+    def _place(self):
+        owner = self._owner
+        height = min(len(self._items), self._rows)
+        self.listbox.configure(height=height)
+        self._win.update_idletasks()
+        x = owner.winfo_rootx()
+        y = owner.winfo_rooty() + owner.winfo_height()
+        width = max(owner.winfo_width(), 160)
+        self._win.wm_geometry(f"{width}x{self._win.winfo_reqheight()}+{x}+{y}")
+        self._win.deiconify()
+        self._win.lift()
+
+    def hide(self):
+        if self._win is not None:
+            self._win.destroy()
+            self._win = None
+            self.listbox = None
+
+    # --- keyboard, driven from the entry that owns us -------------------
+
+    def move(self, delta: int):
+        if not self.visible:
+            return
+        current = self.current_index() or 0
+        index = max(0, min(len(self._items) - 1, current + delta))
+        self.listbox.selection_clear(0, "end")
+        self.listbox.selection_set(index)
+        self.listbox.activate(index)
+        self.listbox.see(index)
+
+    def current_index(self) -> int | None:
+        if not self.visible:
+            return None
+        picks = self.listbox.curselection()
+        return picks[0] if picks else None
+
+    def current(self) -> str | None:
+        index = self.current_index()
+        return self._items[index] if index is not None else None
+
+    def pick_current(self) -> bool:
+        """Accept the highlighted row. False when there was nothing to accept."""
+        value = self.current()
+        if value is None:
+            return False
+        self.hide()
+        self._on_pick(value)
+        return True
+
+    def _pick_clicked(self):
+        value = self.current()
+        if value is not None:
+            self.hide()
+            self._on_pick(value)
+
+
 class SearchCombo(ttk.Frame):
     """A dropdown you can type into to narrow the list.
 
-    A plain Combobox makes you scroll past everything; with rarities, tiers,
-    archetypes, abilities and pack ids all being choice fields, typing two
-    letters is much faster. Typing filters the list; the value is still
-    restricted to the vocabulary unless `free_text`.
+    An entry, a ▾ to browse, and a scrollable list under it. Typing filters the
+    list in place — searching narrows what you scroll, it does not replace it —
+    so a long vocabulary (every card id, every ability) stays usable without
+    knowing what you are looking for.
+
+    The value is restricted to the vocabulary unless `free_text`; a half-typed
+    value snaps to the best match when focus leaves, so the form can never hold
+    junk. Pass `textvariable` to drive a StringVar the caller already owns.
     """
 
     def __init__(self, parent, values: Sequence[str], *, on_change: Callable[[], None] | None = None,
                  allow_blank: bool = True, blank_label: str = "(none)",
-                 free_text: bool = False, width: int = 22):
+                 free_text: bool = False, width: int = 22,
+                 textvariable: tk.StringVar | None = None, rows: int = 10):
         super().__init__(parent)
         self._all = list(values)
         self._allow_blank = allow_blank
@@ -134,33 +263,73 @@ class SearchCombo(ttk.Frame):
         self._on_change = on_change
         self._quiet = False
 
-        self.var = tk.StringVar()
-        self.combo = ttk.Combobox(self, textvariable=self.var, width=width,
-                                  values=self._choices(), state="normal")
-        self.combo.pack(fill="x")
-        self.combo.bind("<KeyRelease>", self._filter)
-        self.combo.bind("<<ComboboxSelected>>", lambda e: self._changed())
-        self.combo.bind("<FocusOut>", lambda e: self._settle())
-        if allow_blank:
+        self.var = textvariable if textvariable is not None else tk.StringVar()
+        self.entry = ttk.Entry(self, textvariable=self.var, width=width)
+        self.entry.pack(side="left", fill="x", expand=True)
+        self._arrow = ttk.Button(self, text="▾", width=2, command=self.toggle)
+        self._arrow.pack(side="left")
+
+        self.drop = DropdownList(self.entry, self._picked, rows=rows)
+
+        self.entry.bind("<KeyRelease>", self._on_key)
+        self.entry.bind("<Down>", lambda e: (self._open_all() if not self.drop.visible
+                                             else self.drop.move(1), "break")[1])
+        self.entry.bind("<Up>", lambda e: (self.drop.move(-1), "break")[1])
+        self.entry.bind("<Return>", self._on_return)
+        self.entry.bind("<Escape>", lambda e: (self.drop.hide(), "break")[1])
+        self.entry.bind("<Button-1>", lambda e: self._open_all())
+        self.entry.bind("<FocusOut>", lambda e: self.after(140, self._focus_left))
+        self.bind("<Destroy>", lambda e: self.drop.hide())
+
+        if allow_blank and textvariable is None:
             self.var.set(blank_label)
+
+    # --- the list ------------------------------------------------------
 
     def _choices(self) -> list[str]:
         # NB: not _options - tkinter's Widget._options(cnf) is internal and
         # overriding it breaks widget construction with a confusing TypeError.
         return ([self._blank] if self._allow_blank else []) + self._all
 
-    def _filter(self, event):
-        # Navigation keys must not re-filter, or the list jumps while you arrow.
+    def matching(self, typed: str) -> list[str]:
+        """What the list shows for this search text. Blank shows everything, so
+        the dropdown is browsable as well as searchable."""
+        typed = (typed or "").strip().lower()
+        if not typed or typed == self._blank.lower():
+            return self._choices()
+        return [v for v in self._choices() if typed in v.lower()]
+
+    def toggle(self):
+        if self.drop.visible:
+            self.drop.hide()
+        else:
+            self._open_all()
+            self.entry.focus_set()
+
+    def _open_all(self):
+        self.drop.show(self.matching(self.var.get()))
+
+    def _on_key(self, event):
+        # Navigation is handled by its own bindings; re-filtering here would
+        # make the list jump out from under the arrow keys.
         if event.keysym in ("Up", "Down", "Return", "Escape", "Tab"):
-            if event.keysym == "Return":
-                self._settle()
             return
-        typed = self.var.get().strip().lower()
-        if not typed:
-            self.combo.configure(values=self._choices())
-            return
-        matches = [v for v in self._choices() if typed in v.lower()]
-        self.combo.configure(values=matches or self._choices())
+        self.drop.show(self.matching(self.var.get()))
+
+    def _on_return(self, _event):
+        if not self.drop.pick_current():
+            self._settle()
+        return "break"
+
+    def _picked(self, value: str):
+        self._set_quiet(value)
+        self._changed()
+
+    def _focus_left(self):
+        self.drop.hide()
+        self._settle()
+
+    # --- value ---------------------------------------------------------
 
     def _settle(self):
         """Snap a half-typed value onto a real one, so the form can't hold junk."""
@@ -182,11 +351,8 @@ class SearchCombo(ttk.Frame):
         self._quiet = False
 
     def _changed(self):
-        self.combo.configure(values=self._choices())
         if self._on_change and not self._quiet:
             self._on_change()
-
-    # --- value ---------------------------------------------------------
 
     def get(self) -> str | None:
         value = self.var.get().strip()
@@ -196,20 +362,22 @@ class SearchCombo(ttk.Frame):
 
     def set(self, value):
         self._set_quiet(value if value else (self._blank if self._allow_blank else ""))
-        self.combo.configure(values=self._choices())
 
     def set_values(self, values: Iterable[str]):
         self._all = list(values)
-        self.combo.configure(values=self._choices())
+        if self.drop.visible:
+            self.drop.show(self.matching(self.var.get()))
 
 
 class TagBox(ttk.Frame):
     """Tags as chips, added by searching a known list.
 
     Typing filters the suggestions; clicking one (or pressing Enter) adds it as
-    a chip, and each chip has an x. Free text is allowed — the list is a
-    convenience, not a vocabulary — because tags across cards and packs are
-    free-form and a new one has to be typeable the first time.
+    a chip, and each chip has an x. The ▾ browses the whole vocabulary, because
+    searching is no help when you don't know what is in there. Free text is
+    allowed — the list is a convenience, not a vocabulary — because tags across
+    cards and packs are free-form and a new one has to be typeable the first
+    time.
     """
 
     def __init__(self, parent, suggestions: Sequence[str] = (), *,
@@ -228,17 +396,20 @@ class TagBox(ttk.Frame):
         self.entry = ttk.Entry(entry_row, textvariable=self.var, width=width)
         self.entry.pack(side="left")
         self.entry.bind("<KeyRelease>", self._on_key)
-        self.entry.bind("<Return>", lambda e: self._add_typed())
+        self.entry.bind("<Return>", self._on_return)
+        self.entry.bind("<Down>", lambda e: (self._browse() if not self.drop.visible
+                                             else self.drop.move(1), "break")[1])
+        self.entry.bind("<Up>", lambda e: (self.drop.move(-1), "break")[1])
+        self.entry.bind("<Escape>", lambda e: (self.drop.hide(), "break")[1])
         self.entry.bind("<FocusOut>", lambda e: self.after(150, self._hide_list))
+        ttk.Button(entry_row, text="▾", width=2, command=self._toggle).pack(side="left", padx=(4, 0))
         ttk.Button(entry_row, text="+", width=3, command=self._add_typed).pack(side="left", padx=(4, 0))
 
-        # The suggestion list sits under the entry and only exists while typing,
-        # so it never takes up room in a form that is already tall.
-        self._list = tk.Listbox(self, height=5, font=BODY, exportselection=False,
-                                bg=PALETTE["panel"], highlightthickness=1,
-                                highlightbackground=PALETTE["line"])
-        self._list.bind("<<ListboxSelect>>", lambda e: self._add_selected())
-        self._list_shown = False
+        # Floats under the entry rather than sitting in the form: the pack form
+        # is a tall scrolling column, and an inline list either gets clipped or
+        # shoves everything below it around as you type.
+        self.drop = DropdownList(self.entry, self.add)
+        self.bind("<Destroy>", lambda e: self.drop.hide())
 
         self._redraw_chips()
 
@@ -247,35 +418,40 @@ class TagBox(ttk.Frame):
     def set_suggestions(self, suggestions: Iterable[str]):
         self._suggestions = sorted(set(suggestions))
 
+    def matching(self, typed: str) -> list[str]:
+        """Suggestions this search text leaves, minus the ones already added.
+        Blank text shows everything, so the ▾ is a real browse."""
+        typed = (typed or "").strip().lower()
+        return [s for s in self._suggestions
+                if typed in s.lower() and s not in self._tags]
+
     def _on_key(self, event):
-        if event.keysym in ("Return", "Escape"):
-            if event.keysym == "Escape":
-                self._hide_list()
+        if event.keysym in ("Return", "Escape", "Up", "Down", "Tab"):
             return
-        typed = self.var.get().strip().lower()
-        matches = [s for s in self._suggestions
-                   if typed in s.lower() and s not in self._tags]
-        if not typed or not matches:
-            self._hide_list()
-            return
-        self._list.delete(0, "end")
-        for match in matches[:50]:
-            self._list.insert("end", match)
-        if not self._list_shown:
-            self._list.pack(fill="x", anchor="w", pady=(2, 0))
-            self._list_shown = True
+        typed = self.var.get().strip()
+        # Nothing typed = nothing suggested, as before: an always-open list over
+        # every tag in the game would be in the way while you type a new one.
+        self.drop.show(self.matching(typed) if typed else [])
+
+    def _on_return(self, _event):
+        if not self.drop.pick_current():
+            self._add_typed()
+        return "break"
+
+    def _browse(self):
+        self.drop.show(self.matching(self.var.get()))
+
+    def _toggle(self):
+        if self.drop.visible:
+            self.drop.hide()
+        else:
+            self._browse()
+            self.entry.focus_set()
 
     def _hide_list(self):
-        if self._list_shown:
-            self._list.forget()
-            self._list_shown = False
+        self.drop.hide()
 
     # --- adding / removing ---------------------------------------------
-
-    def _add_selected(self):
-        picks = self._list.curselection()
-        if picks:
-            self.add(self._list.get(picks[0]))
 
     def _add_typed(self):
         self.add(self.var.get())

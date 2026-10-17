@@ -18,7 +18,8 @@ namespace Game.Core.Tests
     {
         const string Hero = "mage_hero";
 
-        private static GuyCardDefinition Guy(string id, Rarity rarity, Archetype[] arch, string[] heroes)
+        private static GuyCardDefinition Guy(string id, Rarity rarity, Archetype[] arch, string[] heroes,
+                                             ArchetypeMatch match = ArchetypeMatch.All)
         {
             var def = ScriptableObject.CreateInstance<GuyCardDefinition>();
             def.CardId = id;
@@ -29,6 +30,7 @@ namespace Game.Core.Tests
             def.BaseHealth = 1;
             if (arch != null) def.Archetypes = new List<Archetype>(arch);
             if (heroes != null) def.Heroes = new List<string>(heroes);
+            def.ArchetypeMatch = match;
             return def;
         }
 
@@ -111,7 +113,7 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Classify_MultiArchetype_ExactMatch_IsArchetypePool()
+        public void Classify_MultiArchetype_HeroHasBoth_IsArchetypePool()
         {
             // Exactly the two-class hero's archetype set -> offerable via exact match.
             var def = Guy("mt", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank }, null);
@@ -121,9 +123,130 @@ namespace Game.Core.Tests
         [Test]
         public void Classify_MultiArchetype_SupersetOfHero_IsNotOfferable()
         {
-            // The two-class hero's archetypes plus one more -> not an exact match.
+            // The two-class hero's archetypes plus one more -> the hero doesn't
+            // have them All, so nobody can be offered it. Heroes carry exactly
+            // two classes, so a three-class All card reaches nobody at all —
+            // which is why cards.py validate calls that an error.
             var def = Guy("mth", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank, Archetype.Healer }, null);
             Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, TwoClassHeroPlayer()));
+        }
+
+        [Test]
+        public void Classify_SignedToSeveralHeroes_IsSharedByExactlyThose()
+        {
+            // Sharing a card between named heroes without inventing a class for
+            // them: no archetypes at all, just a list of hero ids. Signing is
+            // exclusive, so it reaches those heroes and nobody else.
+            var def = Guy("duo", Rarity.Rare, null, new[] { Hero, "duo_hero" });
+
+            Assert.AreEqual(CardPoolRoller.Pool.Character,
+                CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+            Assert.AreEqual(CardPoolRoller.Pool.Character,
+                CardPoolRoller.ClassifyForPlayer(def, TwoClassHeroPlayer()));
+
+            var stranger = new Player(0) { HeroId = "nobody" };
+            stranger.Archetypes.Add(Archetype.Mage);
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, stranger),
+                "a classless card signed to two heroes is still not neutral");
+        }
+
+        [Test]
+        public void Classify_SignedCard_IgnoresItsOwnArchetypesForEligibility()
+        {
+            // The archetypes on a signed card still describe what it IS — conjure
+            // and pack filters read them — but they have no say in who gets it.
+            var def = Guy("flavoured", Rarity.Rare,
+                          new[] { Archetype.Tank, Archetype.Healer }, new[] { Hero });
+            Assert.AreEqual(CardPoolRoller.Pool.Character,
+                CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()),
+                "signing wins over archetypes the hero doesn't have");
+        }
+
+        // ---------- archetypeMatch: All vs Any ----------
+
+        [Test]
+        public void ArchetypeMatch_DefaultsToAll_OnAFreshDefinition()
+        {
+            // Every card baked before this field existed deserializes as 0, so
+            // the zero value has to be the behaviour the game already had.
+            var def = ScriptableObject.CreateInstance<GuyCardDefinition>();
+            Assert.AreEqual(ArchetypeMatch.All, def.ArchetypeMatch);
+        }
+
+        [Test]
+        public void ArchetypeMatch_Any_SharesACardAcrossBothItsClasses()
+        {
+            // Mage+Tank under Any: the Mage-only hero needs just one of them.
+            // This is the whole point of the mode — under All it is off-limits.
+            var shared = Guy("mt_any", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank }, null,
+                             ArchetypeMatch.Any);
+            var exclusive = Guy("mt_all", Rarity.Rare, new[] { Archetype.Mage, Archetype.Tank }, null,
+                                ArchetypeMatch.All);
+
+            Assert.AreEqual(CardPoolRoller.Pool.Archetype,
+                CardPoolRoller.ClassifyForPlayer(shared, MageHeroPlayer()),
+                "Any: one shared class is enough");
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(exclusive, MageHeroPlayer()),
+                "All: the Mage-only hero is missing Tank");
+
+            // Both still reach the hero that has the pair.
+            Assert.IsNotNull(CardPoolRoller.ClassifyForPlayer(shared, TwoClassHeroPlayer()));
+            Assert.IsNotNull(CardPoolRoller.ClassifyForPlayer(exclusive, TwoClassHeroPlayer()));
+        }
+
+        [Test]
+        public void ArchetypeMatch_Any_StillExcludesAHeroWithNeitherClass()
+        {
+            // Any widens the card to its own classes, not to everybody. A card
+            // that reaches every hero is one with NO class, not one with Any.
+            var def = Guy("bh", Rarity.Rare, new[] { Archetype.Bruiser, Archetype.Healer }, null,
+                          ArchetypeMatch.Any);
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(def, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void ArchetypeMatch_IsIrrelevantWithOneClass()
+        {
+            // The catalog is almost entirely single-class cards, so the mode has
+            // to be a no-op for them or every existing card changes meaning.
+            foreach (var mode in new[] { ArchetypeMatch.All, ArchetypeMatch.Any })
+            {
+                var onClass = Guy("m", Rarity.Rare, new[] { Archetype.Mage }, null, mode);
+                var offClass = Guy("t", Rarity.Rare, new[] { Archetype.Tank }, null, mode);
+                Assert.IsNotNull(CardPoolRoller.ClassifyForPlayer(onClass, MageHeroPlayer()), $"{mode} on-class");
+                Assert.IsNull(CardPoolRoller.ClassifyForPlayer(offClass, MageHeroPlayer()), $"{mode} off-class");
+            }
+        }
+
+        [Test]
+        public void ArchetypeMatch_IsIgnoredWhenTheCardIsSignedToAHero()
+        {
+            // Signing is exclusive and decided before archetypes are read, so a
+            // signed card neither leaks via Any nor is blocked by All.
+            var signedOffClass = Guy("s", Rarity.Rare, new[] { Archetype.Tank, Archetype.Healer },
+                                     new[] { Hero }, ArchetypeMatch.All);
+            Assert.AreEqual(CardPoolRoller.Pool.Character,
+                CardPoolRoller.ClassifyForPlayer(signedOffClass, MageHeroPlayer()));
+
+            var signedElsewhere = Guy("e", Rarity.Rare, new[] { Archetype.Mage }, new[] { "other" },
+                                      ArchetypeMatch.Any);
+            Assert.IsNull(CardPoolRoller.ClassifyForPlayer(signedElsewhere, MageHeroPlayer()));
+        }
+
+        [Test]
+        public void IsInPool_AgreesWithClassify_AndHasPoolSpotsAnUnconfiguredPlayer()
+        {
+            var def = Guy("m", Rarity.Rare, new[] { Archetype.Mage }, null);
+            Assert.IsTrue(CardPoolRoller.IsInPool(def, MageHeroPlayer()));
+            Assert.IsFalse(CardPoolRoller.IsInPool(
+                Guy("t", Rarity.Rare, new[] { Archetype.Tank }, null), MageHeroPlayer()));
+
+            // A player with neither a hero nor archetypes isn't "a hero with no
+            // cards", it's a player nobody set up — callers that narrow to the
+            // pool must not treat them as having one.
+            Assert.IsTrue(CardPoolRoller.HasPool(MageHeroPlayer()));
+            Assert.IsFalse(CardPoolRoller.HasPool(new Player(0)));
+            Assert.IsFalse(CardPoolRoller.HasPool(null));
         }
 
         // ---------- rolling ----------

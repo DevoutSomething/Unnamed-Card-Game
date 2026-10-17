@@ -320,5 +320,120 @@ namespace Game.Core.Tests
 
             Assert.IsEmpty(events.OfType<CardConjuredEvent>());
         }
+
+        // ---------- the hero pool ----------
+        //
+        // "Conjure a random guy" used to mean a random guy in the GAME, so a
+        // Healer could be handed an Assassin's card by their own spell. The
+        // narrowing lives in the resolver, not in ConjureSpec.Matches, because
+        // only the resolver knows who is conjuring.
+
+        /// <summary>Makes P0 a Mage, the way AssignHero snapshots a hero's
+        /// classes onto the player at StartGame.</summary>
+        private static void MakeMage(GameState state)
+        {
+            var p0 = state.Players[0];
+            p0.HeroId = "mage_hero";
+            p0.Archetypes.Clear();
+            p0.Archetypes.Add(Archetype.Mage);
+        }
+
+        [Test]
+        public void Conjure_IsLimitedToTheOpenersOwnPool()
+        {
+            var source = Guy("source");
+            source.Conjure = new ConjureSpec { Count = 8, Kind = ConjureKind.Guy };
+
+            var catalog = new List<CardDefinition>
+            {
+                source,
+                Guy("mage_guy", archetype: Archetype.Mage),
+                Guy("tank_guy", archetype: Archetype.Tank),     // off-class for a Mage
+            };
+            var state = NewGameWith(catalog, source, out var card);
+            MakeMage(state);
+
+            var events = Submit(state, new PlayCardCommand(0, card.InstanceId, LaneIndex: 0));
+            var ids = events.OfType<CardConjuredEvent>().Select(e => e.DefinitionId).ToList();
+
+            CollectionAssert.IsNotEmpty(ids);
+            CollectionAssert.DoesNotContain(ids, "tank_guy",
+                "a conjure must not hand you a card your hero could never be offered");
+        }
+
+        [Test]
+        public void Conjure_AnyHero_ReachesTheWholeCatalogOnPurpose()
+        {
+            var source = Guy("source");
+            source.Conjure = new ConjureSpec { Count = 40, Kind = ConjureKind.Guy, AnyHero = true };
+
+            var catalog = new List<CardDefinition>
+            {
+                source,
+                Guy("mage_guy", archetype: Archetype.Mage),
+                Guy("tank_guy", archetype: Archetype.Tank),
+            };
+            var state = NewGameWith(catalog, source, out var card);
+            MakeMage(state);
+
+            var events = Submit(state, new PlayCardCommand(0, card.InstanceId, LaneIndex: 0));
+            var ids = events.OfType<CardConjuredEvent>().Select(e => e.DefinitionId).ToList();
+
+            // 40 independent picks over two cards; the off-class one being absent
+            // would mean the opt-out silently does nothing.
+            CollectionAssert.Contains(ids, "tank_guy",
+                "AnyHero is the escape hatch for a conjure that means the whole game");
+        }
+
+        [Test]
+        public void Conjure_WithNoHeroSetUp_IsNotNarrowedAtAll()
+        {
+            // Headless tools and logic tests leave the player unconfigured. That
+            // is not "a hero with no cards" — narrowing to it would leave only
+            // neutral cards and look like conjuring is broken.
+            var source = Guy("source");
+            source.Conjure = new ConjureSpec { Count = 20, Kind = ConjureKind.Guy };
+
+            var catalog = new List<CardDefinition>
+            {
+                source,
+                Guy("tank_guy", archetype: Archetype.Tank),
+            };
+            var state = NewGameWith(catalog, source, out var card);   // no hero assigned
+
+            var events = Submit(state, new PlayCardCommand(0, card.InstanceId, LaneIndex: 0));
+            var ids = events.OfType<CardConjuredEvent>().Select(e => e.DefinitionId).ToList();
+
+            CollectionAssert.Contains(ids, "tank_guy");
+        }
+
+        [Test]
+        public void AnEmptyDrawPile_ConjuresFromTheHerosOwnCommons()
+        {
+            // The biggest leak of the lot: decks are ten cards, so from mid-match
+            // on EVERY draw comes through here. Unfiltered it quietly handed you
+            // other classes' cards all game, which reads as the shop leaking.
+            var catalog = new List<CardDefinition>
+            {
+                Guy("mage_common", archetype: Archetype.Mage),
+                Guy("tank_common", archetype: Archetype.Tank),
+                Guy("mage_rare", rarity: Rarity.Rare, archetype: Archetype.Mage),
+            };
+            CardCatalogRuntime.Configure(catalog);
+            var state = new GameState(42);
+            CommandResolver.Resolve(state, new StartGameCommand(0, null, false, TestMode: true));
+            MakeMage(state);
+
+            var p0 = state.Players[0];
+            p0.Deck.Clear();
+            p0.cardsInHand.Clear();
+
+            var events = CommandResolver.Resolve(state, new DevCommand(0, "draw", 6));
+            var ids = events.OfType<CardConjuredEvent>().Select(e => e.DefinitionId).ToList();
+
+            CollectionAssert.IsNotEmpty(ids, "an empty pile still draws something");
+            CollectionAssert.DoesNotContain(ids, "tank_common", "off-class");
+            CollectionAssert.DoesNotContain(ids, "mage_rare", "the spec asks for Commons");
+        }
     }
 }

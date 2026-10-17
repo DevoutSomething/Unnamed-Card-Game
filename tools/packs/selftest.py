@@ -237,6 +237,50 @@ def test_generated_file_is_current() -> None:
 
 
 # ---------------------------------------------------------------------------
+# the cross-class filter
+# ---------------------------------------------------------------------------
+
+def test_a_slot_can_filter_on_how_widely_a_card_is_shared() -> None:
+    """sharing_any is the one filter that WIDENS. Every other field ANDs, so
+    "cross-class or universal or signed" is unsayable without it - no amount of
+    narrowing adds the universal cards back in."""
+    with model.scratch_registry():
+        pack = model.Pack(id="x", name="X", slots=[model.Slot(
+            hero_pool=True,
+            sharing_any=[model.CROSS_CLASS, model.UNIVERSAL, model.SIGNED])])
+        problems = gen_packs.validate([pack.resolved()])
+        check("a union of shapes validates", not problems, "; ".join(problems))
+
+        emitted = gen_packs.emit_filter(pack.resolved().slots[0].filter)
+        check("it emits every shape as a C# enum",
+              "SharingAny = { CardSharing.CrossClass, CardSharing.Universal, "
+              "CardSharing.Signed }" in emitted, emitted)
+
+        text = writer.catalog_source([pack])
+        check("it saves as the authoring constants",
+              "sharing_any=[CROSS_CLASS, UNIVERSAL, SIGNED]" in text,
+              [l for l in text.splitlines() if "sharing_any" in l])
+        ok, why = writer.round_trips([pack])
+        check("and round-trips", ok, why)
+
+    with model.scratch_registry():
+        bad = model.Pack(id="y", name="Y", slots=[model.Slot(sharing_any=["Sideways"])])
+        check("a bogus shape is caught", bool(gen_packs.validate([bad.resolved()])))
+
+    with model.scratch_registry():
+        clash = model.Pack(id="z", name="Z", slots=[
+            model.Slot(neutral_only=True, sharing_any=[model.SIGNED])])
+        check("classless-but-signed is caught as unsatisfiable",
+              bool(gen_packs.validate([clash.resolved()])))
+
+    with model.scratch_registry():
+        fine = model.Pack(id="w", name="W", slots=[
+            model.Slot(neutral_only=True, sharing_any=[model.UNIVERSAL])])
+        check("...while the redundant-but-consistent pair is allowed",
+              not gen_packs.validate([fine.resolved()]))
+
+
+# ---------------------------------------------------------------------------
 # the shop lineup
 # ---------------------------------------------------------------------------
 

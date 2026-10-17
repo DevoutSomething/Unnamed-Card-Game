@@ -563,6 +563,46 @@ namespace Game.Core.Tests
         }
 
         [Test]
+        public void StarterDeck_IsBuiltFromTheHerosOwnPool()
+        {
+            // A hero with no authored baseDeck gets a random one. It used to be
+            // dealt from the whole catalog, so five of the six heroes opened the
+            // match holding cards they could never be offered anywhere else.
+            HeroRuntime.Configure(HeroDb("mage_hero", Archetype.Mage));
+            var defs = new List<CardDefinition>();
+            for (int i = 0; i < 12; i++)
+                defs.Add(ShopGuy($"mage_{i}", Rarity.Common, new[] { Archetype.Mage }, null));
+            for (int i = 0; i < 12; i++)
+                defs.Add(ShopGuy($"tank_{i}", Rarity.Common, new[] { Archetype.Tank }, null));
+            CardCatalogRuntime.Configure(defs);
+
+            var state = NewGameWithHero("mage_hero");
+
+            var dealt = new List<string>();
+            dealt.AddRange(state.Players[0].Deck.ConvertAll(c => c.DefinitionId));
+            dealt.AddRange(state.Players[0].cardsInHand.ConvertAll(c => c.DefinitionId));
+            CollectionAssert.IsNotEmpty(dealt);
+            foreach (var id in dealt)
+                StringAssert.StartsWith("mage_", id, $"off-class card {id} was dealt at match start");
+        }
+
+        [Test]
+        public void StarterDeck_FallsBackToTheWholeCatalog_WhenTheHeroPoolIsEmpty()
+        {
+            // Last resort, the same shape as the draft's: an empty deck reads as
+            // the match failing to start, which is worse than an off-class one.
+            HeroRuntime.Configure(HeroDb("mage_hero", Archetype.Mage));
+            var defs = new List<CardDefinition>();
+            for (int i = 0; i < 12; i++)
+                defs.Add(ShopGuy($"tank_{i}", Rarity.Common, new[] { Archetype.Tank }, null));
+            CardCatalogRuntime.Configure(defs);
+
+            var state = NewGameWithHero("mage_hero");
+
+            CollectionAssert.IsNotEmpty(state.Players[0].Deck, "a hero with no pool still gets a deck");
+        }
+
+        [Test]
         public void Shop_OffersHeroSignedCards_EvenWhenOffClass()
         {
             HeroRuntime.Configure(HeroDb("mage_hero", Archetype.Mage));  // hero is a Mage

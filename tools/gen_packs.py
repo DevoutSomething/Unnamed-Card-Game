@@ -39,6 +39,7 @@ FILTER_MAP = {
     "archetypes_none": "ArchetypesNone",
     "hero_pool": "HeroPool",
     "neutral_only": "NeutralOnly",
+    "sharing_any": "SharingAny",
     "hero": "HeroId",
     "signed_to_me": "SignedToMe",
     "unsigned_only": "UnsignedOnly",
@@ -131,7 +132,7 @@ ENUM_OF = {
     "tier_at_least": "PackTier", "tier_at_most": "PackTier",
 }
 LIST_ENUM_OF = {"archetypes_any": "Archetype", "archetypes_all": "Archetype",
-                "archetypes_none": "Archetype"}
+                "archetypes_none": "Archetype", "sharing_any": "CardSharing"}
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +340,13 @@ def _check_filter(pack_id: str, where: str, flt) -> list[str]:
                 out.append(f"{pack_id}: {where}: '{value}' is not an archetype")
     if flt.kind not in (model.ANY_KIND, model.GUY, model.SPELL):
         out.append(f"{pack_id}: {where}: kind='{flt.kind}' is not Any/Guy/Spell")
+    for value in flt.sharing_any:
+        if value not in model.SHARINGS:
+            out.append(f"{pack_id}: {where}: sharing_any has {_short(value)}, which is not "
+                       f"one of {model.SHARINGS}")
+    if flt.sharing_any and flt.neutral_only and model.UNIVERSAL not in flt.sharing_any:
+        out.append(f"{pack_id}: {where}: neutral_only only passes {model.UNIVERSAL} cards, "
+                   f"which sharing_any={flt.sharing_any} then rejects - nothing can match")
     if flt.only_in_deck and not flt.allow_in_deck:
         out.append(f"{pack_id}: {where}: only_in_deck with allow_in_deck=False "
                    "can never match anything")

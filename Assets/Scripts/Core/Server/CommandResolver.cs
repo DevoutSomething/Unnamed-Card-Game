@@ -575,14 +575,29 @@ namespace Game.Core.Server
             }
 
             // Starter decks deal "basic commons" only (game_plan) — rarer cards
-            // will come from the shop/rewards once those exist.
+            // will come from the shop/rewards once those exist. Restricted to
+            // the hero's own pool: a random deck used to be dealt from the whole
+            // catalog, which is how a Priest could open the match holding Tank
+            // cards it could never be offered anywhere else.
             var guys = new List<CardDefinition>();
             var spells = new List<CardDefinition>();
             foreach (var def in CardCatalogRuntime.Pool)
             {
                 if (def.IsToken) continue;
+                if (CardPoolRoller.HasPool(player) && !CardPoolRoller.IsInPool(def, player)) continue;
                 (def is SpellCardDefinition ? spells : guys).Add(def);
             }
+
+            // Last resort, the same shape as RollFallbackDraftOffers: a hero whose
+            // pool is empty still needs a deck, and an empty one reads as the match
+            // failing to start rather than as a content gap. Every authored hero has
+            // a double-figure pool, so this is for an unfinished catalog only.
+            if (guys.Count == 0 && spells.Count == 0)
+                foreach (var def in CardCatalogRuntime.Pool)
+                {
+                    if (def.IsToken) continue;
+                    (def is SpellCardDefinition ? spells : guys).Add(def);
+                }
 
             // Up to MaxStarterSpells different random spells, so spell turns
             // usually have something to cast without crowding out the guys;
@@ -1563,6 +1578,31 @@ namespace Game.Core.Server
                     events.Add(new DevActionEvent("Draft skipped"));
                     break;
 
+                case "pool":
+                {
+                    // "Why am I being offered THAT?" — the question this answers.
+                    // Prints who the game thinks each player is and exactly which
+                    // cards their hero can be dealt, straight from the one rule
+                    // (CardPoolRoller.ClassifyForPlayer) that every other system
+                    // defers to. Cheaper than guessing from what shows up.
+                    foreach (var p in targets)
+                    {
+                        var classes = p.Archetypes == null || p.Archetypes.Count == 0
+                            ? "none"
+                            : string.Join("+", p.Archetypes);
+                        var mine = new List<string>();
+                        foreach (var def in CardCatalogRuntime.Pool)
+                            if (CardPoolRoller.ClassifyForPlayer(def, p) != null)
+                                mine.Add(def.CardId);
+                        mine.Sort(StringComparer.Ordinal);
+                        events.Add(new DevActionEvent(
+                            $"P{p.Id} hero '{(string.IsNullOrEmpty(p.HeroId) ? "(none)" : p.HeroId)}' " +
+                            $"[{classes}] — {mine.Count} of {CardCatalogRuntime.Pool.Count} cards: " +
+                            (mine.Count == 0 ? "(nothing)" : string.Join(", ", mine))));
+                    }
+                    break;
+                }
+
                 case "goto":
                     if (!Enum.TryParse(cmd.Arg, true, out SlotType target) &&
                         !string.Equals(cmd.Arg, "turn", StringComparison.OrdinalIgnoreCase))
@@ -2345,9 +2385,19 @@ namespace Game.Core.Server
         {
             if (spec == null || !spec.Conjures) return;
 
+            // The hero pool is applied HERE rather than inside spec.Matches,
+            // which has no idea who is conjuring. Default is on: "conjure a
+            // random guy" means a random guy YOU could have been offered, not
+            // another class's card. A spec that genuinely wants the whole
+            // catalog says so with AnyHero.
+            bool narrowToPool = !spec.AnyHero && CardPoolRoller.HasPool(player);
             var candidates = new List<CardDefinition>();
             foreach (var candidate in CardCatalogRuntime.Pool)
-                if (spec.Matches(candidate)) candidates.Add(candidate);
+            {
+                if (!spec.Matches(candidate)) continue;
+                if (narrowToPool && !CardPoolRoller.IsInPool(candidate, player)) continue;
+                candidates.Add(candidate);
+            }
 
             // A filter nothing in the catalog satisfies conjures nothing, rather
             // than falling back to a random card the author didn't ask for.
@@ -2453,6 +2503,11 @@ namespace Game.Core.Server
         /// What an empty draw pile produces instead of a card. There's no
         /// reshuffle and no fatigue in this game: run dry and you keep drawing
         /// forever, just off the bottom of the barrel.
+        ///
+        /// AnyHero is deliberately left off, so the barrel is the hero's OWN
+        /// pool. Decks are ten cards, so this fires every turn from mid-match
+        /// on — unfiltered it was the single biggest source of off-class cards
+        /// in the game, and it looked exactly like the shop leaking.
         /// </summary>
         private static readonly ConjureSpec EmptyDeckDraw = new ConjureSpec
         {

@@ -34,6 +34,22 @@ COLORLESS, TANK, BRUISER, ASSASSIN, MAGE, HEALER = (
     "Colorless", "Tank", "Bruiser", "Assassin", "Mage", "Healer")
 ARCHETYPES = (COLORLESS, TANK, BRUISER, ASSASSIN, MAGE, HEALER)
 
+# How a CARD's class list is read when deciding whose pool it is in. Named
+# MATCH_* because plain ANY/ALL already mean a keep mode and an amount.
+MATCH_ALL = "All"   # the hero must have EVERY class the card lists (the default)
+MATCH_ANY = "Any"   # the hero needs just ONE of them, so the card is cross-class
+ARCHETYPE_MATCHES = (MATCH_ALL, MATCH_ANY)
+
+# WHO a card is shared with. Every card is exactly one of these, so a slot asks
+# for a LIST of them and they union - the one filter that widens rather than
+# narrows, because no amount of narrowing can add the universal cards back in.
+UNIVERSAL = "Universal"          # no real class: every hero
+ONE_CLASS = "OneClass"           # one class: every hero with it
+CROSS_CLASS = "CrossClass"       # 2+ classes read as Any: every hero with one
+HERO_DEFINING = "HeroDefining"   # 2+ classes read as All: the one hero with the lot
+SIGNED = "Signed"                # heroes=[...]: those heroes, classes ignored
+SHARINGS = (UNIVERSAL, ONE_CLASS, CROSS_CLASS, HERO_DEFINING, SIGNED)
+
 # Pack tier, low to high. Separate from card rarity on purpose: tier is how good
 # the PACK is, rarity is how rare its CARDS are. Ordered, so a shop slot can ask
 # for "Premium or better" and an ability can do "tier + 1".
@@ -281,6 +297,9 @@ class Filter:
     archetypes_none: List[str] = field(default_factory=list)  # has none of them
     hero_pool: bool = False      # only cards THIS hero could be offered (shop rules)
     neutral_only: bool = False   # only classless / Colorless-only cards
+    # Card is ONE OF these shapes, e.g. [CROSS_CLASS, UNIVERSAL, SIGNED].
+    # Empty = no restriction. neutral_only is the shorthand for [UNIVERSAL].
+    sharing_any: List[str] = field(default_factory=list)
 
     # --- hero signing ---
     hero: Optional[str] = None   # signed to this specific hero id

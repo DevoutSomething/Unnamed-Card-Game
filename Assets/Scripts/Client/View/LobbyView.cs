@@ -37,6 +37,9 @@ namespace Game.Client.View
         const float HostCardW = 440f, JoinCardW = 640f, CardGap = 24f;
         const float CardsTop = 330f;   // the cards' top edge, up from screen centre
         const float HeroTileW = 236f, HeroTileH = 96f, HeroGap = 14f;
+        // Room for the hero chip's text inside the menu card, so two hero
+        // names shorten with an ellipsis instead of spilling off the button.
+        const float HeroButtonTextW = MenuW - 2 * 28f - 24f;
 
         GameController _controller;
         GameObject _canvasRoot;
@@ -208,9 +211,27 @@ namespace Game.Client.View
 
         void RefreshHeroButton()
         {
-            string heroId = _controller.GetSelectedHero(0);
-            string name = heroId != null && HeroRuntime.Database.TryGet(heroId, out var hero) ? hero.DisplayName : null;
-            _heroButtonLabel.text = name != null ? $"Select Hero   ·   {name}" : "Select Hero";
+            // BOTH seats, because a local match plays both and only showing
+            // player 1's made an unpicked player 2 (which silently defaults to
+            // the first hero on the roster) invisible until the cards looked
+            // wrong. Collapses to one name when the two agree.
+            string first = HeroName(0), second = HeroName(1);
+            string text = "Select Hero";
+            if (first != null && second != null)
+                text += first == second
+                    ? $"   ·   {first}"
+                    : $"   ·   P1 {first}   vs   P2 {second}";
+            else if (first != null)
+                text += $"   ·   {first}";
+            UiKit.SetFitted(_heroButtonLabel, text, HeroButtonTextW);
+        }
+
+        /// <summary>A player's picked hero by display name, or null if unpicked.</summary>
+        string HeroName(int playerId)
+        {
+            string heroId = _controller.GetSelectedHero(playerId);
+            return !string.IsNullOrEmpty(heroId) &&
+                   HeroRuntime.Database.TryGet(heroId, out var hero) ? hero.DisplayName : null;
         }
 
         // ------------------------------------------------------------------

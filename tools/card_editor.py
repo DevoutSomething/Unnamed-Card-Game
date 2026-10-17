@@ -45,6 +45,7 @@ from tkinter import filedialog, messagebox, ttk
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import carddata as cd           # noqa: E402  (path has to be set first)
+from packui import SearchCombo  # noqa: E402  (the same widget Pack Studio uses)
 import cards as cards_cli       # noqa: E402
 import cost_check               # noqa: E402
 
@@ -208,16 +209,14 @@ class CardsTab(ttk.Frame):
         ttk.Entry(bar, textvariable=self.search, width=18).pack(side="left", padx=4)
 
         self.filter_type = tk.StringVar(value="all")
-        box = ttk.Combobox(bar, textvariable=self.filter_type, width=7, state="readonly",
-                           values=["all", "guy", "spell"])
-        box.pack(side="left", padx=2)
-        box.bind("<<ComboboxSelected>>", lambda e: self.refresh_list())
+        SearchCombo(bar, ["all", "guy", "spell"], textvariable=self.filter_type,
+                    allow_blank=False, width=7,
+                    on_change=self.refresh_list).pack(side="left", padx=2)
 
         self.filter_rarity = tk.StringVar(value="all")
-        box = ttk.Combobox(bar, textvariable=self.filter_rarity, width=10, state="readonly",
-                           values=["all", *cd.RARITIES])
-        box.pack(side="left", padx=2)
-        box.bind("<<ComboboxSelected>>", lambda e: self.refresh_list())
+        SearchCombo(bar, ["all", *cd.RARITIES], textvariable=self.filter_rarity,
+                    allow_blank=False, width=10,
+                    on_change=self.refresh_list).pack(side="left", padx=2)
 
         columns = ("type", "energy", "rarity", "cost", "budget", "pct")
         self.tree = ttk.Treeview(parent, columns=columns, show="tree headings", height=28)
@@ -359,13 +358,13 @@ class CardsTab(ttk.Frame):
                        hint="fixed once created — it names the file and the baked asset")
         row = grid_row(frame, row, "Name",
                        ttk.Entry(frame, textvariable=self._var("displayName"), width=34))
-        self.type_box = ttk.Combobox(frame, textvariable=self._var("type"), width=10,
-                                     state="readonly", values=cd.CARD_TYPES)
-        self.type_box.bind("<<ComboboxSelected>>", self._on_type_change)
+        self.type_box = SearchCombo(frame, cd.CARD_TYPES, textvariable=self._var("type"),
+                                    allow_blank=False, width=10,
+                                    on_change=self._on_type_change)
         row = grid_row(frame, row, "Type", self.type_box)
         row = grid_row(frame, row, "Rarity",
-                       ttk.Combobox(frame, textvariable=self._var("rarity"), width=12,
-                                    state="readonly", values=cd.RARITIES),
+                       SearchCombo(frame, cd.RARITIES, textvariable=self._var("rarity"),
+                                   allow_blank=False, width=12),
                        hint="multiplies the budget: 1.0 / 1.5 / 2.0 / 2.5 / 3.0")
         ttk.Label(frame, text="Description").grid(row=row, column=0, sticky="nw", pady=2)
         self.description = tk.Text(frame, height=3, width=60, wrap="word", font=("Segoe UI", 9))
@@ -411,10 +410,28 @@ class CardsTab(ttk.Frame):
         self.archetypes = CheckGroup(frame, cd.ARCHETYPES, self.changed)
         row = grid_row(frame, 0, "Archetypes", self.archetypes,
                        hint="no real class (or Colorless only) = offered to every hero")
+
+        # Two classes mean two completely different things depending on this, and
+        # the difference is invisible until you play — so it sits right under the
+        # ticks, with the answer spelled out below it.
+        match = ttk.Frame(frame)
+        self.vars["archetypeMatch"] = tk.StringVar(value="All")
+        self.vars["archetypeMatch"].trace_add("write", lambda *_: self.changed())
+        for value, text in (("All", "needs ALL of them"), ("Any", "needs ANY one")):
+            ttk.Radiobutton(match, text=text, value=value,
+                            variable=self.vars["archetypeMatch"]).pack(side="left", padx=(0, 10))
+        row = grid_row(frame, row, "A hero", match,
+                       hint="only matters with 2+ classes ticked")
+        self.pool_preview = ttk.Label(frame, text="", wraplength=760, justify="left",
+                                      font=SMALL)
+        self.pool_preview.grid(row=row, column=0, columnspan=4, sticky="w", pady=(0, 6))
+        row += 1
+
         hero_ids = [h["heroId"] for h in cd.load_heroes()]
         self.heroes = CheckGroup(frame, hero_ids, self.changed)
         row = grid_row(frame, row, "Signed to", self.heroes,
-                       hint="that hero's shop always offers it")
+                       hint="EXCLUSIVE and it wins: tick several to share one card between "
+                            "those heroes, with or without any class above")
         row = grid_row(frame, row, "Tribes",
                        ttk.Entry(frame, textvariable=self._var("tribes"), width=34),
                        hint="comma separated, e.g. aquatic, dragon")
@@ -451,8 +468,9 @@ class CardsTab(ttk.Frame):
         self.spell_frame = section(body, "Spell effects")
         frame = self.spell_frame
         row = grid_row(frame, 0, "Target",
-                       ttk.Combobox(frame, textvariable=self._var("spellTarget"), width=14,
-                                    state="readonly", values=cd.SPELL_TARGETS),
+                       SearchCombo(frame, cd.SPELL_TARGETS,
+                                   textvariable=self._var("spellTarget"),
+                                   allow_blank=False, width=14),
                        hint="KNOWN GAP: targeting isn't priced, so face damage costs the same")
         for name, label in (("damageAmount", "Damage"), ("healAmount", "Heal"),
                             ("buffAttack", "Buff attack"), ("buffHealth", "Buff health"),
@@ -464,8 +482,8 @@ class CardsTab(ttk.Frame):
                            self._gold(frame, name), hint=hint)
 
         grant = ttk.Frame(frame)
-        self.grant_box = ttk.Combobox(grant, textvariable=self._var("grantAbilityId"),
-                                      width=22, state="readonly")
+        self.grant_box = SearchCombo(grant, [""], textvariable=self._var("grantAbilityId"),
+                                     allow_blank=False, width=22)
         self.grant_box.pack(side="left")
         ttk.Label(grant, text=" X ").pack(side="left")
         ttk.Spinbox(grant, textvariable=self._var("grantAbilityX"), from_=0, to=20,
@@ -474,8 +492,9 @@ class CardsTab(ttk.Frame):
                        hint="gives the target guy a keyword")
 
         enemy = ttk.Frame(frame)
-        self.enemy_deck_box = ttk.Combobox(enemy, textvariable=self._var("enemyDeckCardId"),
-                                           width=22, state="readonly")
+        self.enemy_deck_box = SearchCombo(enemy, [""],
+                                          textvariable=self._var("enemyDeckCardId"),
+                                          allow_blank=False, width=22)
         self.enemy_deck_box.pack(side="left")
         ttk.Label(enemy, text=" x ").pack(side="left")
         ttk.Spinbox(enemy, textvariable=self._var("enemyDeckCardCount"), from_=0, to=20,
@@ -507,20 +526,29 @@ class CardsTab(ttk.Frame):
             .grid(row=0, column=0, columnspan=4, sticky="w", pady=(0, 6))
 
         row = grid_row(inner, 1, "Pull only",
-                       ttk.Combobox(inner, textvariable=self._var("conjure.kind"), width=10,
-                                    state="readonly", values=cd.CONJURE_KINDS),
+                       SearchCombo(inner, cd.CONJURE_KINDS,
+                                   textvariable=self._var("conjure.kind"),
+                                   allow_blank=False, width=10),
                        hint="Any = guys and spells both")
         rarity = ttk.Frame(inner)
-        ttk.Combobox(rarity, textvariable=self._var("conjure.rarityFilter"), width=10,
-                     state="readonly", values=cd.CONJURE_RARITY_FILTERS).pack(side="left")
-        self.conjure_rarity_box = ttk.Combobox(rarity, textvariable=self._var("conjure.rarity"),
-                                               width=11, state="readonly", values=cd.RARITIES)
+        SearchCombo(rarity, cd.CONJURE_RARITY_FILTERS,
+                    textvariable=self._var("conjure.rarityFilter"),
+                    allow_blank=False, width=10).pack(side="left")
+        self.conjure_rarity_box = SearchCombo(rarity, cd.RARITIES,
+                                              textvariable=self._var("conjure.rarity"),
+                                              allow_blank=False, width=11)
         self.conjure_rarity_box.pack(side="left", padx=4)
         row = grid_row(inner, row, "Rarity", rarity,
                        hint="the rarity on the right is ignored while this says Any")
         self.conjure_archetypes = CheckGroup(inner, cd.ARCHETYPES, self.changed)
         row = grid_row(inner, row, "Any of these classes", self.conjure_archetypes,
                        hint="none ticked = any class")
+        self.conjure_any_hero = tk.BooleanVar(value=False)
+        self.conjure_any_hero.trace_add("write", lambda *_: self.changed())
+        row = grid_row(inner, row, "Whose cards",
+                       ttk.Checkbutton(inner, text="anyone's — ignore the opener's hero pool",
+                                       variable=self.conjure_any_hero),
+                       hint="off (the usual) = only cards that player could be offered anyway")
         row = grid_row(inner, row, "All of these tags",
                        ttk.Entry(inner, textvariable=self._var("conjure.requiredTags"), width=28),
                        hint="matched against the card's tribes AND tags")
@@ -599,6 +627,7 @@ class CardsTab(ttk.Frame):
         self.vars["goldCost"].set(str(card.get("goldCost", 0)))
         self.vars["killRewardGold"].set(str(card.get("killRewardGold", 0)))
         self.archetypes.set(card.get("archetypes"))
+        self.vars["archetypeMatch"].set(card.get("archetypeMatch", "All"))
         self.heroes.set(card.get("heroes"))
         self.vars["tribes"].set(", ".join(card.get("tribes") or []))
         self.vars["tags"].set(", ".join(card.get("tags") or []))
@@ -615,12 +644,13 @@ class CardsTab(ttk.Frame):
 
         conjure = card.get("conjure") or {}
         for key, default in cd.CONJURE_DEFAULTS.items():
-            if key in ("archetypes", "requiredTags", "filterByEnergyCost"):
+            if key in ("archetypes", "requiredTags", "filterByEnergyCost", "anyHero"):
                 continue
             self.vars[f"conjure.{key}"].set(str(conjure.get(key, default)))
         self.conjure_archetypes.set(conjure.get("archetypes"))
         self.vars["conjure.requiredTags"].set(", ".join(conjure.get("requiredTags") or []))
         self.conjure_energy_filter.set(bool(conjure.get("filterByEnergyCost")))
+        self.conjure_any_hero.set(bool(conjure.get("anyHero")))
 
         self._load_ability_rows(card.get("abilities") or [])
         self._refresh_pickers()
@@ -651,6 +681,7 @@ class CardsTab(ttk.Frame):
             "rarity": self.vars["rarity"].get(),
             "heroes": self.heroes.get(),
             "archetypes": self.archetypes.get(),
+            "archetypeMatch": self.vars["archetypeMatch"].get(),
             "tribes": csv_list(self.vars["tribes"].get()),
             "tags": csv_list(self.vars["tags"].get()),
         }
@@ -678,6 +709,7 @@ class CardsTab(ttk.Frame):
                 "rarity": self.vars["conjure.rarity"].get(),
                 "archetypes": self.conjure_archetypes.get(),
                 "requiredTags": csv_list(self.vars["conjure.requiredTags"].get()),
+                "anyHero": bool(self.conjure_any_hero.get()),
                 "filterByEnergyCost": bool(self.conjure_energy_filter.get()),
                 "minEnergyCost": to_int(self.vars["conjure.minEnergyCost"].get()),
                 "maxEnergyCost": to_int(self.vars["conjure.maxEnergyCost"].get()),
@@ -702,8 +734,9 @@ class CardsTab(ttk.Frame):
         row = {"frame": frame}
 
         id_var = tk.StringVar(value=ability_id or "")
-        box = ttk.Combobox(frame, textvariable=id_var, width=22, state="readonly",
-                           values=self.app.ability_ids())
+        box = SearchCombo(frame, self.app.ability_ids(), textvariable=id_var,
+                          allow_blank=False, width=22)
+        row["box"] = box
         box.pack(side="left")
         ttk.Label(frame, text=" X ").pack(side="left")
         x_var = tk.StringVar(value=str(x))
@@ -795,10 +828,10 @@ class CardsTab(ttk.Frame):
 
     def _refresh_pickers(self):
         """Dropdowns whose contents come from other files."""
-        self.grant_box.configure(values=["", *self.app.ability_ids()])
-        self.enemy_deck_box.configure(values=["", *cd.card_ids()])
+        self.grant_box.set_values(["", *self.app.ability_ids()])
+        self.enemy_deck_box.set_values(["", *cd.card_ids()])
         for row in self.ability_rows:
-            row["frame"].winfo_children()[0].configure(values=self.app.ability_ids())
+            row["box"].set_values(self.app.ability_ids())
 
     # --------------------------------------------------------------- costing
     def recost(self):
@@ -829,7 +862,51 @@ class CardsTab(ttk.Frame):
                                 + ("  •" if self.dirty else ""))
 
         self._update_field_gold(card, result)
+        self._update_pool(card)
         self._update_problems(card, result)
+
+    def _update_pool(self, card):
+        """Say, in names, which heroes can actually be dealt this card.
+
+        The archetype ticks alone don't answer it — signing overrides them, a
+        Colorless-only card is neutral, and two classes mean opposite things
+        under All and Any. Getting this wrong is silent in game: the card simply
+        never shows up, or shows up for someone it shouldn't.
+        """
+        heroes = cd.load_heroes()
+        if not heroes:
+            self.pool_preview.config(text="")
+            return
+        if cd.TOKEN_TAG in (card.get("tags") or []):
+            self.pool_preview.config(
+                text="token — never offered, drafted, conjured or dealt to anyone.",
+                foreground=PALETTE["dim"])
+            return
+
+        reach = cd.heroes_offered(card, heroes)
+        if not reach:
+            self.pool_preview.config(
+                text="⚠  NO hero can be offered this card, so it will never appear. "
+                     "Either a class combination no hero has (with 'needs ALL'), or it is "
+                     "signed to a hero id that isn't in heroes.json.",
+                foreground=PALETTE["bad"])
+            return
+
+        names = {h["heroId"]: h.get("displayName") or h["heroId"] for h in heroes}
+        listed = ", ".join(names[h] for h in reach)
+        if card.get("heroes"):
+            why = "signed, so archetypes are ignored"
+        elif not cd.real_archetypes(card):
+            why = "no real class, so it is neutral"
+        elif len(cd.real_archetypes(card)) == 1:
+            why = "one class, so All and Any mean the same here"
+        else:
+            why = ("a hero needs ALL of these classes"
+                   if card.get("archetypeMatch", "All") == "All"
+                   else "a hero needs any one of these classes")
+        self.pool_preview.config(
+            text=f"offered to {len(reach)} of {len(heroes)} heroes — {listed}   ({why})",
+            foreground=PALETTE["ok"] if len(reach) < len(heroes) else PALETTE["dim"])
 
     def _update_field_gold(self, card, result):
         for label in self.gold.values():
@@ -889,6 +966,21 @@ class CardsTab(ttk.Frame):
 
         examples = ", ".join(c.get("displayName") or c["cardId"] for c in matches[:6])
         more = f", +{len(matches) - 6} more" if len(matches) > 6 else ""
+
+        # Unless it opts out, a conjure is cut down again to the opener's own
+        # pool — so the catalog-wide count above is the ceiling, not the number
+        # any player actually rolls against.
+        scope = ""
+        if not conjure.get("anyHero"):
+            heroes = cd.load_heroes()
+            per = [len(cd.conjure_matches(conjure, hero=h)) for h in heroes] if heroes else []
+            if per:
+                low, high = min(per), max(per)
+                span = f"{low}" if low == high else f"{low}-{high}"
+                scope = (f"  Limited to the opener's own pool, so a given hero rolls "
+                         f"against {span} of them.")
+                if low == 0:
+                    scope += "  ⚠ at least one hero gets NOTHING from it."
         # Each card is picked independently (Rng.Pick per iteration), so a small
         # pool repeats — worth saying, because it looks like a bug in play.
         note = ""
@@ -898,8 +990,8 @@ class CardsTab(ttk.Frame):
             note = "  ⚠ small pool — each pick is independent, so duplicates are likely."
         self.conjure_preview.config(
             text=f"picks {count} at random from {len(matches)} matching card(s) "
-                 f"of {len(pool)} non-token:  {examples}{more}.{note}",
-            foreground=PALETTE["warn"] if note else PALETTE["ok"])
+                 f"of {len(pool)} non-token:  {examples}{more}.{note}{scope}",
+            foreground=PALETTE["warn"] if note or "⚠" in scope else PALETTE["ok"])
 
     def _update_problems(self, card, result):
         problems = cards_cli.card_problems(card, set(self.app.ability_index))
@@ -1140,14 +1232,19 @@ class AbilitiesTab(ttk.Frame):
 
         # All three are editable: a brand-new trigger is as legitimate a thing to
         # invent as a brand-new effect, and the verdict tells you what each costs.
-        self.trigger_box = ttk.Combobox(frame, textvariable=self._var("trigger"), width=24,
-                                        values=self.app.triggers)
+        # free_text: inventing a trigger/effect/target is legitimate here, and
+        # the verdict below grades whatever you type.
+        self.trigger_box = SearchCombo(frame, self.app.triggers,
+                                       textvariable=self._var("trigger"),
+                                       allow_blank=False, free_text=True, width=24)
         row = grid_row(frame, 1, "Trigger", self.trigger_box, hint="when it fires")
-        self.effect_box = ttk.Combobox(frame, textvariable=self._var("effect"), width=28,
-                                       values=sorted(self.app.enums['effect']))
+        self.effect_box = SearchCombo(frame, sorted(self.app.enums['effect']),
+                                      textvariable=self._var("effect"),
+                                      allow_blank=False, free_text=True, width=28)
         row = grid_row(frame, row, "Effect", self.effect_box, hint="what it does")
-        self.target_box = ttk.Combobox(frame, textvariable=self._var("target"), width=24,
-                                       values=self.app.targets)
+        self.target_box = SearchCombo(frame, self.app.targets,
+                                      textvariable=self._var("target"),
+                                      allow_blank=False, free_text=True, width=24)
         row = grid_row(frame, row, "Target", self.target_box, hint="who it lands on")
         ttk.Label(frame, text="type a name that isn't in the list to invent one",
                   foreground=PALETTE["dim"], font=SMALL) \
@@ -1162,8 +1259,9 @@ class AbilitiesTab(ttk.Frame):
         row = grid_row(frame, row, "Status id",
                        ttk.Entry(frame, textvariable=self._var("statusId"), width=20),
                        hint="only read when the effect is ApplyStatus")
-        self.card_box = ttk.Combobox(frame, textvariable=self._var("cardId"), width=22,
-                                     state="readonly", values=["", *cd.card_ids()])
+        self.card_box = SearchCombo(frame, ["", *cd.card_ids()],
+                                    textvariable=self._var("cardId"),
+                                    allow_blank=False, width=22)
         grid_row(frame, row, "Creates card", self.card_box,
                  hint="only read by AddCardToDeck / PlaceCardOnEnemyBoard")
 

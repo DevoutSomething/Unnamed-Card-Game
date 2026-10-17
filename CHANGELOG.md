@@ -193,3 +193,93 @@ authored rather than hardcoded.
 - `NetProtocol.Version` **15**.
 - The dead `packPricing` block in `tools/costing.json` is removed — nothing had read it
   since packs became model-priced.
+
+## Unreleased — who can be offered a card
+
+Reported as "I picked Berserker and got a Thief card". The shop and draft turned out to be
+filtering correctly; three other paths weren't filtering at all, and the rule itself could
+only express one kind of two-class card.
+
+- **Cards say how their archetypes are read.** New `archetypeMatch` on a card: `"All"`
+  (the default) means a hero must hold *every* archetype listed, `"Any"` means one is
+  enough. Heroes carry exactly two classes, so the modes only differ on a card listing two
+  or more — `All` makes it hero-defining, `Any` shares it across both classes. Together
+  with the existing `heroes` signing and the neutral case, that covers every shape:
+  open to everyone, open to one class, open to several classes, one hero's alone.
+  `All` is the enum's zero value, so **no existing card changes behaviour** (checked: zero
+  card/hero pairs differ across the whole catalog).
+- **An empty draw pile no longer deals from the whole game.** It conjured a random Common
+  from the entire catalog; decks are ten cards, so from mid-match on *every* draw came
+  through it. For a Berserker that was a 14-in-25 chance of an off-class card, every turn.
+  It now draws from the hero's own Commons (11–15 per hero rather than 25).
+- **Random starter decks** are pool-filtered too — five of the six heroes have an empty
+  `baseDeck`, so they were opening the match holding other classes' cards. Falls back to
+  the whole catalog only if a hero's pool is empty, the same last resort the draft has.
+- **Conjures respect the opener's pool** unless they opt out with `conjure.anyHero`, so
+  "conjure a random guy" means a random guy *you* could be offered. `arcane_surge_01` goes
+  from 11 catalog-wide spells to 6–9 per hero, `conjurer_01` from 36 guys to 10–22.
+- **The tools say who gets what.** `cards.py validate` errors on a card no hero can reach
+  and warns on a two-class card that leaves the mode unstated; Card Studio names the heroes
+  live under the archetype ticks, and the conjure preview reports the real per-hero count
+  next to the catalog-wide one.
+- `petty_thief01` — the card in the report — now states `"archetypeMatch": "All"` rather
+  than relying on the default. It was always Thief-only; the draft that showed it was
+  Thief's, because an unpicked seat defaults to the roster's first hero.
+- **Sharing a card between named heroes** needed no new field — `heroes` was always a
+  list, so `heroes: ["thief", "berserker"]` with no archetypes at all gives exactly those
+  two heroes and nobody else. Everything *describing* it was wrong, though: the field's
+  tooltip and Card Studio's hint both said a signed card is offered "on top of" the
+  archetype matches, when signing is exclusive and overrides them outright. Corrected, and
+  covered by tests. (The archetypes on a signed card still describe what it IS, so conjure
+  and pack filters keep reading them — `ghost` is Assassin+Bruiser *and* Thief's alone.)
+- **You can now see which hero each seat is playing.** The menu's hero chip read player
+  1's pick and nothing else, so in a local match player 2's hero — which silently defaults
+  to the first hero on the roster if you never switch tabs — was not shown anywhere at
+  all; it now names both seats when they differ. The draft header said "YOUR PICKS" and
+  never which hero's pool the offers came from; it now names the hero, on your own picks
+  and while waiting on the opponent. Between them these were the reason an odd-looking
+  draft card couldn't be diagnosed from inside the game.
+- **The catalog was migrated onto the new vocabulary.** 22 of 53 cards padded their class
+  with `Colorless` — `["Assassin", "Colorless"]` — which never did anything, because every
+  reader strips Colorless before deciding who a card is for. Harmless before; beside an
+  explicit `archetypeMatch` it reads like the sharing switch, so it is gone. No card
+  changed which heroes it reaches (asserted by the migration, and re-checked against the
+  real resolver afterwards), and `cards.py validate` now warns if the padding comes back.
+  The other 31 cards already stated their rule correctly.
+- **Pack slots filter on the new axis by sharing SHAPE**: `Slot(sharing_any=[CROSS_CLASS,
+  UNIVERSAL, SIGNED])`. Every card is exactly one of `UNIVERSAL` / `ONE_CLASS` /
+  `CROSS_CLASS` / `HERO_DEFINING` / `SIGNED` (`CardDefinition.Sharing`), so a slot takes a
+  list and they **union**. This is the only filter field that widens; every other one
+  ANDs, so "cross-class or universal or signed" could not be written at all — `neutral_only`
+  plus `signed_to_me` matches nothing. Replaces the first attempt at this, which asked
+  whether `archetypeMatch` was literally `Any` and so wrongly excluded single-class cards,
+  for which the two modes are identical anyway. Validated, emitted, saved as the authoring
+  constants, and a chip picker in Pack Studio.
+- **Pack Studio says what each slot can actually roll** — `matches 17-31 of 47 card(s),
+  depending on hero`, live as you type, and **red when nothing matches**. That case is an
+  error rather than a style note: the roller does not substitute, so the slot comes back
+  empty and raises a content warning, which until now you only discovered by opening the
+  pack in game. The count comes from `tools/packs/cardmatch.py`, a Python mirror of
+  `CardFilter.Matches` — and it is **diffed against the real compiled C#** over the real
+  cards (30 filters x 6 heroes = 180 rows, exact match) so the GUI cannot promise
+  something the game won't honour. Writing that check immediately caught a bug in the
+  harness feeding it.
+- **Searchable fields got a real dropdown.** `SearchCombo` was a `ttk.Combobox` whose
+  values were swapped out as you typed; it is now an entry plus a ▾ and a scrollable list
+  that **searching narrows in place** — so you can browse when you don't know what you're
+  looking for, which is most of the time with card ids and ability names. Up/Down move,
+  Enter takes, Escape closes. `TagBox` uses the same list.
+- **Card Studio uses it too.** Every choice field there — type, rarity, spell target,
+  conjure kind/rarity, the ability pickers, the abilities tab's trigger/effect/target —
+  was a flat read-only combobox and is now the same searchable dropdown. It drives the
+  StringVars the form already owned, so no load/collect plumbing changed.
+- **Both GUIs are covered by smoke tests now.** Pack Studio's gained the new filter; Card
+  Studio had none at all and now has ten checks, including that **all 53 cards survive
+  load → collect unchanged** — the path a save takes, where a field the form forgets is a
+  field a save silently deletes.
+- **F1 ▸ CARD POOL ▸ Who am I?** prints each player's hero, its archetypes and every card
+  `ClassifyForPlayer` will deal them. An unpicked seat silently defaults to the roster's
+  first hero, so "which hero am I actually playing" is the first thing worth checking when
+  a card looks off-class.
+- The build fingerprint hashes the match mode, so two builds can't disagree about pools.
+  `NetProtocol.Version` is unchanged — no new state crosses the wire.

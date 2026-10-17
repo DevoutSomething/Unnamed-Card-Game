@@ -107,10 +107,9 @@ namespace Game.Core.Server
                     ? Pool.Character
                     : (Pool?)null;
 
-            // Unsigned: offerable via archetype when it's a clean match for the
-            // hero's class, or neutral (Colorless / no class — every hero can get
-            // it; see ArchetypeMatches). A card carrying an extra archetype the
-            // hero lacks is off-class and not offered.
+            // Unsigned: offerable via archetype when the card's own match mode
+            // says this hero qualifies, or when it's neutral (Colorless / no
+            // class — every hero can get it). See ArchetypeMatches.
             if (ArchetypeMatches(def, player))
                 return Pool.Archetype;
 
@@ -118,14 +117,47 @@ namespace Game.Core.Server
         }
 
         /// <summary>
-        /// The archetype-eligibility rule for an unsigned card. True when the card's
-        /// real (non-Colorless) archetypes either:
-        ///   (a) are none at all — a neutral (Colorless) card, open to every hero,
-        ///   (b) exactly match the hero's archetype set, or
-        ///   (c) are a single archetype the hero possesses.
-        /// So a card that shares one of the hero's archetypes but ALSO carries one the
-        /// hero doesn't have is not a match — only a clean subset-of-one or an exact
-        /// full match qualifies.
+        /// Whether this player could ever be offered this card — the one
+        /// question the shop, the draft, pack slots with hero_pool, starter
+        /// decks and conjures all ask. Sugar over
+        /// <see cref="ClassifyForPlayer"/> for callers that don't care WHICH
+        /// pool the card landed in.
+        /// </summary>
+        public static bool IsInPool(CardDefinition def, Player player)
+            => ClassifyForPlayer(def, player) != null;
+
+        /// <summary>
+        /// Whether this player has a card pool at all. A player with no hero AND
+        /// no archetypes is UNCONFIGURED — headless tools and logic tests — not a
+        /// player who legitimately has nothing: every real hero has two classes.
+        ///
+        /// Callers that NARROW something to the pool (conjures, starter decks)
+        /// check this first and skip the narrowing, because narrowing to a pool
+        /// that was never set up leaves only neutral cards and looks like the
+        /// feature is broken.
+        /// </summary>
+        public static bool HasPool(Player player)
+            => player != null &&
+               (!string.IsNullOrEmpty(player.HeroId) ||
+                (player.Archetypes != null && player.Archetypes.Count > 0));
+
+        /// <summary>
+        /// The archetype-eligibility rule for an unsigned card, and the only
+        /// place it is decided.
+        ///
+        /// A card with no real (non-Colorless) archetype is NEUTRAL — every hero
+        /// can be offered it. Otherwise the card's own
+        /// <see cref="ArchetypeMatch"/> says how its list is read:
+        ///
+        ///   All (the default) — the hero must have EVERY archetype on the card.
+        ///     Heroes carry exactly two, so a two-archetype card belongs to the
+        ///     single hero with that pair and a three-archetype card belongs to
+        ///     nobody.
+        ///   Any — the hero needs just ONE of them, so a card tagged with two
+        ///     classes is shared by every hero of either class.
+        ///
+        /// With a single archetype the two modes are identical, which is why
+        /// most of the catalog never has to think about this.
         /// </summary>
         static bool ArchetypeMatches(CardDefinition def, Player player)
         {
@@ -134,12 +166,16 @@ namespace Game.Core.Server
 
             var heroArch = NonColorlessArchetypes(player?.Archetypes);
 
-            // (b) a single archetype, and the hero has it.
-            if (cardArch.Count == 1)
-                return heroArch.Contains(cardArch[0]);
+            if (def.ArchetypeMatch == ArchetypeMatch.Any)
+            {
+                foreach (var archetype in cardArch)
+                    if (heroArch.Contains(archetype)) return true;
+                return false;
+            }
 
-            // (a) exactly the hero's archetype set.
-            return SameSet(cardArch, heroArch);
+            foreach (var archetype in cardArch)
+                if (!heroArch.Contains(archetype)) return false;
+            return true;
         }
 
         /// <summary>The distinct non-Colorless archetypes in a list. Colorless means
@@ -152,16 +188,6 @@ namespace Game.Core.Server
                 if (a != Archetype.Colorless && !result.Contains(a))
                     result.Add(a);
             return result;
-        }
-
-        /// <summary>Order-insensitive set equality for two archetype lists (each
-        /// already de-duplicated by NonColorlessArchetypes).</summary>
-        static bool SameSet(List<Archetype> a, List<Archetype> b)
-        {
-            if (a.Count != b.Count) return false;
-            foreach (var x in a)
-                if (!b.Contains(x)) return false;
-            return true;
         }
 
         // ------------------------------------------------------------------

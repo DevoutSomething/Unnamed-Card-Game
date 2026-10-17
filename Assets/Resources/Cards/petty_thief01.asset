@@ -19,6 +19,7 @@ MonoBehaviour:
   Description: 
   Rarity: 0
   Archetypes: 0200000003000000
+  ArchetypeMatch: 0
   Heroes: []
   Tribes: []
   Tags: []
@@ -29,6 +30,7 @@ MonoBehaviour:
     Rarity: 0
     Archetypes: 
     RequiredTags: []
+    AnyHero: 0
     FilterByEnergyCost: 0
     MinEnergyCost: 0
     MaxEnergyCost: 0

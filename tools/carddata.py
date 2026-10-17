@@ -67,6 +67,7 @@ ARCHETYPES = ["Colorless", "Tank", "Bruiser", "Assassin", "Mage", "Healer"]
 CARD_TYPES = ["guy", "spell"]
 SPELL_TARGETS = ["None", "AnyGuy", "FriendlyGuy", "AnyCharacter"]
 CONJURE_KINDS = ["Any", "Guy", "Spell"]
+ARCHETYPE_MATCHES = ["All", "Any"]
 CONJURE_RARITY_FILTERS = ["Any", "Exactly", "AtLeast", "AtMost"]
 
 CARD_ID_RE = re.compile(r"^[a-z0-9_]+$")
@@ -76,7 +77,7 @@ TOKEN_TAG = "token"
 # therefore the files already on disk), so a save never reshuffles a card.
 CARD_KEY_ORDER = [
     "cardId", "type", "displayName", "energyCost", "goldCost", "description", "rarity",
-    "heroes", "archetypes", "tribes", "tags",
+    "heroes", "archetypes", "archetypeMatch", "tribes", "tags",
     # guy-only
     "baseAttack", "baseHealth", "abilities", "killRewardGold",
     # spell-only
@@ -100,7 +101,7 @@ SPELL_EFFECT_FIELDS = ["damageAmount", "healAmount", "buffAttack", "buffHealth",
 
 CONJURE_DEFAULTS = {
     "count": 0, "kind": "Any", "rarityFilter": "Any", "rarity": "Common",
-    "archetypes": [], "requiredTags": [], "filterByEnergyCost": False,
+    "archetypes": [], "requiredTags": [], "anyHero": False, "filterByEnergyCost": False,
     "minEnergyCost": 0, "maxEnergyCost": 0,
     "costReduction": 0, "attackBonus": 0, "healthBonus": 0,
 }
@@ -185,6 +186,11 @@ def canonical_card(card: dict) -> dict:
             out[key] = value
             continue
 
+        if key == "archetypeMatch":
+            if str(value) != "All" or _match_mode_matters(card):
+                out[key] = str(value) if value else "All"
+            continue
+
         # Everything else is optional: written only when it does something.
         if key == "grantAbilityX":
             continue                                   # handled with grantAbilityId
@@ -202,12 +208,23 @@ def canonical_card(card: dict) -> dict:
             out[key] = int(value)
             continue
 
+    if "archetypeMatch" not in out and _match_mode_matters(card):
+        out["archetypeMatch"] = "All"
+        out = {k: out[k] for k in CARD_KEY_ORDER if k in out} |               {k: v for k, v in out.items() if k not in CARD_KEY_ORDER}
+
     # Anything unknown (a field added to the game but not to this list) rides along
     # rather than being silently dropped.
     for key, value in card.items():
         if key not in CARD_KEY_ORDER and key not in out:
             out[key] = value
     return out
+
+
+def _match_mode_matters(card: dict) -> bool:
+    """True when All and Any would reach different heroes, so the file should say
+    which it means. Needs two real classes to be ambiguous at all, and signing
+    overrides archetypes entirely — a signed card's mode is dead weight."""
+    return len(real_archetypes(card)) > 1 and not card.get("heroes")
 
 
 def canonical_conjure(conjure) -> dict | None:
@@ -312,6 +329,54 @@ def load_heroes() -> list[dict]:
         return _read(HEROES_PATH).get("heroes", [])
     except (OSError, json.JSONDecodeError):
         return []
+
+
+# ------------------------------------------------------- who may be offered this
+def real_archetypes(card_or_hero: dict) -> list[str]:
+    """The distinct non-Colorless archetypes on a card or a hero. Colorless means
+    "no class", so it never counts toward a match — the same rule as
+    CardPoolRoller.NonColorlessArchetypes."""
+    out = []
+    for a in card_or_hero.get("archetypes") or []:
+        if a != "Colorless" and a not in out:
+            out.append(a)
+    return out
+
+
+def hero_can_be_offered(card: dict, hero: dict) -> bool:
+    """Whether this hero could ever be offered this card.
+
+    A mirror of CardPoolRoller.ClassifyForPlayer, so the tools can show what the
+    game will actually do. Three rules, in the order the C# applies them:
+
+      1. Signed (`heroes` non-empty) -> EXCLUSIVE to those heroes, whatever its
+         archetypes say.
+      2. No real archetype -> neutral, offered to everybody.
+      3. Otherwise `archetypeMatch` decides: "All" (the default) wants the hero
+         to have every archetype listed, "Any" wants just one.
+
+    Keep this in step with the C#; `selftest`-style checks are cheap, a pool that
+    silently disagrees with the game is not.
+    """
+    if card.get("heroes"):
+        return hero.get("heroId") in card["heroes"]
+    wanted = real_archetypes(card)
+    if not wanted:
+        return True
+    has = real_archetypes(hero)
+    if card.get("archetypeMatch", "All") == "Any":
+        return any(a in has for a in wanted)
+    return all(a in has for a in wanted)
+
+
+def heroes_offered(card: dict, heroes: list[dict] | None = None) -> list[str]:
+    """The hero ids this card can reach, in roster order. Empty means the card is
+    unreachable — a real authoring mistake (three archetypes on an All card, or a
+    signed hero id that doesn't exist)."""
+    heroes = heroes if heroes is not None else load_heroes()
+    if TOKEN_TAG in (card.get("tags") or []):
+        return []
+    return [h["heroId"] for h in heroes if hero_can_be_offered(card, h)]
 
 
 # -------------------------------------------------- what the engine can run
@@ -738,7 +803,8 @@ def resources_drift() -> list[str]:
 
 
 # ------------------------------------------------------------- conjure preview
-def conjure_matches(spec: dict, cards: list[dict] | None = None) -> list[dict]:
+def conjure_matches(spec: dict, cards: list[dict] | None = None,
+                    hero: dict | None = None) -> list[dict]:
     """Which catalog cards this conjure spec can actually pull.
 
     A line-for-line mirror of ConjureSpec.Matches in C#. It exists so the editor
@@ -749,6 +815,11 @@ def conjure_matches(spec: dict, cards: list[dict] | None = None) -> list[dict]:
     Every filter is opt-in and they AND together; tokens are never conjurable;
     rarity comparisons use the enum's order (Common < Rare < Epic < Mythic <
     Legendary), so AtLeast/AtMost are plain comparisons on the list index.
+
+    `hero` is the extra one the C# applies OUTSIDE Matches, in the resolver,
+    because only the resolver knows who is conjuring: unless the spec sets
+    `anyHero`, a conjure is limited to the opener's own pool. Pass a hero to see
+    the count that player really gets; pass none for the catalog-wide count.
     """
     if not spec or not spec.get("count"):
         return []
@@ -788,6 +859,10 @@ def conjure_matches(spec: dict, cards: list[dict] | None = None) -> list[dict]:
 
         if archetypes and not set(archetypes) & set(card.get("archetypes") or []):
             continue   # ANY-of
+
+        # Applied by CommandResolver.ConjureFromSpec, not by ConjureSpec.Matches.
+        if hero is not None and not spec.get("anyHero")                 and not hero_can_be_offered(card, hero):
+            continue
 
         # ALL-of, met by the card's tribes OR its tags — the same as HasTribe||HasTag.
         pool = set(card.get("tribes") or []) | set(tags)

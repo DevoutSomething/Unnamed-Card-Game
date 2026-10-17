@@ -61,6 +61,17 @@ namespace Game.Core.Packs
         /// all, the ones every hero can be offered.</summary>
         public bool NeutralOnly;
 
+        /// <summary>
+        /// Card is ONE OF these sharing shapes. The one field here that is a
+        /// union rather than another AND: every card is exactly one shape, so
+        /// "cross-class, universal or signed" is a list, which is the only way
+        /// to say it — every other field narrows, and narrowing can never add
+        /// the universal cards back in.
+        ///
+        /// Empty = no restriction, the usual.
+        /// </summary>
+        public List<CardSharing> SharingAny = new List<CardSharing>();
+
         // --- hero signing ---
         /// <summary>Signed to this specific hero id.</summary>
         public string HeroId;
@@ -167,6 +178,7 @@ namespace Game.Core.Packs
                 return false;
 
             if (NeutralOnly && HasRealClass(def)) return false;
+            if (SharingAny.Count > 0 && !SharingAny.Contains(def.Sharing)) return false;
 
             if (ArchetypesAny.Count > 0)
             {

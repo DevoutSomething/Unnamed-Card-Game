@@ -18,7 +18,8 @@ MonoBehaviour:
   GoldCost: 50
   Description: Overkill.
   Rarity: 1
-  Archetypes: 0200000000000000
+  Archetypes: 02000000
+  ArchetypeMatch: 0
   Heroes: []
   Tribes: []
   Tags: []
@@ -29,6 +30,7 @@ MonoBehaviour:
     Rarity: 0
     Archetypes: 
     RequiredTags: []
+    AnyHero: 0
     FilterByEnergyCost: 0
     MinEnergyCost: 0
     MaxEnergyCost: 0

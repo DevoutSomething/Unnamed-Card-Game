@@ -19,6 +19,7 @@ MonoBehaviour:
   Description: Has +1 attack for each card in the enemy's hand.
   Rarity: 3
   Archetypes: 01000000
+  ArchetypeMatch: 0
   Heroes: []
   Tribes: []
   Tags: []
@@ -29,6 +30,7 @@ MonoBehaviour:
     Rarity: 0
     Archetypes: 
     RequiredTags: []
+    AnyHero: 0
     FilterByEnergyCost: 0
     MinEnergyCost: 0
     MaxEnergyCost: 0

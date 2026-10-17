@@ -24,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CARDS_DIR = ROOT / "Assets" / "GameData" / "cards"
 ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 ABILITIES_PATH = ROOT / "Assets" / "GameData" / "abilities.json"
+HEROES_PATH = ROOT / "Assets" / "GameData" / "heroes.json"
 
 RARITIES = ["Common", "Rare", "Epic", "Mythic", "Legendary"]
 ARCHETYPES = ["Colorless", "Tank", "Bruiser", "Assassin", "Mage", "Healer"]
+ARCHETYPE_MATCHES = ["All", "Any"]
 TYPES = ["guy", "spell"]
 CARD_ID_RE = re.compile(r"^[a-z0-9_]+$")
 
@@ -40,6 +42,7 @@ FIELDS = {
     "description": (str, ""),
     "rarity": (str, "Common"),
     "archetypes": (list, []),
+    "archetypeMatch": (str, "All"),
     "tags": (list, []),
     "baseAttack": (int, 0),   # guy-only fields below (kept flat; ignored for spells)
     "baseHealth": (int, 1),
@@ -272,6 +275,9 @@ def card_problems(card, ability_ids=None):
     for a in card.get("archetypes", []):
         if a not in ARCHETYPES:
             problems.append(f"unknown archetype '{a}' (valid: {ARCHETYPES})")
+    if card.get("archetypeMatch", "All") not in ARCHETYPE_MATCHES:
+        problems.append(f"archetypeMatch must be one of {ARCHETYPE_MATCHES}, "
+                        f"got '{card.get('archetypeMatch')}'")
     if not card.get("displayName"):
         problems.append("displayName is empty")
     for f in ("energyCost", "goldCost", "baseAttack", "baseHealth", "killRewardGold"):
@@ -287,16 +293,98 @@ def card_problems(card, ability_ids=None):
     return problems
 
 
+def load_heroes():
+    try:
+        with open(HEROES_PATH, encoding="utf-8") as f:
+            return json.load(f).get("heroes", [])
+    except (OSError, json.JSONDecodeError):
+        return []
+
+
+def real_archetypes(entry):
+    """Non-Colorless archetypes, de-duplicated. Colorless is "no class"."""
+    out = []
+    for a in entry.get("archetypes") or []:
+        if a != "Colorless" and a not in out:
+            out.append(a)
+    return out
+
+
+def heroes_offered(card, heroes):
+    """Which heroes can be offered this card — a mirror of
+    CardPoolRoller.ClassifyForPlayer. Signing wins over archetypes; a card with
+    no real archetype is neutral; otherwise archetypeMatch decides whether the
+    hero needs ALL of the card's classes or just one."""
+    if "token" in (card.get("tags") or []):
+        return []
+    if card.get("heroes"):
+        return [h["heroId"] for h in heroes if h["heroId"] in card["heroes"]]
+    wanted = real_archetypes(card)
+    if not wanted:
+        return [h["heroId"] for h in heroes]
+    any_of = card.get("archetypeMatch", "All") == "Any"
+    out = []
+    for h in heroes:
+        has = real_archetypes(h)
+        if (any(a in has for a in wanted) if any_of else all(a in has for a in wanted)):
+            out.append(h["heroId"])
+    return out
+
+
+def pool_problems(card, heroes):
+    """Errors and warnings about who can actually be dealt this card.
+
+    A card nobody can be offered loads fine, costs nothing and never appears —
+    exactly the kind of silence this repo tries not to have. The warning is for
+    the genuinely ambiguous case: two classes on one card mean completely
+    different things under All and Any, so the file should say which.
+    """
+    if not heroes or "token" in (card.get("tags") or []):
+        return [], []
+    errors, warnings = [], []
+    reach = heroes_offered(card, heroes)
+    wanted = real_archetypes(card)
+    if not reach:
+        if card.get("heroes"):
+            errors.append(f"signed to {card['heroes']}, which no hero in heroes.json matches")
+        else:
+            errors.append(
+                f"no hero can be offered this: archetypeMatch 'All' needs one hero with "
+                f"ALL of {wanted}, and none has them. Use \"archetypeMatch\": \"Any\" to "
+                f"share it across those classes instead.")
+    elif len(wanted) > 1 and "archetypeMatch" not in card and not card.get("heroes"):
+        warnings.append(
+            f"lists {len(wanted)} classes {wanted} but doesn't say archetypeMatch; "
+            f"defaulting to 'All', so only {reach} can get it")
+
+    # Colorless means "no class", so every reader strips it before deciding
+    # anything. Beside a real class it is pure noise, and now that a card states
+    # HOW its classes are read it is noise that looks like the sharing switch.
+    if wanted and "Colorless" in (card.get("archetypes") or []):
+        warnings.append(
+            "has Colorless beside a real class; Colorless means 'no class' and is "
+            "always stripped, so drop it (use archetypeMatch to widen a card)")
+    return errors, warnings
+
+
 def cmd_validate(_args):
     cards = load_all()
     ability_ids = set(load_ability_defs())
-    errors = 0
+    heroes = load_heroes()
+    errors = warnings = 0
     seen = {}
     for path, card in cards.items():
         cid = card.get("cardId", "")
         for p in card_problems(card, ability_ids):
             print(f"{path.name}: {p}")
             errors += 1
+        pool_errors, pool_warnings = pool_problems(card, heroes)
+        for p in pool_errors:
+            print(f"{path.name}: {p}")
+            errors += 1
+        for p in pool_warnings:
+            print(f"{path.name}: WARNING {p}")
+            warnings += 1
         if path.stem != cid:
             print(f"{path.name}: filename does not match cardId '{cid}'")
             errors += 1
@@ -319,7 +407,8 @@ def cmd_validate(_args):
             elif m.group(1) not in seen:
                 print(f"art/{png.name}: no card with id '{m.group(1)}'")
                 errors += 1
-    print(f"{len(cards)} card(s) checked, {errors} problem(s)")
+    tail = f", {warnings} warning(s)" if warnings else ""
+    print(f"{len(cards)} card(s) checked, {errors} problem(s){tail}")
     sys.exit(1 if errors else 0)
 
 

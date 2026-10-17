@@ -50,6 +50,9 @@ RARITY_CONST = {r: r.upper() for r in model.RARITIES}
 TIER_CONST = {t: t.upper() for t in model.TIERS}
 ARCHETYPE_CONST = {a: a.upper() for a in model.ARCHETYPES}
 KIND_CONST = {model.ANY_KIND: "ANY_KIND", model.GUY: "GUY", model.SPELL: "SPELL"}
+SHARING_CONST = {s: {"Universal": "UNIVERSAL", "OneClass": "ONE_CLASS",
+                     "CrossClass": "CROSS_CLASS", "HeroDefining": "HERO_DEFINING",
+                     "Signed": "SIGNED"}[s] for s in model.SHARINGS}
 
 
 def var_name(pack_id: str) -> str:
@@ -113,6 +116,9 @@ def filter_args(flt: model.Filter) -> List[str]:
                 ARCHETYPE_CONST.get(v, py(v)) for v in value) + "]")
         elif name == "kind":
             out.append(f"kind={KIND_CONST.get(value, py(value))}")
+        elif name == "sharing_any":
+            out.append("sharing_any=[" + ", ".join(
+                SHARING_CONST.get(v, py(v)) for v in value) + "]")
         elif isinstance(value, list):
             out.append(f"{name}={str_list(value)}")
         else:

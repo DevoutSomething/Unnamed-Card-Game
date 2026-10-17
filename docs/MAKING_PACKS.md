@@ -347,6 +347,7 @@ non-token card in the game.
 | `archetypes_any=[MAGE, HEALER]` | has at least one of these classes |
 | `archetypes_all=[...]` / `archetypes_none=[...]` | has all / has none |
 | `neutral_only=True` | classless cards only |
+| `sharing_any=[CROSS_CLASS, UNIVERSAL]` | card is **one of** these sharing shapes (see below) |
 | `hero="berserker"` | signed to that hero |
 | `signed_to_me=True` | signed to whoever opens the pack |
 | `unsigned_only=True` | not signed to anyone |
@@ -373,9 +374,67 @@ Slot(card_ids=["ghost"])                                # that card, specificall
 Slot(allow_in_deck=False, hero_pool=True)               # something you don't own yet
 ```
 
+### Sharing shapes — the one filter that widens
+
+Every other filter field **narrows**, and they all AND together. That makes one thing
+impossible to say: *"a universal card, or a cross-class one, or one of my hero's own"* —
+because narrowing can never add the universal cards back in. `sharing_any` is the
+exception. Every card is exactly **one** of five shapes, so a list of them unions:
+
+| Shape | A card is this when | Who it reaches |
+|---|---|---|
+| `UNIVERSAL` | no real class | every hero |
+| `ONE_CLASS` | one class | every hero with that class |
+| `CROSS_CLASS` | 2+ classes, `archetypeMatch: "Any"` | every hero with one of them |
+| `HERO_DEFINING` | 2+ classes, `archetypeMatch: "All"` | the single hero holding the pair |
+| `SIGNED` | `heroes: [...]` | those heroes, classes ignored |
+
+```python
+Slot(hero_pool=True, sharing_any=[UNIVERSAL, ONE_CLASS])   # nothing hero-exclusive
+Slot(sharing_any=[SIGNED])                                 # only signed cards
+Slot(sharing_any=[CROSS_CLASS, UNIVERSAL, SIGNED])         # the union, 13 cards today
+```
+
+Blank means no restriction, which is almost always what you want. `neutral_only=True` is
+the shorthand for `sharing_any=[UNIVERSAL]`.
+
+Note which shape a single-class card is: **`ONE_CLASS`, not `CROSS_CLASS`**. With one
+class `All` and `Any` mean the same thing, so "cross-class" has to mean *deliberately
+shared across two or more* for the filter to be worth anything — ask for both shapes when
+you want both.
+
 `hero_pool=True` defers to the exact rule the shop and the draft already use
 (`CardPoolRoller.ClassifyForPlayer`), so "a card from my classes" can never drift between
 systems. It's also what makes a pack price per hero.
+
+That rule reads a card's own `archetypes` plus its `archetypeMatch`, in this order:
+
+| The card | Who can be offered it |
+|---|---|
+| `heroes: ["thief"]` | **only** Thief |
+| `heroes: ["thief", "berserker"]` | **only** those two — a card shared by named heroes, no class needed |
+| no archetypes (or Colorless only) | **every** hero — neutral |
+| one archetype | every hero with that class |
+| two+, `archetypeMatch: "All"` *(the default)* | only a hero holding **all** of them. Heroes have exactly two classes, so a two-class card belongs to one hero |
+| two+, `archetypeMatch: "Any"` | every hero with **at least one** of them |
+
+**Never pad a class with `Colorless`.** Colorless means "no class" and every reader
+strips it before deciding anything, so `["Assassin", "Colorless"]` has always been exactly
+`["Assassin"]` — it just *looks* like the sharing switch. Use `archetypeMatch` to widen a
+card and leave Colorless for cards that genuinely have no class. `cards.py validate` warns
+if the padding comes back.
+
+**Signing wins outright.** The moment `heroes` is non-empty it decides on its own, and the
+archetypes are not consulted — so `heroes` is how you share a card between specific heroes
+rather than between classes, and how you keep a card off every hero but one. The
+archetypes on a signed card still describe *what the card is*, so conjure filters and pack
+slots with `archetypes_any` keep reading them; they just have no say in who is offered it.
+That is why `ghost` can be Assassin + Bruiser and still be Thief's alone.
+
+Tokens are never offered to anybody. `python tools/cards.py validate` errors on a card no
+hero can reach and warns on a two-class card that doesn't say which mode it means — the
+one case where the default silently decides something. In game, **F1 ▸ CARD POOL ▸ Who am
+I?** prints the hero each player was actually given and every card it can deal them.
 
 ## Weights: biasing the roll
 
@@ -791,11 +850,20 @@ runs the generator, so Unity recompiles on its own.
 - Sections **fold away**. Only Identity and Slots start open; a shut section shows a
   one-line summary of anything you set inside it, so folding never hides that a field is
   in use.
-- Every choice box is **searchable** — type `prem` instead of scrolling to Premium. A
-  half-typed value snaps to the nearest real one when you leave it.
-- Tags, tribes, archetypes and card ids are **tag boxes**: type to search the known list,
-  click a suggestion (or press Enter) to add a chip, click the x to remove it. Typing
-  something new is allowed — the list is a convenience, not a vocabulary.
+- Every slot says **how many cards it can actually roll**, under its filters, updated as
+  you type: `matches 17-31 of 47 card(s), depending on hero`. A filter that matches
+  **nothing** turns red and says so — that is an error, not a style note, because the
+  roller does not substitute: the slot comes back empty and raises a content warning. The
+  count is computed by `tools/packs/cardmatch.py`, which is diffed against the real
+  `CardFilter` so the number is the one the game will honour.
+- Every choice box is **searchable with a scrollable dropdown**. Click ▾ (or press Down)
+  to browse the whole list; typing narrows that same list rather than replacing it, so a
+  long vocabulary — every card id, every ability — stays usable when you don't know what
+  you're looking for. Up/Down move, Enter takes, Escape closes, and a half-typed value
+  snaps to the nearest real one when you leave it.
+- Tags, tribes, archetypes and card ids are **tag boxes**: the same dropdown, but clicking
+  a suggestion (or pressing Enter) adds a chip, and each chip has an x. Typing something
+  new is allowed — the list is a convenience, not a vocabulary.
 - **New pack** starts valid and sensible: four in-class cards. You are never staring at a
   form of blanks.
 - **Hover any pack in the list** to see its tier, price, stock, every slot in plain words,

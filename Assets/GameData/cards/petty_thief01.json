@@ -11,6 +11,7 @@
     "Bruiser",
     "Assassin"
   ],
+  "archetypeMatch": "All",
   "tribes": [],
   "tags": [],
   "baseAttack": 2,

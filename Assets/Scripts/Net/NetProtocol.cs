@@ -52,6 +52,9 @@ namespace Game.Net
                       .Append(',').Append(s.TutorCount).Append(',').Append(s.LifeCost).Append(',').Append(s.GrantAbilityId)
                       .Append(',').Append(s.EnemyDeckCardId).Append('x').Append(s.EnemyDeckCardCount);
                 if (c.Archetypes != null) sb.Append(',').Append(string.Join("+", c.Archetypes));
+                // The match mode changes which heroes an archetype list reaches, so two
+                // builds that disagree about it disagree about the card pools.
+                sb.Append('/').Append((int)c.ArchetypeMatch);
                 if (c.Tags != null) sb.Append(',').Append(string.Join("+", c.Tags));
                 sb.Append(';');
             }

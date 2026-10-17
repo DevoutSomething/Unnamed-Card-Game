@@ -34,7 +34,7 @@ from tkinter import messagebox, ttk
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
-from packs import model, writer  # noqa: E402
+from packs import cardmatch, model, writer  # noqa: E402
 from packs import catalog as _catalog  # noqa: E402,F401  (importing registers the packs)
 from packui import (BODY, Collapsible, H1, HoverCard, IntField, PALETTE,  # noqa: E402
                     SMALL, Scroller, SearchCombo, TagBox, labelled)
@@ -42,6 +42,29 @@ from packui import (BODY, Collapsible, H1, HoverCard, IntField, PALETTE,  # noqa
 import gen_packs  # noqa: E402
 
 WINDOW = "1480x940"
+
+
+def _catalog_cards():
+    """Every card and hero, for the "matches N cards" readout. Read once — the
+    cards can't change while Pack Studio is open, and re-reading 53 files on
+    every keystroke would be absurd.
+
+    Degrades to an empty catalog rather than failing to launch, because
+    authoring a pack must not require the card files to be readable — but it
+    SAYS so, because a silently empty catalog blanks every "matches N cards"
+    readout, which reads as the feature being broken rather than the cards
+    being unreadable."""
+    try:
+        sys.path.insert(0, str(ROOT / "tools"))
+        import carddata
+        return carddata.all_cards(), carddata.load_heroes()
+    except Exception as error:          # reported, never swallowed
+        print(f"Pack Studio: couldn't read the cards, so slots can't say what they "
+              f"match ({type(error).__name__}: {error})", file=sys.stderr)
+        return [], []
+
+
+CARDS, HEROES = _catalog_cards()
 
 KEEP_LABELS = {
     "ANY (tick what you want)": model.ANY,
@@ -114,6 +137,8 @@ SLOT_SECTIONS = [
         ("tags", "archetypes_all", "Archetypes (all of)", "", model.ARCHETYPES),
         ("tags", "archetypes_none", "Archetypes (none of)", "", model.ARCHETYPES),
         ("bool", "neutral_only", "Classless only", "", None),
+        ("tags", "sharing_any", "Shared how", "blank = any; pick several to combine",
+         list(model.SHARINGS)),
         ("tags", "tribes_any", "Tribes (any of)", "", []),
         ("tags", "tribes_all", "Tribes (all of)", "", []),
         ("tags", "tribes_none", "Tribes (none of)", "", []),
@@ -320,6 +345,13 @@ class SlotEditor(ttk.Frame):
             binder = FieldBinder(grid, specs, self._target_of, studio.form_changed)
             self.binders.append((block, binder))
 
+        # What this slot can actually roll. The roller does NOT substitute: a
+        # filter matching nothing leaves the slot empty and raises a content
+        # warning, so "0" is an error, not a style note.
+        self.matches_label = ttk.Label(self.outer.body, text="", font=SMALL,
+                                       wraplength=760, justify="left")
+        self.matches_label.pack(fill="x", anchor="w", pady=(4, 0))
+
         self.load()
 
     def _target_of(self, slot, attr):
@@ -351,6 +383,8 @@ class SlotEditor(ttk.Frame):
             bits.append(f"{flt.rarity_at_least}+")
         if flt.hero_pool:
             bits.append("in class")
+        if flt.sharing_any:
+            bits.append("/".join(s.lower() for s in flt.sharing_any))
         if flt.tribes_any:
             bits.append("/".join(flt.tribes_any))
         if self.slot.weights:
@@ -377,6 +411,24 @@ class SlotEditor(ttk.Frame):
         self.outer.refresh()
         for block, _binder in self.binders:
             block.refresh()
+        self.refresh_matches()
+
+    def refresh_matches(self):
+        """Answer "what can this slot roll?" in the form, while you type."""
+        if not CARDS:
+            self.matches_label.configure(text="")
+            return
+        text, severity = cardmatch.describe(self.slot.filter, CARDS, HEROES)
+        ignored = cardmatch.ignored_fields(self.slot.filter)
+        if ignored:
+            text += f"   (before {', '.join(ignored)}, which only a live player decides)"
+        if self.slot.payload != "Card":
+            text = f"this slot hands out {self.slot.payload}, not a card"
+            severity = "ok"
+        self.matches_label.configure(
+            text=text,
+            foreground={"ok": PALETTE["dim"], "warn": PALETTE["warn"],
+                        "bad": PALETTE["bad"]}[severity])
 
 
 class PackStudio(tk.Tk):
@@ -532,6 +584,8 @@ class PackStudio(tk.Tk):
             bits.append(f"{flt.rarity_at_most} or worse")
         if flt.hero_pool:
             bits.append("in class")
+        if flt.sharing_any:
+            bits.append("shared: " + "/".join(s.lower() for s in flt.sharing_any))
         if flt.kind != model.ANY_KIND:
             bits.append(flt.kind.lower() + "s")
         for label, values in (("tribe", flt.tribes_any), ("tag", flt.tags_any)):
