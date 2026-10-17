@@ -116,6 +116,18 @@ namespace Game.Client.View
             Button(jumpB, "Event", JumpColor, () => Send("goto", 0, "Event"));
             Button(jumpB, "Shop", JumpColor, () => Send("goto", 0, "Shop"));
 
+            // Opens a pack 1000x on a scratch state and reports what actually
+            // comes out — rarity spread, price vs worth, and any dead filter.
+            // Reading a pack's authored weights tells you what you MEANT; this
+            // tells you what it does. Result lands in the status line + Console.
+            Label(panel, "SIMULATE A PACK (x1000)", 16, 26);
+            var simRow = Row(panel);
+            foreach (var pack in Game.Core.Packs.PackCatalog.All)
+            {
+                string id = pack.Id;
+                Button(simRow, pack.DisplayName, JumpColor, () => Send("simpack", 0, id));
+            }
+
             _status = Label(panel, "", 15, 44);
             _status.color = new Color(1f, 0.82f, 0.35f);
 

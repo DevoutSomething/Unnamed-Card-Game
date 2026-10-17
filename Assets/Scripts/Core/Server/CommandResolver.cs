@@ -1372,9 +1372,13 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, "finish the pack you're opening first"));
                 return;
             }
-            if (pack.OncePerShopVisit && player.PacksBoughtThisVisit.Contains(pack.Id))
+            // Stock is per shop slot. The buy consumes the first slot holding
+            // this pack that still has any left, so a pack sitting in two slots
+            // really can be bought twice.
+            var stock = player.FindBuyableStock(pack.Id);
+            if (stock == null)
             {
-                events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is once per shop"));
+                events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is sold out"));
                 return;
             }
             if (pack.TestOnly && !state.TestMode)
@@ -1383,44 +1387,55 @@ namespace Game.Core.Server
                 return;
             }
 
-            var pool = PackPool(player, pack);
-            if (pool.Count == 0)
+            // Affordability is checked BEFORE rolling: rolling advances
+            // state.Rng, so a buy rejected for being too expensive would
+            // otherwise quietly shift every later roll in the match.
+            // Priced for THIS player: an in-class slot is worth what their hero
+            // can actually pull. Computed once so the check, the charge and the
+            // event can never disagree.
+            int price = pack.PriceFor(state, player);
+            if (player.Gold < price)
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"not enough gold (have {player.Gold}, need {price})"));
+                return;
+            }
+
+            // Roll before charging, so a pack that can't produce anything for
+            // this hero never takes their gold.
+            var rolled = PackRoller.Roll(state, player, pack);
+            var defs = rolled.AllCards();
+            if (defs.Count == 0)
             {
                 events.Add(new CommandRejectedEvent(cmd, "there are no cards in your classes to open"));
                 return;
             }
 
-            if (!MutationHelper.TrySpendGold(player, pack.GoldCost, events))
+            if (!MutationHelper.TrySpendGold(player, price, events))
             {
-                events.Add(new CommandRejectedEvent(cmd, $"not enough gold (have {player.Gold}, need {pack.GoldCost})"));
+                events.Add(new CommandRejectedEvent(cmd, $"not enough gold (have {player.Gold}, need {price})"));
                 return;
             }
 
-            player.PacksBoughtThisVisit.Add(pack.Id);
-            player.OpenPackId = pack.Id;
+            // A transmute may have swapped the pack out from under the buy —
+            // the player opens (and sees) what it became, but the once-per-shop
+            // claim is on what they actually clicked.
+            var opened = rolled.Pack ?? pack;
+            stock.TakeOne();
+            player.OpenPackId = opened.Id;
             player.OpenPackSelected.Clear();
-
-            var defs = new List<CardDefinition>();
-            if (pack.FixedRarities != null)
-            {
-                // One of each listed rarity, then shuffled so the order gives nothing away.
-                foreach (var rarity in pack.FixedRarities)
-                    defs.Add(PickPackCard(state, pool, Array.IndexOf(RaritiesLowToHigh, rarity)));
-                state.Rng.Shuffle(defs);
-            }
-            else
-            {
-                for (int i = 0; i < pack.CardCount; i++)
-                    defs.Add(RollPackCard(state, pack, pool));
-            }
 
             foreach (var def in defs)
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
                     player.OpenPack.Add(card);
 
+            // Content gaps (a slot that matched nothing, an unreachable rarity
+            // weight) are reported, never silently patched over — see PackRoller.
+            foreach (string problem in rolled.Problems)
+                events.Add(new PackContentWarningEvent(player.Id, opened.Id, problem));
+
             var ids = new int[player.OpenPack.Count];
             for (int i = 0; i < ids.Length; i++) ids[i] = player.OpenPack[i].InstanceId;
-            events.Add(new PackOpenedEvent(player.Id, pack.Id, pack.GoldCost, ids));
+            events.Add(new PackOpenedEvent(player.Id, opened.Id, price, ids));
         }
 
         /// <summary>Keeps any of the open pack's cards (none = skip it) and
@@ -1457,68 +1472,6 @@ namespace Game.Core.Server
             player.OpenPackSelected.Clear();
             player.OpenPackId = null;
             events.Add(new PackResolvedEvent(player.Id, packId, kept));
-        }
-
-        /// <summary>The cards a pack can roll for this player: exactly what
-        /// their shop could offer them (their classes, or signed to their hero;
-        /// never a token) — unless the pack names its own PoolTag (the Test
-        /// Pack), in which case every card carrying that tag, class or not.</summary>
-        private static List<CardDefinition> PackPool(Player player, PackDefinition pack)
-        {
-            var pool = new List<CardDefinition>();
-            foreach (var def in CardCatalogRuntime.Pool)
-            {
-                bool include = string.IsNullOrEmpty(pack.PoolTag)
-                    ? CardPoolRoller.ClassifyForPlayer(def, player) != null
-                    : def.HasTag(pack.PoolTag);
-                if (include) pool.Add(def);
-            }
-            return pool;
-        }
-
-        private static readonly Rarity[] RaritiesLowToHigh =
-            { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary };
-
-        /// <summary>
-        /// One pack card: roll a rarity by the pack's weights, then pick a card
-        /// of that rarity. A rarity with no cards in the pool falls back to the
-        /// next LOWER rarity that has some (e.g. a Legendary roll with no
-        /// Legendaries becomes Epic), then higher if nothing lower exists.
-        /// </summary>
-        private static CardDefinition RollPackCard(GameState state, PackDefinition pack, List<CardDefinition> pool)
-        {
-            int total = 0;
-            foreach (var r in RaritiesLowToHigh) total += pack.WeightFor(r);
-
-            int rolled = 0;   // index into RaritiesLowToHigh
-            if (total > 0)
-            {
-                int roll = state.Rng.Next(total);
-                for (int i = 0; i < RaritiesLowToHigh.Length; i++)
-                {
-                    roll -= pack.WeightFor(RaritiesLowToHigh[i]);
-                    if (roll < 0) { rolled = i; break; }
-                }
-            }
-
-            return PickPackCard(state, pool, rolled);
-        }
-
-        /// <summary>A card of RaritiesLowToHigh[rarityIndex] from the pool —
-        /// or, if there are none, the next LOWER rarity that has some, then
-        /// higher if nothing lower exists.</summary>
-        private static CardDefinition PickPackCard(GameState state, List<CardDefinition> pool, int rolled)
-        {
-            if (rolled < 0) rolled = 0;
-            for (int step = 0; step < RaritiesLowToHigh.Length * 2; step++)
-            {
-                // rolled, rolled-1, ..., 0, then rolled+1, rolled+2, ...
-                int i = step <= rolled ? rolled - step : step;
-                if (i >= RaritiesLowToHigh.Length) break;
-                var candidates = pool.FindAll(d => d.Rarity == RaritiesLowToHigh[i]);
-                if (candidates.Count > 0) return state.Rng.Pick(candidates);
-            }
-            return state.Rng.Pick(pool);
         }
 
         // ---------------------------------------------------------------
@@ -1614,6 +1567,21 @@ namespace Game.Core.Server
                         ? SlotType.Action : target, events);
                     events.Add(new DevActionEvent($"Jumped to {cmd.Arg}"));
                     break;
+
+                case "simpack":
+                {
+                    var pack = PackCatalog.Get(cmd.Arg);
+                    if (pack == null)
+                    {
+                        events.Add(new CommandRejectedEvent(cmd, $"unknown pack '{cmd.Arg}'"));
+                        return;
+                    }
+                    int runs = cmd.Value > 0 ? cmd.Value : PackSimulator.DefaultRuns;
+                    foreach (var player in targets)
+                        events.Add(new DevActionEvent(
+                            PackSimulator.Report(state, player, pack, runs)));
+                    break;
+                }
 
                 default:
                     events.Add(new CommandRejectedEvent(cmd, $"unknown dev action '{cmd.Action}'"));
@@ -2201,11 +2169,33 @@ namespace Game.Core.Server
             {
                 player.ShopReady = false;
                 player.ShopRemovalsThisVisit = 0;
-                player.PacksBoughtThisVisit.Clear();   // the free pack is back
+                StockShopPacks(state, player);         // every slot's supply is back
                 player.OpenPack.Clear();
                 player.OpenPackSelected.Clear();
                 player.OpenPackId = null;
                 GenerateShopOffers(state, player, events);
+            }
+        }
+
+        /// <summary>
+        /// Fills this player's shop with one slot per offerable pack, each
+        /// carrying the stock that pack brings (plus the player's
+        /// PackStockBonus). Stock is per SLOT, so once the v2 shop rolls a
+        /// lineup, the same pack landing in two slots will give two supplies —
+        /// only the slot keys change here, nothing else.
+        /// </summary>
+        private static void StockShopPacks(GameState state, Player player)
+        {
+            player.PackStock.Clear();
+            foreach (var pack in PackCatalog.All)
+            {
+                if (pack.TestOnly && !state.TestMode) continue;
+                player.PackStock.Add(new PackStockEntry
+                {
+                    SlotKey = pack.Id,     // one slot per pack until the v2 shop lands
+                    PackId = pack.Id,
+                    Remaining = pack.StockFor(player),
+                });
             }
         }
 

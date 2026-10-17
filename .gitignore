@@ -109,3 +109,9 @@ InitTestScene*.unity*
 # Python tooling under tools/ (bytecode caches, not source)
 __pycache__/
 *.py[cod]
+
+# Exported Unity Test Runner results (transient)
+/test_results/
+
+# Pack Studio's safety copy of the catalog it rewrote
+/tools/packs/*.py.bak

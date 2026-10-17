@@ -14,7 +14,8 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   - `State/GameState.cs`, `State/Player.cs`, `CardInstance.cs` — the whole match state.
   - `State/RotationDefinition.cs` — the turn table (see Rules).
   - `Server/CardPoolRoller.cs` — what a hero can be offered (shop/draft/packs).
-  - `State/PackCatalog.cs`, `State/MatchEventCatalog.cs`, `Lanes/LaneCatalog` — hardcoded catalogs.
+  - `Packs/` — the pack system (see **Card packs** below). `State/MatchEventCatalog.cs`,
+    `Lanes/LaneCatalog` — hardcoded catalogs.
   - `Abilities/` — ability definitions + `AbilityRuntime.Sum(...)`.
 - **`Assets/Scripts/Client/`** — `GameController` (MonoBehaviour entry point; submits
   commands, redraws on every event batch — or lets `BoardAnimator` play it out first) and `View/*` (all UI **built from code**:
@@ -83,7 +84,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
   hero archetypes + augment rarity/abilities. Needed because the guest renders
   cards/tooltips from **its own local assets** while the host plays by its own. **Bump
-  `NetProtocol.Version`** (now **12**) when adding a command/event/message/state field an
+  `NetProtocol.Version`** (now **13**) when adding a command/event/message/state field an
   older build couldn't follow; content changes are hashed automatically (so both players
   must have run Import All on the same data).
 - Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
@@ -293,14 +294,66 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
   `CardPreviewLayer.TriggerText`/`AbilityRow` if it needs a special hover explanation.
 - **Token / non-collectible card**: tag `"token"` → excluded from shop, draft, conjure,
   random starter decks, empty-deck draws (`CardDefinition.IsToken`). Example: `clutter_01`.
-- **New pack**: add a `PackDefinition` to `PackCatalog` (weights, price, `OncePerShopVisit`,
-  optional `FixedRarities`, `PoolTag`, `TestOnly`), add a theme to `PACK_THEMES` in the
-  art script, run it. Shop lists it automatically.
+- **New pack**: edit `tools/packs/catalog.py` (or use Pack Studio) and run
+  `python tools/gen_packs.py`. **No Import All** — see **Card packs** below.
 - **Rarity**: `Common < Rare < Epic < Mythic < Legendary` — an **ordinal enum** stored as
   ints in `.asset` files. Inserting one shifts later values; renumber affected assets
   (borders' `RarityForDefault`, card `Rarity`, conjure filters). Lists of rarities live in
-  CardPoolRoller, CommandResolver (`RaritiesLowToHigh`), PackDefinition, AugmentView,
+  CardPoolRoller, PackRoller (`RaritiesLowToHigh`), `tools/packs/model.py`, AugmentView,
   ShopView.RarityColor, `cards.py`, `tools/costing.json`, `borders.json`.
+
+
+## Card packs (v2 — Python-authored, C#-compiled)
+
+Full design: `docs/PACKS_DESIGN.md`. How to author one: `docs/MAKING_PACKS.md`.
+What is modelled but not yet wired: `docs/PACKS_TOWIRE.md` — **read that before
+assuming a pack field does anything.**
+
+- **Source of truth is Python.** `tools/packs/catalog.py` holds the packs as class
+  instances; `python tools/gen_packs.py` (or **Cards ▸ Pipeline ▸ Generate Packs**)
+  emits `Assets/Scripts/Core/Packs/PackCatalog.Generated.cs`, which Unity compiles
+  on its own. **No JSON and no Import All** — packs are plain C# classes, not
+  ScriptableObjects, so they hold strings (`ArtId`, `OpenAnim`) rather than asset
+  references and never touch the card bake. Hand-written packs go in
+  `PackCatalog.Manual.cs`, which the generator never overwrites.
+- **A pack is slots.** `PackSlot` = a `CardFilter` (rarity / class / hero / tribe /
+  tags / card ids / energy / type / ability / stats / deck ownership / gold), an
+  optional rarity weight table, a `KeepMode`, and optional transmutes or non-card
+  payloads. `PackRoller` (Core/Server) is the only place pack randomness happens and
+  goes exclusively through `state.Rng`.
+- **No fallback chains.** A rarity weight with no card behind it is dropped and the
+  rest renormalized, so a pack is always full; a slot matching nothing comes back
+  empty. Both raise `PackContentWarningEvent`, deduplicated per pack. Judge
+  reachability on the slot's *whole* matching pool, never on what duplicate
+  prevention has left — otherwise spending a pack's only Epic reads as a content gap.
+- **Stock is per SHOP SLOT**, not per pack: `Player.PackStock` holds one
+  `PackStockEntry` per slot, re-dealt on shop entry, so the same pack in two slots is
+  two supplies. A pack declares what it brings (`stock`, default 1, `None` =
+  unlimited); `Player.PackStockBonus` deepens every limited slot.
+- **Packs are model-priced** (`PackPricing`):
+  `price = SUM(slotEV x realization(keep) x slot.Mult) x Markup`, snapped to 25.
+  `slotEV` is the average `goldCost` of the cards that slot can actually roll — so
+  rebalancing a card reprices every pack holding it, with no second costing model.
+  `realization` is computed from the keep mode (Auto 1.0, Any 0.75, Exactly 0.6,
+  PickOne best-of-k > 1), never authored; `Markup` is the one authored dial.
+  A slot with `HeroPool` prices **per hero**, so `PriceFor(state, player)` is the real
+  API and `GoldCost` is only the global fallback. Only the free and test packs pin a
+  `PriceOverride`. Today the Legendary Pack prices BELOW the Rare Pack for heroes with
+  no in-class Mythic/Legendary — Mythics average 25 gold, less than a Common. That is
+  the model reporting a card-costing gap, not a pricing bug; fix it in `cost_check.py`.
+- **F1 ▸ Simulate a pack** (`PackSimulator`, dev only) opens one 1000x on a scratch
+  state and reports the real rarity spread, price vs worth, and every dead filter.
+- **The shop lineup is state.** `ShopView` renders `Player.PackStock`; it must never
+  decide for itself which packs exist, or the view's filter and the resolver's drift
+  and a tile becomes permanently unbuyable.
+- **Pack Studio** (`python tools/pack_editor.py`) edits all of it: folding sections,
+  searchable choice boxes, tag chips, hover details, and linked (`derive`) vs separate
+  (`copy`) duplicates. Saving rewrites `catalog.py` in a canonical style via
+  `tools/packs/writer.py`, which **refuses to write anything it cannot round-trip**
+  and keeps a `.bak`. Per-pack comments belong in the pack's `note=` field; loose
+  comments in `catalog.py` do not survive a GUI save.
+- `python tools/packs/selftest.py` checks the authoring layer (copy vs derive, the
+  validator, deterministic generation, and that the generated C# matches the source).
 
 ## Rules checkpoints (as of the latest work)
 
@@ -404,7 +457,7 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **12** — see Networking.)
+  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **13** — see Networking.)
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).

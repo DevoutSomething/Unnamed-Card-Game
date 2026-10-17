@@ -119,3 +119,32 @@ Closes the "both players share one machine" gap. The main menu now offers Local
   their public address. No rematch over a network match yet (Play Again backs out to
   the main menu instead). Exactly one opponent slot — a second connection attempt
   gets a polite rejection, not a bigger lobby.
+
+## Unreleased — pack system v2 (slots, filters, per-slot stock)
+
+Replaces the hardcoded four-pack catalog with a slot-based one that is authored in
+Python and compiled into C#, plus a GUI to edit it.
+
+- **Authoring moved to `tools/packs/catalog.py`.** `python tools/gen_packs.py` emits
+  `Assets/Scripts/Core/Packs/PackCatalog.Generated.cs`; Unity recompiles on its own.
+  No JSON, and **no Import All** — packs are plain C# classes, not ScriptableObjects,
+  so nothing has to be baked. `PackCatalog.Manual.cs` is the hand-written escape hatch.
+- **A pack is a list of slots.** Each slot carries a `CardFilter` (rarity, class, hero,
+  tribe, tags, card ids, energy, card type, ability, stats, deck ownership, gold), an
+  optional rarity weight table, a keep mode, transmutes, and optional non-card payloads.
+  Slots can repeat, link (roll once, share the card), and forbid or allow duplicates.
+- **No fallback chains.** The old roller stepped down a rarity when one was missing.
+  Now an unreachable weight is dropped, the rest renormalized, and the gap reported as
+  `PackContentWarningEvent` — the pack stays full and the missing content stays visible.
+- **Stock is per shop slot** (`Player.PackStock`), not per pack, so the same pack in two
+  slots can be bought twice. A pack declares what it brings; `Player.PackStockBonus`
+  (for spells/augments/guys) deepens every limited slot.
+- **The shop lineup is state.** `ShopView` renders `PackStock` instead of filtering the
+  catalog itself, so the view and the resolver can no longer disagree about what exists.
+- **Pack Studio** (`python tools/pack_editor.py`): folding sections, searchable choice
+  boxes, tag chips, hover details with pack relationships, and linked vs separate
+  duplicates. Saves by rewriting `catalog.py`, refusing anything it cannot round-trip.
+- `NetProtocol.Version` **13** (`PackContentWarningEvent`, `Player.PackStockBonus`).
+- **Deliberately not wired yet** — model-driven pricing, player tags, the 6-slot
+  packs-only shop, grants, keep modes in the UI, non-card payloads, animations.
+  `docs/PACKS_TOWIRE.md` is the list.

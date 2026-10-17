@@ -383,18 +383,34 @@ namespace Game.Client.View
             ClearChildren(_packColumn);
             bool packOpen = player.OpenPack.Count > 0;
 
+            // The LINEUP IS STATE: one tile per entry in the player's PackStock,
+            // which the resolver filled on shop entry. The view must never decide
+            // for itself which packs exist — when it did, the view's filter and
+            // the resolver's could drift and a tile could be permanently
+            // unbuyable. One list, no drift.
+            var slots = new System.Collections.Generic.List<(PackStockEntry Entry, Game.Core.Packs.PackDefinition Pack)>();
+            foreach (var entry in player.PackStock)
+            {
+                var def = Game.Core.Packs.PackCatalog.Get(entry.PackId);
+                if (def != null) slots.Add((entry, def));
+            }
+
             // Size the tiles so however many packs are listed fit the column
             // (up to the full PackTileW x PackTileH when there's room).
-            var shown = Game.Core.Packs.PackCatalog.All.Where(p => !p.TestOnly || state.TestMode).ToList();
             const float columnH = (0.84f - 0.06f) * 1080f - 44f - 12f;   // panel height minus title + padding
-            float perTile = (columnH - 18f * (shown.Count - 1)) / Mathf.Max(1, shown.Count);
+            float perTile = (columnH - 18f * (slots.Count - 1)) / Mathf.Max(1, slots.Count);
             float tileH = Mathf.Min(PackTileH, perTile - 34f);
             float tileW = tileH * (PackTileW / PackTileH);
 
-            foreach (var pack in shown)
+            foreach (var (entry, pack) in slots)
             {
-                bool claimed = pack.OncePerShopVisit && player.PacksBoughtThisVisit.Contains(pack.Id);
-                bool affordable = player.Gold >= pack.GoldCost;
+                // This SLOT's own supply: -1 = unlimited, 0 = sold out.
+                int remaining = entry.Remaining;
+                bool claimed = !entry.CanBuy;
+                // Must be the player's price, not the global one, or the tile
+                // and the resolver disagree about what a pack costs.
+                int price = pack.PriceFor(state, player);
+                bool affordable = player.Gold >= price;
                 bool usable = !locked && !packOpen && !claimed && affordable;
 
                 var tile = new GameObject($"Pack_{pack.Id}", typeof(RectTransform), typeof(Image), typeof(Button),
@@ -422,8 +438,11 @@ namespace Game.Client.View
                 name.text = pack.DisplayName.ToUpperInvariant();
                 name.fontStyle = FontStyle.Bold;
 
-                string price = claimed ? "CLAIMED" : pack.GoldCost == 0 ? "FREE" : $"{pack.GoldCost} GOLD";
-                AddPriceBarText(rect, price, usable);
+                // A slot with more than one left says so, since "SOLD OUT"
+                // arriving with no warning reads as a bug.
+                string priceText = claimed ? "SOLD OUT" : price == 0 ? "FREE" : $"{price} GOLD";
+                if (!claimed && remaining > 1) priceText += $"  (x{remaining})";
+                AddPriceBarText(rect, priceText, usable);
             }
         }
 

@@ -82,6 +82,13 @@ namespace Game.Core.Events
     public record PackOpenedEvent(int PlayerId, string PackId, int Cost, int[] CardInstanceIds) : GameEvent;
     public record PackResolvedEvent(int PlayerId, string PackId, int KeptCount) : GameEvent;
 
+    /// <summary>A content gap a pack hit while rolling — a slot that matched no
+    /// cards, or a rarity weight no card can satisfy. Not a player-facing
+    /// problem and never a rejection: the pack still opens. It exists so the
+    /// dev panel and the pack audit can show which filters have nothing behind
+    /// them, since v2 has no fallbacks by design (docs/PACKS_DESIGN.md).</summary>
+    public record PackContentWarningEvent(int PlayerId, string PackId, string Detail) : GameEvent;
+
     public record AugmentOfferedEvent(int PlayerId, string[] OptionIds) : GameEvent;
     public record AugmentSelectedEvent(int PlayerId, string AugmentId) : GameEvent;
 

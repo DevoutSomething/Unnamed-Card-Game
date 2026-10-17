@@ -45,10 +45,44 @@ namespace Game.Core.State {
         // Card packs (see Game.Core.Packs.PackCatalog), also shop-visit-scoped.
         // OpenPack holds the cards of the pack being opened right now — empty
         // when none is — until the player keeps some/none of them.
-        // PacksBoughtThisVisit enforces once-per-visit packs (the free one).
+        // PackStock is one entry per SHOP SLOT, holding how many purchases that
+        // slot has left — so the same pack in two slots can be bought twice.
+        // Re-stocked from scratch on every shop entry.
         public List<CardInstance> OpenPack = new List<CardInstance>();
         public string OpenPackId;
-        public List<string> PacksBoughtThisVisit = new List<string>();
+        public List<PackStockEntry> PackStock = new List<PackStockEntry>();
+
+        /// <summary>Extra stock added to every limited slot when the shop is
+        /// stocked, on top of what the pack itself brings. Raised by spells,
+        /// guy abilities, augments and player tags; an unlimited slot ignores
+        /// it. This is a lasting effect, so unlike the rest of the shop-visit
+        /// state it is NOT cleared between shops.</summary>
+        public int PackStockBonus;
+
+        /// <summary>The stock entry a buy should consume: the first slot
+        /// holding this pack that still has something left. Null if the pack
+        /// isn't offered, or every slot of it is sold out.</summary>
+        public PackStockEntry FindBuyableStock(string packId)
+        {
+            foreach (var entry in PackStock)
+                if (entry.PackId == packId && entry.CanBuy) return entry;
+            return null;
+        }
+
+        /// <summary>Purchases left across every slot holding this pack, or
+        /// <see cref="PackStockEntry.Unlimited"/> if any of them is unlimited.
+        /// -2 means the pack isn't in the shop at all.</summary>
+        public int RemainingStockOf(string packId)
+        {
+            int total = -2;
+            foreach (var entry in PackStock)
+            {
+                if (entry.PackId != packId) continue;
+                if (entry.IsUnlimited) return PackStockEntry.Unlimited;
+                total = total == -2 ? entry.Remaining : total + entry.Remaining;
+            }
+            return total;
+        }
         // Which of OpenPack's cards are selected right now (SelectPackCardsCommand,
         // sent on every click) — what the shop timer submits if it runs out.
         public List<int> OpenPackSelected = new List<int>();

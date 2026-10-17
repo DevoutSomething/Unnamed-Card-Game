@@ -29,12 +29,26 @@ namespace Game.Core.Tests
 
         // ---------- setup ----------
 
+        /// Gold per rarity, because packs are MODEL-PRICED: cards worth nothing
+        /// make every pack free, and a test about charging would then pass by
+        /// charging zero.
+        private static int GoldFor(Rarity rarity) => rarity switch
+        {
+            Rarity.Common => 50,
+            Rarity.Rare => 100,
+            Rarity.Epic => 200,
+            Rarity.Mythic => 400,
+            Rarity.Legendary => 800,
+            _ => 50,
+        };
+
         private static GuyCardDefinition Guy(string id, Rarity rarity, Archetype archetype = Archetype.Mage)
         {
             var def = ScriptableObject.CreateInstance<GuyCardDefinition>();
             def.CardId = id;
             def.DisplayName = id;
             def.EnergyCost = 1;
+            def.GoldCost = GoldFor(rarity);
             def.BaseAttack = 1;
             def.BaseHealth = 1;
             def.Rarity = rarity;
@@ -44,7 +58,14 @@ namespace Game.Core.Tests
 
         /// A Mage hero; Mage commons/rares/epics plus off-class Tank cards that
         /// a pack must never roll.
-        private static GameState NewGameInShop(int seed = 42)
+        /// <param name="stockBonus">Set on both players BEFORE the shop opens,
+        /// since pack stock is dealt on shop entry.</param>
+        /// <param name="testMode">Must be set through StartGameCommand, not poked
+        /// onto the state afterwards: pack stock is dealt when the shop OPENS, and
+        /// test-only packs are skipped at that moment, so flipping TestMode later
+        /// leaves the Test Pack unstocked (and therefore sold out).</param>
+        private static GameState NewGameInShop(int seed = 42, int stockBonus = 0,
+                                               bool testMode = false)
         {
             var heroes = new HeroDatabase();
             heroes.Register(new HeroDefinition
@@ -62,7 +83,9 @@ namespace Game.Core.Tests
             CardCatalogRuntime.Configure(defs);
 
             var state = new GameState(seed);
-            CommandResolver.Resolve(state, new StartGameCommand(seed, new[] { Hero, Hero }));
+            CommandResolver.Resolve(state, new StartGameCommand(seed, new[] { Hero, Hero },
+                                                        Draft: false, TestMode: testMode));
+            foreach (var player in state.Players) player.PackStockBonus = stockBonus;
             state.RotationIndex = System.Array.IndexOf(Rotation.InterludeCycle, SlotType.Shop);
             while (state.CurrentSlotType != SlotType.Shop)
                 CommandResolver.Resolve(state, new EndPhaseCommand(state.ActivePlayerId));
@@ -87,13 +110,13 @@ namespace Game.Core.Tests
             var p0 = state.Players[0];
             int gold = p0.Gold;
 
-            var events = Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            var events = Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
 
             AssertNoRejections(events);
             Assert.AreEqual(gold, p0.Gold, "free");
             Assert.AreEqual(4, p0.OpenPack.Count, "4 cards shown");
             Assert.IsTrue(p0.OpenPack.All(c => c.DefinitionId.StartsWith("mage_")), "only your classes");
-            Assert.AreEqual(PackCatalog.Free.Id, p0.OpenPackId);
+            Assert.AreEqual(PackCatalog.Get("free").Id, p0.OpenPackId);
             Assert.AreEqual(1, events.OfType<PackOpenedEvent>().Count());
         }
 
@@ -101,11 +124,58 @@ namespace Game.Core.Tests
         public void FreePack_IsOncePerShopVisit()
         {
             var state = NewGameInShop();
-            Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
             Submit(state, new ResolvePackCommand(0, new int[0]));
 
-            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id)));
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
             Assert.AreEqual(0, state.Players[0].OpenPack.Count);
+        }
+
+        [Test]
+        public void PackStockBonus_AddsStockToEveryLimitedSlot()
+        {
+            // A pack's Stock is what one shop slot starts with; anything that
+            // raises the player's PackStockBonus (a spell, a guy, an augment,
+            // a tag) stocks every limited slot deeper without the pack itself
+            // changing. Unlimited slots ignore it.
+            var state = NewGameInShop(stockBonus: 1);
+            var p0 = state.Players[0];
+
+            Assert.AreEqual(2, p0.RemainingStockOf("free"), "1 from the pack + 1 bonus");
+            Assert.AreEqual(PackStockEntry.Unlimited, p0.RemainingStockOf("rare"),
+                "an unlimited slot ignores the bonus");
+
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
+            Submit(state, new ResolvePackCommand(0, new int[0]));
+            Assert.AreEqual(1, p0.RemainingStockOf("free"), "one taken");
+
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
+            Submit(state, new ResolvePackCommand(0, new int[0]));
+            Assert.AreEqual(0, p0.RemainingStockOf("free"), "sold out");
+
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
+        }
+
+        [Test]
+        public void StockIsPerSlot_SoTheSamePackInTwoSlotsCanBeBoughtTwice()
+        {
+            // The point of per-slot stock: a slot's supply belongs to the slot,
+            // not to the pack's identity. The v2 shop will roll lineups that
+            // can repeat a pack; this is the behaviour it relies on.
+            var state = NewGameInShop();
+            var p0 = state.Players[0];
+            p0.PackStock.Add(new PackStockEntry
+            {
+                SlotKey = "free#2", PackId = "free", Remaining = 1,
+            });
+            Assert.AreEqual(2, p0.RemainingStockOf("free"), "two slots, one each");
+
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
+            Submit(state, new ResolvePackCommand(0, new int[0]));
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
+            Submit(state, new ResolvePackCommand(0, new int[0]));
+
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
         }
 
         [Test]
@@ -113,21 +183,22 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            // Read the price rather than hardcoding it, so retuning the economy
-            // doesn't break this test — it's about charging and repeatability.
-            int price = PackCatalog.Rare.GoldCost;
+            // The price the RESOLVER will charge: packs are model-priced per
+            // hero, so the global PackDefinition.GoldCost is a different number.
+            int price = PackCatalog.Get("rare").PriceFor(state, p0);
+            Assert.Greater(price, 0, "a model-priced pack needs cards worth something");
             int change = price / 2;
             p0.Gold = price * 2 + change;      // enough for two, not three
 
-            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("rare").Id)));
             Assert.AreEqual(price + change, p0.Gold);
             Submit(state, new ResolvePackCommand(0, new int[0]));
 
-            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("rare").Id)));
             Assert.AreEqual(change, p0.Gold);
             Submit(state, new ResolvePackCommand(0, new int[0]));
 
-            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Get("rare").Id)));
             Assert.AreEqual(change, p0.Gold, "a rejected buy never charges");
         }
 
@@ -136,9 +207,9 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             state.Players[0].Gold = 500;
-            Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
 
-            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Get("rare").Id)));
             Assert.AreEqual(500, state.Players[0].Gold);
             AssertRejected(Submit(state, new EndShopCommand(0)));
         }
@@ -148,7 +219,7 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
             int deckBefore = p0.Deck.Count;
             var keep = new[] { p0.OpenPack[0].InstanceId, p0.OpenPack[2].InstanceId };
 
@@ -166,7 +237,7 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
             int deckBefore = p0.Deck.Count;
 
             AssertNoRejections(Submit(state, new ResolvePackCommand(0, new int[0])));
@@ -179,7 +250,7 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
             int deckBefore = p0.Deck.Count;
 
             AssertRejected(Submit(state, new ResolvePackCommand(0, new[] { 999999 })));
@@ -188,26 +259,39 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void RarePack_LegendaryRollsFallBackToEpic_WhenTheClassHasNone()
+        public void RarePack_UnreachableLegendaryWeight_IsDroppedAndReported()
         {
-            // No Mage legendaries exist, so the 5% legendary slice must land on
-            // Epic rather than produce nothing. Over many packs: never a non-class
-            // card, always 4 cards, and Epics do show up.
+            // No Mage legendaries exist. Packs v2 has no fallback chains, so the
+            // 5% legendary slice is simply never rolled: the weight is dropped
+            // and the rest renormalized, which keeps the pack full without
+            // inventing a substitute. The content gap is reported instead of
+            // being papered over — see PackRoller.
             var state = NewGameInShop();
             var p0 = state.Players[0];
             var seen = new List<string>();
+            var warnings = new List<PackContentWarningEvent>();
             for (int i = 0; i < 60; i++)
             {
-                p0.Gold = PackCatalog.Rare.GoldCost;   // exactly enough, whatever it costs
-                AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Rare.Id)));
-                Assert.AreEqual(4, p0.OpenPack.Count);
+                // The per-hero price, which is what the resolver charges;
+                // the global GoldCost ignores hero_pool and differs.
+                p0.Gold = PackCatalog.Get("rare").PriceFor(state, p0);
+                var events = Submit(state, new BuyPackCommand(0, PackCatalog.Get("rare").Id));
+                AssertNoRejections(events);
+                var thisPack = events.OfType<PackContentWarningEvent>().ToList();
+                Assert.AreEqual(1, thisPack.Count,
+                    "four identical slots hit one gap - it must be reported ONCE, not per slot");
+                warnings.AddRange(thisPack);
+                Assert.AreEqual(4, p0.OpenPack.Count, "always a full pack");
                 seen.AddRange(p0.OpenPack.Select(c => c.DefinitionId));
                 Submit(state, new ResolvePackCommand(0, new int[0]));
             }
-            Assert.IsTrue(seen.All(id => id.StartsWith("mage_")));
+            Assert.IsTrue(seen.All(id => id.StartsWith("mage_")), "never an off-class card");
+            Assert.IsFalse(seen.Any(id => id.Contains("legendary")), "no legendary can be produced");
             Assert.IsTrue(seen.Any(id => id.StartsWith("mage_epic_")));
             Assert.Greater(seen.Count(id => id.StartsWith("mage_rare_")), seen.Count(id => id.StartsWith("mage_common_")),
                            "a Rare pack is mostly Rares");
+            Assert.IsNotEmpty(warnings, "the unreachable Legendary weight is reported");
+            Assert.IsTrue(warnings.All(w => w.Detail.Contains("Legendary")));
         }
 
         /// The five placeholder test cards, one per rarity — tagged like the real ones.
@@ -230,23 +314,22 @@ namespace Game.Core.Tests
             AddTestCards();
             Assert.IsFalse(state.TestMode, "a match started without TestMode (e.g. online)");
 
-            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Test.Id)));
+            AssertRejected(Submit(state, new BuyPackCommand(0, PackCatalog.Get("test").Id)));
             Assert.AreEqual(0, state.Players[0].OpenPack.Count);
         }
 
         [Test]
         public void TestPack_InTestMode_IsFreeUnlimited_AndAlwaysOneRareEpicMythicLegendary()
         {
-            var state = NewGameInShop();
+            var state = NewGameInShop(testMode: true);
             AddTestCards();
-            state.TestMode = true;
             var p0 = state.Players[0];
             int gold = p0.Gold;
 
             var orders = new HashSet<string>();
             for (int i = 0; i < 20; i++)
             {
-                AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Test.Id)));
+                AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("test").Id)));
                 var ids = p0.OpenPack.Select(c => c.DefinitionId).ToList();
                 CollectionAssert.AreEquivalent(new[] { "test_rare", "test_epic", "test_mythic", "test_legendary" }, ids,
                     "exactly one of each — never a Common");
@@ -273,7 +356,7 @@ namespace Game.Core.Tests
         {
             var state = NewGameInShop();
             var p0 = state.Players[0];
-            Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id));
+            Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id));
             var picked = new[] { p0.OpenPack[1].InstanceId, p0.OpenPack[3].InstanceId };
             AssertNoRejections(Submit(state, new SelectPackCardsCommand(0, picked)));
             // Deck + hand: closing the shop starts P0's next turn, whose draw
@@ -292,7 +375,7 @@ namespace Game.Core.Tests
                 if (state.CurrentSlotType != SlotType.Action) Assert.Fail($"stuck on {state.CurrentSlotType}");
                 Submit(state, new EndPhaseCommand(state.ActivePlayerId));
             }
-            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Free.Id)));
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
         }
 
         /// No card assets needed: a hand-made open pack on the vanilla test decks.
@@ -311,7 +394,7 @@ namespace Game.Core.Tests
                                              CurrentAttack = 1, CurrentHealth = 1, MaxHealth = 1 };
                 p0.OpenPack.Add(pack[i]);
             }
-            p0.OpenPackId = PackCatalog.Free.Id;
+            p0.OpenPackId = PackCatalog.Get("free").Id;
             return state;
         }
 
