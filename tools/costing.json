@@ -51,7 +51,7 @@
     "totalFree": 5
   },
   "bountyPercent": {
-    "_comment": "Kill reward = budget * this / 100, snapped to 5. The percentage FALLS as rarity rises so a dead Legendary doesn't fund the comeback that beats you - but budget is x3, so the payout still climbs. Only paid on COMBAT kills (CombatResolver.AwardDeathRewards skips spell kills and lane hazards).",
+    "_comment": "Kill reward = the card's COST * this / 100, snapped to 5. COST, not budget, for the same reason the shop price is: budget is what a card's rarity ALLOWS, so paying from it rewards the killer for the label rather than for what they actually killed - an undertuned Legendary would hand over a Legendary-sized bounty while being cheap to buy. Three guys were literally worth more dead than their shop price before this changed (Spiteful Brute: 35 to buy, 70 to kill). Every percentage here is <= 50, so a bounty can never exceed the price again. The percentage still FALLS as rarity rises, so the premium a Legendary spends on being a Legendary doesn't come back as a comeback fund for whoever beat it. Only paid on COMBAT kills (CombatResolver.AwardDeathRewards skips spell kills and lane hazards).",
     "Common": 50,
     "Rare": 40,
     "Epic": 35,

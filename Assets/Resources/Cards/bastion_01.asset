@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: thorns
     X: 1
-  KillRewardGold: 25
+  KillRewardGold: 20

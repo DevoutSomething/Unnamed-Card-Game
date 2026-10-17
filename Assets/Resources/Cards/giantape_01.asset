@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: overkill
     X: 1
-  KillRewardGold: 75
+  KillRewardGold: 80

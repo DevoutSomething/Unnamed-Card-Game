@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: doubletap
     X: 1
-  KillRewardGold: 20
+  KillRewardGold: 25

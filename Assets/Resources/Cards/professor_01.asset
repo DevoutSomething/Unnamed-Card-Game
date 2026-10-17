@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: draw
     X: 2
-  KillRewardGold: 25
+  KillRewardGold: 30

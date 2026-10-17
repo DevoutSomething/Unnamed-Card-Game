@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: goldsteal
     X: 15
-  KillRewardGold: 25
+  KillRewardGold: 55

@@ -254,9 +254,17 @@ content change — no `Version` bump).
 **Rarity is steep on purpose** — `1.0 / 1.5 / 2.0 / 2.5 / 3.0`. Legendaries are hard to get
 and should feel it; the intent is they spend the premium on *effects*, not a huge body.
 
-**Kill bounty** is a percentage of budget per rarity (`50/40/35/30/30`). The percentage falls
-as rarity rises so a dead Legendary doesn't fund the comeback that beats you, but budget is
-x3, so the payout still climbs. Only paid on **combat** kills.
+**Kill bounty** is a percentage of a card's **COST** per rarity (`50/40/35/30/30`), written by
+`cost_check.py --apply-bounty` (dry run unless `--write`; guys only, tokens skipped). Cost, not
+budget, for the same reason the shop price is — budget is what a card's rarity *allows*, so paying
+from it rewards the killer for the label rather than for what they actually killed. It was
+budget-based until 2026-10-16, which made three guys **worth more dead than their shop price**
+(Spiteful Brute: 35 to buy, 70 to kill). Every percentage is ≤ 50, so that is now impossible.
+The percentage still falls as rarity rises, so a Legendary's premium doesn't come back as a
+comeback fund for whoever beat it — but the payout now climbs with what the card actually spends
+rather than with its label, so a weak Legendary pays out like the weak card it is. Only paid on
+**combat** kills. `killRewardGold` **is** hashed into `NetProtocol.Fingerprint`, so changing it
+needs Import All on **both** machines.
 
 **These numbers are NOT fitted to the authored cards.** They anchor on a 2-energy Common guy
 = 50 gold and otherwise follow design intent. Currently **17 of 44 non-token cards sit within
@@ -275,6 +283,7 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
     cost_check.py --type spell               # spells only
     cost_check.py --explain giantape_01      # line-by-line math
     cost_check.py --apply-gold               # preview shop prices; --write to apply
+    cost_check.py --apply-bounty             # preview kill bounties; --write to apply
 
 ### Recipes
 - **New card**: write JSON → `cards.py validate` + `cost_check.py` → art script → Import All.

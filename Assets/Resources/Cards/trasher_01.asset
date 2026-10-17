@@ -44,4 +44,4 @@ MonoBehaviour:
     X: 1
   - Id: bulk
     X: 1
-  KillRewardGold: 50
+  KillRewardGold: 30

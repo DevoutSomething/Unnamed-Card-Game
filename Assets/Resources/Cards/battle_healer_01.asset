@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: lifesteal
     X: 1
-  KillRewardGold: 10
+  KillRewardGold: 20

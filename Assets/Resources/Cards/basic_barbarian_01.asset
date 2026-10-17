@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: bloodprice
     X: 1
-  KillRewardGold: 5
+  KillRewardGold: 10

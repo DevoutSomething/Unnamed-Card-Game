@@ -41,4 +41,4 @@ MonoBehaviour:
   Abilities:
   - Id: rubble
     X: 1
-  KillRewardGold: 30
+  KillRewardGold: 25

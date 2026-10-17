@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: goldgen
     X: 10
-  KillRewardGold: 30
+  KillRewardGold: 25

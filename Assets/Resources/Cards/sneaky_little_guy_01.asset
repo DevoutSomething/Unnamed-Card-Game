@@ -43,4 +43,4 @@ MonoBehaviour:
     X: 1
   - Id: rob
     X: 10
-  KillRewardGold: 20
+  KillRewardGold: 25

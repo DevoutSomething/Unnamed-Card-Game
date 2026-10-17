@@ -37,6 +37,7 @@ USAGE
     python tools/cost_check.py --over --threshold 40    40%+ overcosted
     python tools/cost_check.py --explain giantape_01    line-by-line math
     python tools/cost_check.py --apply-gold            preview shop prices
+    python tools/cost_check.py --apply-bounty          preview kill bounties
     python tools/cost_check.py --apply-gold --write    ...and write them
 
 SHOP PRICE = a card's COST, not its budget. Budget is what the card's energy and
@@ -197,8 +198,22 @@ def evaluate(card, cfg, abilities, fields):
 
 
 def suggested_bounty(cfg, r):
+    """Kill reward = a percentage of the card's COST — what it actually spends.
+
+    Cost, not budget, for the same reason the shop price is: budget is what a
+    card's energy and rarity ALLOW, so paying out from it rewards the killer for
+    the card's label rather than for what they actually killed. An undertuned
+    Legendary would hand over a Legendary-sized bounty while being cheap to buy —
+    at one point three guys here were worth more dead than they cost in the shop
+    (Spiteful Brute: 35 to buy, 70 to kill). Paying from cost makes that
+    impossible, since every rarity's percentage is at or below 50%.
+
+    The percentage still falls as rarity rises, so the premium a Legendary spends
+    on being a Legendary doesn't come back as a comeback fund for the player who
+    beat it.
+    """
     pct = cfg["bountyPercent"].get(r.rarity, 50)
-    return snap5(r.budget * pct / 100.0)
+    return snap5(r.cost * pct / 100.0)
 
 
 # ------------------------------------------------------------------- output
@@ -232,22 +247,19 @@ def print_explain(r, cfg, threshold):
 
 
 # ------------------------------------------------------------- apply prices
-# Matches just the goldCost line, so a rewrite touches ONE line and leaves the
-# file's formatting and line endings exactly as they were.
+# Matches just the one line, so a rewrite touches ONE line and leaves the file's
+# formatting and line endings exactly as they were.
 GOLD_RE = re.compile(r'("goldCost"\s*:\s*)(-?\d+)')
+BOUNTY_RE = re.compile(r'("killRewardGold"\s*:\s*)(-?\d+)')
 
 
-def apply_gold(results, write):
-    """Write each card's computed COST into its goldCost - the shop sticker price.
+def apply_field(results, write, pattern, value_of, field, note):
+    """Write one computed number into one JSON field, across the shown cards.
 
-    COST, not budget, deliberately. Budget is what a card's energy and rarity
-    ALLOW it to spend, so pricing from it would charge the same for a 3/3 and a
-    1/1 in the same slot. Cost is what the card actually spends, so a card that
-    is over-tuned on purpose is simply expensive and the shop price tells the
-    truth about its power. Budget keeps its own job: the line cost-check
-    measures drift against.
-
-    Honours whatever filters are active, so you can reprice one rarity at a time.
+    Shared by --apply-gold and --apply-bounty: both rewrite a single line per
+    card and honour whatever filters are active, so you can reprice one rarity at
+    a time. Tokens are excluded unless --include-tokens, which keeps Clutter and
+    the test cards at the 0 they are deliberately set to.
     """
     paths = {c["cardId"]: path
              for path, c in load_cards(include_tokens=True, with_paths=True)}
@@ -260,28 +272,28 @@ def apply_gold(results, write):
         # newline="" so CRLF round-trips untouched.
         with open(path, "r", encoding="utf-8", newline="") as f:
             text = f.read()
-        m = GOLD_RE.search(text)
+        m = pattern.search(text)
         if m is None:
             missing.append(r.card_id)
             continue
-        old = int(m.group(2))
-        if old != r.cost:
-            pending.append((r, path, text, m, old))
+        old, new = int(m.group(2)), value_of(r)
+        if old != new:
+            pending.append((r, path, text, m, old, new))
 
     if missing:
-        print(f"no goldCost field in: {', '.join(missing)} - skipped\n")
+        print(f"no {field} field in: {', '.join(missing)} - skipped\n")
 
     if not pending:
-        print("Every card's goldCost already equals its cost. Nothing to do.")
+        print(f"Every card's {field} already matches. Nothing to do.")
         return
 
     print(f"\n{'card':<24}{'rarity':<11}{'old':>6}{'new':>6}{'change':>8}")
     print("-" * 55)
-    for r, _, _, _, old in sorted(pending, key=lambda t: -(t[0].cost - t[4])):
-        print(f"{r.card_id:<24}{r.rarity:<11}{old:>6}{r.cost:>6}{r.cost - old:>+8}")
+    for r, _, _, _, old, new in sorted(pending, key=lambda t: -(t[5] - t[4])):
+        print(f"{r.card_id:<24}{r.rarity:<11}{old:>6}{new:>6}{new - old:>+8}")
 
-    total_old = sum(old for _, _, _, _, old in pending)
-    total_new = sum(r.cost for r, _, _, _, _ in pending)
+    total_old = sum(old for *_, old, _ in pending)
+    total_new = sum(new for *_, new in pending)
     print(f"\n{len(pending)} card(s) would change "
           f"({total_old} -> {total_new} gold across them).")
 
@@ -289,13 +301,43 @@ def apply_gold(results, write):
         print("DRY RUN - nothing written. Re-run with --write to apply.")
         return
 
-    for r, path, text, m, _ in pending:
-        new_text = text[:m.start(2)] + str(r.cost) + text[m.end(2):]
+    for r, path, text, m, _, new in pending:
+        new_text = text[:m.start(2)] + str(new) + text[m.end(2):]
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(new_text)
     print(f"WROTE {len(pending)} card file(s).")
-    print("goldCost is baked into the card assets and hashed into NetProtocol, so "
-          "run Cards > Pipeline > Import All in Unity before playing.")
+    print(note)
+
+
+def apply_bounty(results, cfg, write):
+    """Set each guy's killRewardGold to a percentage of its COST.
+
+    Spells have no killRewardGold (they never sit on the board to be killed), so
+    they are skipped rather than reported as missing the field.
+    """
+    guys = [r for r in results if r.type == "guy"]
+    apply_field(
+        guys, write, BOUNTY_RE, lambda r: suggested_bounty(cfg, r), "killRewardGold",
+        "killRewardGold is baked into the card assets and hashed into "
+        "NetProtocol.Fingerprint, so run Cards > Pipeline > Import All in Unity "
+        "before playing - and BOTH players need to, or the handshake will reject "
+        "the mismatch.")
+
+
+def apply_gold(results, write):
+    """Write each card's computed COST into its goldCost - the shop sticker price.
+
+    COST, not budget, deliberately. Budget is what a card's energy and rarity
+    ALLOW it to spend, so pricing from it would charge the same for a 3/3 and a
+    1/1 in the same slot. Cost is what the card actually spends, so a card that
+    is over-tuned on purpose is simply expensive and the shop price tells the
+    truth about its power. Budget keeps its own job: the line cost-check
+    measures drift against.
+    """
+    apply_field(
+        results, write, GOLD_RE, lambda r: r.cost, "goldCost",
+        "goldCost is baked into the card assets and hashed into NetProtocol, so "
+        "run Cards > Pipeline > Import All in Unity before playing.")
 
 
 # --------------------------------------------------------------------- main
@@ -320,8 +362,11 @@ def main():
     p.add_argument("--apply-gold", action="store_true",
                    help="set each card's goldCost (shop price) to its computed cost; "
                         "dry run unless --write")
+    p.add_argument("--apply-bounty", action="store_true",
+                   help="set each guy's killRewardGold to its rarity's share of its cost; "
+                        "dry run unless --write")
     p.add_argument("--write", action="store_true",
-                   help="actually write the files for --apply-gold")
+                   help="actually write the files for --apply-gold / --apply-bounty")
     args = p.parse_args()
 
     results = [evaluate(c, cfg, abilities, fields)
@@ -345,6 +390,10 @@ def main():
 
     if args.apply_gold:
         apply_gold(results, args.write)
+        return
+
+    if args.apply_bounty:
+        apply_bounty(results, cfg, args.write)
         return
 
     if args.explain is not None:

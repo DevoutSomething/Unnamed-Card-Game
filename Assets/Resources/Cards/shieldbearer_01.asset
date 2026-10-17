@@ -38,4 +38,4 @@ MonoBehaviour:
   BaseAttack: 3
   BaseHealth: 3
   Abilities: []
-  KillRewardGold: 20
+  KillRewardGold: 25

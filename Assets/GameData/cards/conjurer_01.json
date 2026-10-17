@@ -15,7 +15,7 @@
   "baseAttack": 1,
   "baseHealth": 1,
   "abilities": [],
-  "killRewardGold": 20,
+  "killRewardGold": 10,
   "conjure": {
     "count": 1,
     "kind": "Guy",

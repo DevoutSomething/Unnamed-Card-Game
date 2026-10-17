@@ -40,4 +40,4 @@ MonoBehaviour:
   Abilities:
   - Id: spite
     X: 1
-  KillRewardGold: 40
+  KillRewardGold: 10
