@@ -51,19 +51,19 @@ namespace Game.Core.Packs
                 Slots = {
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
-                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 10 }, { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Legendary, 5 } },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
                     },
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
-                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 10 }, { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Legendary, 5 } },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
                     },
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
-                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 10 }, { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Legendary, 5 } },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
                     },
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
-                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 10 }, { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Legendary, 5 } },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
                     },
                 },
             };
