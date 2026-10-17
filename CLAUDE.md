@@ -84,7 +84,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
   hero archetypes + augment rarity/abilities. Needed because the guest renders
   cards/tooltips from **its own local assets** while the host plays by its own. **Bump
-  `NetProtocol.Version`** (now **13**) when adding a command/event/message/state field an
+  `NetProtocol.Version`** (now **14**) when adding a command/event/message/state field an
   older build couldn't follow; content changes are hashed automatically (so both players
   must have run Import All on the same data).
 - Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
@@ -327,9 +327,16 @@ assuming a pack field does anything.**
   reachability on the slot's *whole* matching pool, never on what duplicate
   prevention has left — otherwise spending a pack's only Epic reads as a content gap.
 - **Stock is per SHOP SLOT**, not per pack: `Player.PackStock` holds one
-  `PackStockEntry` per slot, re-dealt on shop entry, so the same pack in two slots is
-  two supplies. A pack declares what it brings (`stock`, default 1, `None` =
-  unlimited); `Player.PackStockBonus` deepens every limited slot.
+  `PackStockEntry` per slot, re-rolled on shop entry and cleared on leaving, so the
+  same pack in two slots is two supplies. A pack declares what it brings (`stock`,
+  now 1 for everything but the Test Pack); a slot may override it
+  (`ShopSlot.StockOverride`); `Player.PackStockBonus` deepens every limited slot.
+- **`ShopRoller`** (Core/Server) rolls the lineup — the pack-level twin of `PackRoller`,
+  same no-fallback rules. **`ShopSlotEffects`** is the ONE place anything changes a
+  lineup afterwards: `AddStock` / `MakeFree` / `Reroll` / `BumpTier`, each driven by an
+  `Amount` ("all", "2 at random", "exactly 1"). A **locked** slot is skipped by all of
+  them, which is what protects the free slot. Nothing in the game grants these yet
+  (phase 4) — **F1 ▸ SHOP SLOTS** drives them by hand.
 - **Packs are model-priced** (`PackPricing`):
   `price = SUM(slotEV x realization(keep) x slot.Mult) x Markup`, snapped to 25.
   `slotEV` is the average `goldCost` of the cards that slot can actually roll — so
@@ -343,6 +350,16 @@ assuming a pack field does anything.**
   the model reporting a card-costing gap, not a pricing bug; fix it in `cost_check.py`.
 - **F1 ▸ Simulate a pack** (`PackSimulator`, dev only) opens one 1000x on a scratch
   state and reports the real rarity spread, price vs worth, and every dead filter.
+- **A shop tile** is the pack art, its price strip, and a row of two little chips
+  underneath for the things that belong to the SLOT rather than the pack in it:
+  `REROLL n` (n = the player's whole charge pool, greyed at 0 rather than hidden, so
+  it says WHY it can't be clicked) and the stock (`3 LEFT` / `1 LEFT` / `0 LEFT` /
+  `NO LIMIT`). A locked slot shows only the stock chip.
+- **Hovering a shop tile** lifts it off the shelf with a shadow and a glow, and fills
+  the details card below: description, the authored odds per rarity, where it draws
+  from, that slot's stock, and tags. The odds are the AUTHORED ones, deliberately — a
+  weight no card can satisfy still shows, because the shop is not where you learn about
+  a content gap; the simulator is.
 - **The shop lineup is state.** `ShopView` renders `Player.PackStock`; it must never
   decide for itself which packs exist, or the view's filter and the resolver's drift
   and a tile becomes permanently unbuyable.
@@ -389,23 +406,21 @@ assuming a pack field does anything.**
   green KEEP panels with one numbered slot per pick (kept = decided offers minus
   `DraftCut`), big ✕ CUT / KEEP ✓ buttons, swipe left/right (`DraftSwipe`), ← / A and
   → / D keys. Same Keep/CutDraftCard commands as ever. Augments: 4 total in `augments.json`.
-- Shop: card offers + **packs** (Free: 650/300/40/8/2 **per-mille**
-  Common/Rare/Epic/Mythic/Legendary = 65/30/4/0.8/0.2%, once per visit; Rare: 10/75/10/0/5
-  for **235** gold; Test: one Rare/Epic/Mythic/Legendary, local only; Legendary:
-  0/25/50/18/7 for **305** gold, repeatable). Weights are relative to their own pack's
-  total, so a pack needing sub-1% odds can use a per-mille scale, as Free does.
-  **Pack price = EV × `keepRate`** (`packPricing` in `tools/costing.json`), where
-  `EV = cardCount × Σ (weight share × budget at referenceEnergy for that rarity)`.
-  `keepRate` 0.75 assumes you keep 3 of 4 cards; `referenceEnergy` 2 is the model's anchor.
-  **The EV is built from the model alone** — budget curve × rarity × pack weights — and
-  deliberately ignores which cards actually exist. Pricing off the current pool's average
-  budgets would bake in the very numbers the set still needs rebalanced, and would have to be
-  redone after every balance pass. It also sidesteps two distortions that are content gaps
-  rather than pricing facts: `PickPackCard` fills an unavailable rolled rarity by stepping
-  **DOWN** first (4 of 6 heroes have no in-class Legendary today), and the two existing
-  Mythics are undertuned enough that a pool-derived EV would price the Legendary pack
-  *below* the Rare pack. Pack cards roll from the hero's classes (+ neutral cards), falling back to lower rarities. The pack column sizes its tiles to fit.
-  Must Add/Skip before Done Shopping. Shop timer **60 s** (`CommandResolver.ShopTimeLimitSeconds`, public);
+- **Shop (v2): packs only, no individual card offers.** The lineup is authored
+  (`set_shop(...)` in `tools/packs/catalog.py`) and **rolled per player on shop entry**
+  into `Player.PackStock` — 6 slots today plus a test-only 7th, slot 0 the guaranteed free
+  pack. A slot names a pack or holds a filtered pool; a pool picks by `shop_weight`
+  (0 = never), unreachable tier weights are dropped and reported, and a slot that matches
+  nothing is **left out** rather than substituted. Pack weights (Free 650/300/40/8/2
+  per-mille = 65/30/4/0.8/0.2%; Rare 10/75/10/0/5; Legendary 0/25/50/18/7; Test one each of
+  Rare/Epic/Mythic/Legendary, local only) are relative to their own pack's total, so a pack
+  needing sub-1% odds can use a per-mille scale. **Prices are model-computed per hero**
+  (`PackPricing`, see Card packs below); the dead `packPricing` block that used to sit in
+  `tools/costing.json` is gone. Buying names the SLOT (`BuyPackCommand.SlotIndex`), so the same
+  pack in a free slot and a paid one is unambiguous and a stale click is refused rather than
+  redirected. Rerolls are charges (`Player.ShopRerolls`, `RerollShopSlotCommand`), refused
+  without spending one when the slot has no alternative. Deck thinning ("Edit Draw Pile")
+  stays. Must Add/Skip before Done Shopping. Shop timer **60 s** (`CommandResolver.ShopTimeLimitSeconds`, public);
   last 15 s: red pulsing timer + one-off banner, translucent 3-2-1 pop (`ShopView`).
   A pack still open at the timeout is **submitted**: the cards selected so far are
   added (`Player.OpenPackSelected`, synced on every click via `SelectPackCardsCommand`
@@ -457,7 +472,7 @@ assuming a pack field does anything.**
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **13** — see Networking.)
+  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **14** — see Networking.)
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).

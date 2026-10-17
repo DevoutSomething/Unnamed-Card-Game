@@ -4,7 +4,7 @@ Self-test for the pack authoring layer.   python tools/packs/selftest.py
 Checks the parts of the model that are easy to get subtly wrong — copy vs
 derive, slot repetition, what the validator catches, and that generation is
 deterministic — plus that the four ported packs still carry exactly the numbers
-the pre-v2 catalog had.
+the pre-v2 catalog had, and that the shop lineup survives a GUI save.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import gen_packs  # noqa: E402
-from packs import catalog, model  # noqa: E402
+from packs import catalog, model, writer  # noqa: E402
 
 FAILURES: list[str] = []
 
@@ -159,14 +159,16 @@ def test_shop_slots_hold_pools() -> None:
 
 
 def test_set_shop_flattens() -> None:
-    lineup = model.set_shop(
-        model.ShopSlot(pack="free", free=True, locked=True),
-        model.ShopSlot(tier_at_most=model.STANDARD) * 3,
-        model.ShopSlot(tier_at_least=model.FEATURE),
-    )
-    check("set_shop flattens repeated slots", len(lineup) == 5, f"got {len(lineup)}")
-    check("the first slot is the free one", lineup[0].free and lineup[0].pack == "free")
-    model.set_shop()   # leave the real lineup empty; nothing consumes it yet
+    # In a scratch registry: set_shop replaces the REAL lineup, and the game
+    # reads that now.
+    with model.scratch_registry():
+        lineup = model.set_shop(
+            model.ShopSlot(pack="free", free=True, locked=True),
+            model.ShopSlot(tier_at_most=model.STANDARD) * 3,
+            model.ShopSlot(tier_at_least=model.FEATURE),
+        )
+        check("set_shop flattens repeated slots", len(lineup) == 5, f"got {len(lineup)}")
+        check("the first slot is the free one", lineup[0].free and lineup[0].pack == "free")
 
 
 def test_packs_can_carry_tags() -> None:
@@ -221,16 +223,94 @@ def test_valid_catalog_has_no_problems() -> None:
 
 def test_generation_is_deterministic() -> None:
     packs = [p.resolved() for p in model.ALL_PACKS]
+    shop = list(model.SHOP)
     check("generating twice gives identical C#",
-          gen_packs.generate(packs) == gen_packs.generate(packs))
+          gen_packs.generate(packs, shop) == gen_packs.generate(packs, shop))
 
 
 def test_generated_file_is_current() -> None:
     packs = [p.resolved() for p in model.ALL_PACKS]
     on_disk = gen_packs.OUT_PATH.read_text(encoding="utf-8")
     check("PackCatalog.Generated.cs matches catalog.py",
-          on_disk == gen_packs.generate(packs),
+          on_disk == gen_packs.generate(packs, list(model.SHOP)),
           "run: python tools/gen_packs.py")
+
+
+# ---------------------------------------------------------------------------
+# the shop lineup
+# ---------------------------------------------------------------------------
+
+def test_the_authored_shop_is_sane() -> None:
+    shop = list(model.SHOP)
+    check("set_shop() was called", bool(shop), "the game would have no shop")
+    check("the first slot is the guaranteed freebie",
+          shop[0].pack == "free" and shop[0].free and shop[0].locked)
+    check("the freebie cannot be rerolled away", not shop[0].rerollable)
+
+    named = [s.pack for s in shop if s.pack]
+    for pack_id in named:
+        check(f"slot naming '{pack_id}' names a real pack", pack_id in model.BY_ID)
+    for pack_id in named:
+        check(f"'{pack_id}' is pinned, so it has shop_weight 0",
+              model.BY_ID[pack_id].shop_weight == 0,
+              "a pinned pack that can also roll into a pool slot would double up")
+
+    pool_slots = [s for s in shop if not s.pack]
+    check("there are pool slots to roll", bool(pool_slots))
+    errors, warnings = gen_packs.validate_shop(shop, [p.resolved() for p in model.ALL_PACKS])
+    check("the real shop validates clean", not errors, "; ".join(errors))
+    check("and every slot can be filled today", not warnings, "; ".join(warnings))
+
+
+def test_the_shop_validator_catches_mistakes() -> None:
+    packs = [p.resolved() for p in model.ALL_PACKS]
+    cases = {
+        "an empty shop": [],
+        "a slot naming a pack that does not exist": [model.ShopSlot(pack="ghost")],
+        "a named slot that also sets a pool": [
+            model.ShopSlot(pack="free", tier_at_least=model.PREMIUM)],
+        "stock below one": [model.ShopSlot(stock=0)],
+        "a tier that is not a tier": [model.ShopSlot(tier_at_least="Shiny")],
+        "a pool naming an unknown pack": [model.ShopSlot(pack_ids=["ghost"])],
+        "all-zero tier weights": [
+            model.ShopSlot(weights_by_tier={model.STANDARD: 0})],
+        "an impossible price range": [model.ShopSlot(price_min=500, price_max=100)],
+    }
+    for name, slots in cases.items():
+        errors, _ = gen_packs.validate_shop(slots, packs)
+        check(f"validator catches {name}", bool(errors), "no problem reported")
+
+    # A slot nothing can fill is a warning, not an error: it is a reasonable
+    # thing to write the day before authoring the pack that fills it.
+    errors, warnings = gen_packs.validate_shop(
+        [model.ShopSlot(tier_at_least=model.APEX)], packs)
+    check("an unfillable slot warns rather than failing", not errors and bool(warnings))
+
+
+def test_the_shop_survives_a_gui_save() -> None:
+    """Pack Studio rewrites catalog.py wholesale. If the writer could not
+    reproduce set_shop, a save would quietly leave the game with no shop."""
+    ok, why = writer.round_trips(model.ALL_PACKS)
+    check("the catalog round-trips, shop and all", ok, why)
+
+    source = writer.catalog_source(model.ALL_PACKS)
+    check("the emitted catalog contains the shop", "set_shop(" in source)
+
+    # Captured BEFORE the scratch registry: SHOP is one shared list, so inside
+    # it `catalog.SHOP` is the scratch lineup and would compare to itself.
+    before = list(model.SHOP)
+    namespace = {}
+    with model.scratch_registry():
+        exec(compile(source, "<catalog>", "exec"),
+             {"__name__": "packs.catalog", "__package__": "packs"}, namespace)
+        reread = list(model.SHOP)
+    same = len(reread) == len(before) and all(
+        a.pack == b.pack and a.free == b.free and a.locked == b.locked
+        and a.rerollable == b.rerollable and a.stock == b.stock
+        and a.weights_by_tier == b.weights_by_tier and a.pool == b.pool
+        for a, b in zip(reread, before))
+    check("every slot comes back identical", same,
+          f"{len(reread)} slots back from {len(before)}")
 
 
 # ---------------------------------------------------------------------------
@@ -240,14 +320,16 @@ def test_generated_file_is_current() -> None:
 def test_ported_packs_match_the_old_numbers() -> None:
     """The four packs that existed before v2. Weights and slot counts are still
     the old ones; the PRICES are deliberately gone - rare and legendary are now
-    model-priced per hero, so price=None is the thing to assert."""
+    model-priced per hero, so price=None is the thing to assert. Their stock is
+    the universal 1: one slot, one purchase, and the shop may roll a pack into
+    more than one slot."""
     expected = {
         "free": dict(price=0, stock=1, slots=4,
                      weights={"Common": 650, "Rare": 300, "Epic": 40,
                               "Mythic": 8, "Legendary": 2}),
-        "rare": dict(price=None, stock=None, slots=4,
+        "rare": dict(price=None, stock=1, slots=4,
                      weights={"Common": 10, "Rare": 75, "Epic": 10, "Legendary": 5}),
-        "legendary": dict(price=None, stock=None, slots=4,
+        "legendary": dict(price=None, stock=1, slots=4,
                           weights={"Rare": 25, "Epic": 50, "Mythic": 18, "Legendary": 7}),
     }
     for pack_id, want in expected.items():

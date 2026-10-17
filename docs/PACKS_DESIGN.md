@@ -150,11 +150,17 @@ Tag("hero_berserker") .Unlocks("rage_cache")
 Hero-locking a pack is just `requires_tag="hero_berserker"`. A pack never cares where a
 tag came from.
 
-## Shop v2
+## Shop v2  *(built — phase 5)*
 
 **Individual card offers are removed. The shop sells packs only.**
+`BuyCardCommand`, `CardBoughtEvent`, `CardZone.Shop` and `Player.ShopOffers` are
+gone with them; `CardPoolRoller` keeps serving the draft and every hero-pool
+pack slot, unchanged. Deck thinning ("Edit Draw Pile") stays.
 
-- **6 shop slots** (const), **slot 1 is a guaranteed free pack** (const).
+- **The lineup is authored**, not a constant: `set_shop(...)` in
+  `tools/packs/catalog.py`, emitted into `PackCatalogGenerated.ShopSlots`.
+  Today that is 6 slots plus a test-only 7th. Adding one is a line.
+- **Slot 0 is the guaranteed free pack**, pinned and locked.
 - A shop slot is itself a filtered slot over the *pack* catalog — same machinery as a card
   slot — defaulting to a weighted roll by `ShopWeight`, filterable by tier / tag / hero /
   condition. So "upgrade a shop slot to Premium or higher", "show only tribe packs", and
@@ -167,12 +173,22 @@ tag came from.
   Spells, guy abilities, augments and tags raise `Player.PackStockBonus`, which deepens
   every limited slot without editing any pack. Plus `once_per_match` for packs that must
   never reappear.
-- **Shop rerolls** — reroll the lineup, with an all-packs / specific-packs toggle.
-- **Slot rerolls** — reroll one card inside an open pack; grantable by spells, guy
-  abilities, augments and match events.
+- **Buying names the SLOT** (`BuyPackCommand.SlotIndex`), not just the pack: the
+  same pack can sit in a free slot and a paid one, so a pack id alone doesn't say
+  what to charge or whose stock to spend. A click whose slot now holds something
+  else is refused rather than redirected. `SlotIndex = -1` means "any slot with
+  stock left", which is what dev commands and tests want.
+- **Shop rerolls** — `Player.ShopRerolls` charges; one re-rolls one unlocked slot
+  (`RerollShopSlotCommand`). Whether anything *could* change is decided before
+  the charge is spent and before any randomness is used, so a refused reroll
+  neither costs a charge nor shifts a later roll.
+- **Slot effects** — `ShopSlotEffects.AddStock / MakeFree / Reroll / BumpTier`,
+  each taking an `Amount`. This is the surface spells, abilities, augments and
+  tags will call; F1 ▸ SHOP SLOTS drives it until they do.
+- **Slot rerolls inside an open pack** — still to come (`slot.rerollable` on a
+  PACK slot is recorded and unread).
 - **Hover** — the pack lifts off the table with a shadow and a glow; a panel below shows
-  the odds summary, tier and tags.
-- `CardPoolRoller` keeps serving the draft, unchanged.
+  the description, the odds summary, where it draws from, the stock and the tags.
 
 ## Pricing
 
@@ -260,8 +276,9 @@ tag effect registry editing.
    simulator (open 1000x, report distribution vs EV vs price).
 4. **Player tags.** `Player.Tags`, derived tags, the tag effect registry, `grantsTags` on
    augments.
-5. **Shop v2.** Remove card offers; 6 shop slots as filtered pack slots; purchase limits;
-   shop and slot rerolls; hover panel; lift/shadow/glow.
+5. **Shop v2.** *(done)* Card offers removed; the lineup rolled from authored
+   `ShopSlot`s; per-slot stock; shop rerolls and the `Amount`-driven slot
+   effects; hover panel with lift/shadow/glow.
 6. **Pack UI for N slots.** Extract `PackOpenView` out of `ShopView`; keep modes in the UI;
    non-card slots.
 7. **Grants.** `GrantPack` selector/mode/destination, `Player.PendingPacks`, `OPEN_NOW`

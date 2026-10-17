@@ -144,7 +144,46 @@ Python and compiled into C#, plus a GUI to edit it.
 - **Pack Studio** (`python tools/pack_editor.py`): folding sections, searchable choice
   boxes, tag chips, hover details with pack relationships, and linked vs separate
   duplicates. Saves by rewriting `catalog.py`, refusing anything it cannot round-trip.
-- `NetProtocol.Version` **13** (`PackContentWarningEvent`, `Player.PackStockBonus`).
-- **Deliberately not wired yet** — model-driven pricing, player tags, the 6-slot
-  packs-only shop, grants, keep modes in the UI, non-card payloads, animations.
-  `docs/PACKS_TOWIRE.md` is the list.
+- **Packs are model-priced**, per hero: `price = SUM(slotEV x realization(keep) x mult)
+  x markup`, snapped to 25, where `slotEV` is the average `goldCost` of the cards a slot
+  can actually roll. Rebalancing a card reprices every pack holding it, and a pack with
+  in-class slots genuinely costs different heroes different amounts. Only the free and
+  test packs pin a price.
+- **Deliberately not wired yet** — player tags, grants, keep modes in the UI, non-card
+  payloads, animations. `docs/PACKS_TOWIRE.md` is the list.
+
+## Unreleased — shop v2 (packs only, authored lineup, slot effects)
+
+The shop stops selling individual guys and becomes a shelf of packs whose lineup is
+authored rather than hardcoded.
+
+- **No more card offers.** `BuyCardCommand`, `CardBoughtEvent`, `CardZone.Shop` and
+  `Player.ShopOffers` are gone, along with the ten-offer grid. Deck thinning ("Edit
+  Draw Pile") stays. The tests that went through the offers moved down to the rule they
+  were really about — `CardPoolRoller`'s class and signing filter, which every hero-pool
+  pack slot still uses.
+- **The lineup is authored and rolled.** `set_shop(...)` at the bottom of
+  `tools/packs/catalog.py` defines the slots (6 today, plus a test-only 7th); a slot
+  either names a pack or holds a filtered pool, and `ShopRoller` fills it per player on
+  shop entry. Pool slots roll weighted by each pack's `shop_weight`, unreachable tier
+  weights are dropped and reported, and a slot that matches nothing is left out rather
+  than substituted — the same no-fallback rule packs already follow.
+- **Buying names the slot.** `BuyPackCommand.SlotIndex`, because the same pack can sit
+  in a free slot and a paid one. A click whose slot has since been rerolled is refused
+  rather than redirected. `stock=1` is now the rule for every pack but the Test Pack.
+- **Shop rerolls**, as charges (`Player.ShopRerolls`, `RerollShopSlotCommand`). Whether
+  a slot has anything else to roll is decided before the charge is spent and before any
+  randomness is used, so a refused reroll costs nothing and shifts no later roll.
+- **`ShopSlotEffects`** is the one place a lineup changes afterwards: `AddStock`,
+  `MakeFree`, `Reroll`, `BumpTier` — each driven by an `Amount` ("all", "2 at random",
+  "exactly 1"), each skipping locked slots. This is the surface spells, guy abilities,
+  augments and tags will call; until they do, **F1 ▸ SHOP SLOTS** has a button for each.
+- **The shop looks different.** One shelf of pack tiles across the screen, sized to
+  however many slots the lineup has. Under each pack sit two little chips — `REROLL n`
+  (n = charges left) and the slot's stock (`3 LEFT` / `0 LEFT` / `NO LIMIT`) — so both
+  numbers are readable without hovering anything. Hovering lifts a tile off the shelf
+  with a shadow and a glow and fills a details card below it: description, the authored
+  odds per rarity, where the pack draws from, that slot's stock, and its tags.
+- `NetProtocol.Version` **14**.
+- The dead `packPricing` block in `tools/costing.json` is removed — nothing had read it
+  since packs became model-priced.

@@ -9,11 +9,10 @@ namespace Game.Core.Server
     {
         Deck,
         Hand,
-        Shop,
     }
 
     /// <summary>
-    /// Puts CardInstances into zones (deck / hand / shop / lane slot) with
+    /// Puts CardInstances into zones (deck / hand / lane slot) with
     /// validation, emitting events like the rest of the server mutations.
     /// All methods return false + a human-readable error instead of throwing.
     /// </summary>
@@ -29,7 +28,6 @@ namespace Game.Core.Server
             {
                 case CardZone.Deck: player.Deck.Add(card); break;
                 case CardZone.Hand: player.cardsInHand.Add(card); break;
-                case CardZone.Shop: player.ShopOffers.Add(card); break;
                 default:
                     error = $"unknown zone '{zone}'";
                     return false;

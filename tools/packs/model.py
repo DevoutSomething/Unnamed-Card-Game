@@ -606,10 +606,14 @@ import contextlib
 @contextlib.contextmanager
 def scratch_registry():
     """Define throwaway packs without touching the real catalog. For tests and
-    for the GUI's preview, which both need to build a pack and discard it."""
-    saved_all, saved_by_id = list(ALL_PACKS), dict(BY_ID)
+    for the GUI's preview, which both need to build a pack and discard it.
+
+    SHOP is saved too: re-running a catalog calls set_shop(), which would
+    otherwise leave the scratch lineup behind as the real one."""
+    saved_all, saved_by_id, saved_shop = list(ALL_PACKS), dict(BY_ID), list(SHOP)
     ALL_PACKS.clear()
     BY_ID.clear()
+    SHOP.clear()
     try:
         yield
     finally:
@@ -617,6 +621,8 @@ def scratch_registry():
         ALL_PACKS.extend(saved_all)
         BY_ID.clear()
         BY_ID.update(saved_by_id)
+        SHOP.clear()
+        SHOP.extend(saved_shop)
 
 
 def _flatten(items) -> List[Slot]:

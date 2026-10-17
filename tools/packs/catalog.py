@@ -33,6 +33,9 @@ FREE_PACK = Pack(
     tier=BASIC,
     art="free",
     price=0,   # a giveaway on purpose, whatever the model says it is worth
+    # Pinned to the shop's first slot (see set_shop below), so it must never
+    # also roll into a pool slot and eat a paid one.
+    shop_weight=0,
     # Per-mille, so the top end can be genuinely rare: 65% / 30% / 4% / 0.8% /
     # 0.2%. A Legendary here is a once-in-a-match thrill, not a plan.
     slots=IN_CLASS.copy(weights=weights(common=650, rare=300, epic=40,
@@ -47,9 +50,8 @@ RARE_PACK = Pack(
     art="rare",
     # No price: the model prices it from the cards each slot can actually roll,
     # per hero. Undercosted cards make their packs cheaper, which is the point.
-    # Unlimited for now only because that is today's behaviour; the v2 shop
-    # makes stock=1 the rule for every pack. Drop this line then.
-    stock=None,
+    # Stock is the default 1: one slot, one purchase. The shop can still roll it
+    # into several slots, and each of those is its own supply.
     slots=IN_CLASS.copy(weights=weights(common=10, rare=75, epic=10,
                                         legendary=5)) * 4,
 )
@@ -63,9 +65,6 @@ LEGENDARY_PACK = Pack(
     # Model-priced, per hero. Currently cheaper than the Rare Pack for heroes with
     # no in-class Mythic/Legendary, because Mythics average less than Commons --
     # that is a card-costing problem the price is correctly reporting.
-    # Unlimited for now only because that is today's behaviour; the v2 shop
-    # makes stock=1 the rule for every pack. Drop this line then.
-    stock=None,
     slots=IN_CLASS.copy(weights=weights(rare=25, epic=50, mythic=18,
                                         legendary=7)) * 4,
 )
@@ -81,7 +80,8 @@ TEST_PACK = Pack(
     tier=FEATURE,
     art="test",
     price=0,
-    stock=None,   # unlimited: it exists to be spammed while testing
+    stock=None,       # unlimited: it exists to be spammed while testing
+    shop_weight=0,    # never rolled into a pool slot; it has its own
     test_only=True,
     shuffle_order=True,
     slots=[
@@ -90,4 +90,34 @@ TEST_PACK = Pack(
         Slot(rarity=MYTHIC, tags_all=["test"], allow_tokens=True),
         Slot(rarity=LEGENDARY, tags_all=["test"], allow_tokens=True),
     ],
+)
+
+
+# ---------------------------------------------------------------------------
+# THE SHOP
+#
+# The lineup, slot by slot, left to right. A slot either names one pack or
+# describes a POOL to roll from; a pool slot picks among every pack that passes
+# the filter, weighted by each pack's shop_weight (0 = never), and a tier with
+# nothing behind it is dropped rather than leaving a hole.
+#
+# Stock is counted per SLOT, so the same pack landing in two slots really is two
+# purchases. Change the number of slots by adding or removing lines here -- the
+# shop UI sizes itself to whatever this says.
+# ---------------------------------------------------------------------------
+
+set_shop(
+    # One guaranteed freebie, pinned and never rerolled.
+    ShopSlot(pack="free", free=True, locked=True, rerollable=False),
+
+    # Two bread-and-butter slots, then two that can step up, then one treat.
+    # Written as ranges rather than pack ids so a new pack joins the shop the
+    # moment it is authored, without touching this block.
+    ShopSlot(tier_at_most=STANDARD) * 2,
+    ShopSlot(tier_at_least=STANDARD) * 2,
+    ShopSlot(tier_at_least=PREMIUM),
+
+    # Local test matches only. Its own slot, so trying the animations never
+    # costs a real one; skipped entirely in a normal match.
+    ShopSlot(pack="test", locked=True, rerollable=False),
 )

@@ -31,20 +31,15 @@ namespace Game.Client.View
     public class ShopView
     {
         const float CardW = 240f, CardH = 336f;
-        const float OfferScale = 0.55f;
         const float DeckScale = 0.4f;
 
         /// <summary>Extra height each deck cell reserves below the card for its
         /// Remove button.</summary>
         const float DeckCellButtonBand = 40f;
 
-        /// <summary>Extra height each offer cell reserves below the card for its
-        /// price bar.</summary>
-        const float OfferCellPriceBand = 34f;
-
-        // Offer states. Affordable reads as a live price; unaffordable greys the
-        // whole cell out rather than just recoloring the number, so "can't buy"
-        // is legible from across the grid without reading anything.
+        // Price states. Affordable reads as a live price; unaffordable greys the
+        // whole tile out rather than just recoloring the number, so "can't buy"
+        // is legible from across the shelf without reading anything.
         static readonly Color PriceBarColor = new Color(0.12f, 0.14f, 0.18f, 0.96f);
         static readonly Color PriceBarLockedColor = new Color(0.10f, 0.11f, 0.13f, 0.96f);
         static readonly Color PriceTextColor = new Color(1f, 0.84f, 0.35f);
@@ -63,12 +58,11 @@ namespace Game.Client.View
 
         GameObject _canvasRoot;
         Text _goldLabel;
+        Text _rerollLabel;
         Text _timerLabel;
         Text _statusLabel;
         Button _doneButton;
         Button _removeCardButton;
-        RectTransform _offersGrid;
-
         GameObject _deckPanelRoot;
         Text _deckCountLabel;
         RectTransform _deckGrid;
@@ -79,13 +73,34 @@ namespace Game.Client.View
 
         readonly CardPreviewLayer _preview = new CardPreviewLayer();
 
-        // Packs: a column of pack tiles left of the offers grid, and the
-        // opening panel that takes over the shop while a pack's cards are
-        // being picked. The selection is local until Add/Skip sends it.
-        const float PackTileW = 130f, PackTileH = 190f;   // three tiles fit the column
+        // Packs: the shop sells packs and nothing else, so the whole middle of
+        // the screen is one SHELF of pack tiles — one per shop slot, sized to
+        // fit however many the lineup has — with a details card underneath that
+        // fills in for whichever tile you're hovering. The opening panel takes
+        // the shop over while a pack's cards are being picked; the selection is
+        // local until Add/Skip sends it.
+        const float PackTileAspect = 190f / 130f;    // the pack art's shape
+        const float PackTileMaxW = 250f;
+        const float PackTileGap = 22f;
+        // Under the art: the price strip, then a row of little buttons for the
+        // things that belong to the SLOT rather than to the pack in it — its
+        // stock and its reroll.
+        const float PackPriceBandH = 30f;
+        const float PackFooterH = 32f;
+        const float PackTileBandH = PackPriceBandH + PackFooterH + 6f;
+        const float PackHoverLift = 14f;             // how far a hovered tile rises
+        const float PackHoverSpeed = 9f;             // of the lift, per second
+        const float HoverCardH = 246f;
         const float PackCardScale = 0.9f;
         static readonly Color PackSelectedColor = new Color(0.30f, 0.85f, 0.45f);
-        RectTransform _packColumn;
+        static readonly Color RerollChipColor = new Color(0.26f, 0.32f, 0.52f, 0.96f);
+        static readonly Color RerollChipSpentColor = new Color(0.17f, 0.19f, 0.25f, 0.96f);
+        static readonly Color StockChipColor = new Color(0.14f, 0.16f, 0.21f, 0.96f);
+        static readonly Color StockSoldOutColor = new Color(1f, 0.45f, 0.42f);
+        static readonly Color StockSpareColor = new Color(0.45f, 0.88f, 0.60f);
+        RectTransform _packShelf;
+        RectTransform _hoverCard;
+        Text _hoverName, _hoverTier, _hoverBody, _hoverPrice, _hoverHint;
         GameObject _packPanelRoot;
         Text _packTitle;
         RectTransform _packCardsRow;
@@ -117,6 +132,27 @@ namespace Game.Client.View
             public PackCardFx Fx;
         }
         readonly System.Collections.Generic.List<PackCell> _packCells = new System.Collections.Generic.List<PackCell>();
+
+        /// <summary>One pack position on the shelf. Lift is the child that
+        /// actually moves on hover, so the hit area (Root) stays put — a tile
+        /// that rose out from under the cursor would flicker between hovered
+        /// and not.</summary>
+        class PackTile
+        {
+            public int SlotIndex;
+            public string PackId;
+            public RectTransform Lift;
+            public Image Glow;
+            public Image Shadow;
+            public bool Usable;
+            public float Raised;      // 0..1, eased toward Target every frame
+            public float Target;
+        }
+        readonly System.Collections.Generic.List<PackTile> _packTiles =
+            new System.Collections.Generic.List<PackTile>();
+        int _hoveredTile = -1;
+
+        GameState _lastState;
         Player _lastPlayer;
         static readonly System.Collections.Generic.Dictionary<string, Sprite> _packSprites =
             new System.Collections.Generic.Dictionary<string, Sprite>();
@@ -146,10 +182,7 @@ namespace Game.Client.View
             bg.gameObject.AddComponent<Image>().color = new Color(0.055f, 0.065f, 0.085f, 0.98f);
 
             BuildHeader(canvasGo.transform);
-            BuildPackColumn(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.135f, 0.84f));
-            _offersGrid = BuildScrollGrid(canvasGo.transform, "Offers",
-                new Vector2(0.145f, 0.06f), new Vector2(0.98f, 0.84f),
-                CardW * OfferScale, CardH * OfferScale + OfferCellPriceBand);
+            BuildPackShelf(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
             BuildDeckPanel(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
             BuildPackPanel(canvasGo.transform, new Vector2(0.02f, 0.06f), new Vector2(0.98f, 0.84f));
             BuildTimerWarnings(canvasGo.transform);
@@ -199,9 +232,11 @@ namespace Game.Client.View
         // Packs
         // ------------------------------------------------------------------
 
-        void BuildPackColumn(Transform canvas, Vector2 anchorMin, Vector2 anchorMax)
+        /// <summary>The shelf: a row of pack tiles across the whole shop, with
+        /// the hover details card pinned underneath them.</summary>
+        void BuildPackShelf(Transform canvas, Vector2 anchorMin, Vector2 anchorMax)
         {
-            var panel = AddRect(canvas, "PackColumn", anchorMin, anchorMax);
+            var panel = AddRect(canvas, "PackShelf", anchorMin, anchorMax);
             panel.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.04f);
 
             var title = AddLabel(panel, "Title", new Vector2(0, 1), new Vector2(1, 1), 22, TextAnchor.MiddleCenter);
@@ -210,16 +245,61 @@ namespace Game.Client.View
             title.text = "PACKS";
             title.fontStyle = FontStyle.Bold;
 
-            _packColumn = AddRect(panel, "Tiles", Vector2.zero, Vector2.one);
-            _packColumn.offsetMax = new Vector2(0, -44);
-            var layout = _packColumn.gameObject.AddComponent<VerticalLayoutGroup>();
-            layout.childAlignment = TextAnchor.UpperCenter;
-            layout.spacing = 18f;
-            layout.padding = new RectOffset(0, 0, 6, 6);
-            layout.childControlWidth = false;
-            layout.childControlHeight = false;
-            layout.childForceExpandWidth = false;
-            layout.childForceExpandHeight = false;
+            // Tiles fill what is left between the title and the details card.
+            // Positioned by hand rather than by a layout group: a hovered tile
+            // moves, and a layout group would fight it back into line.
+            _packShelf = AddRect(panel, "Tiles", Vector2.zero, Vector2.one);
+            _packShelf.offsetMax = new Vector2(0, -44);
+            _packShelf.offsetMin = new Vector2(0, HoverCardH);
+
+            BuildHoverCard(panel);
+        }
+
+        /// <summary>
+        /// The details card under the shelf: what the hovered pack holds, its
+        /// odds, its tags and what it costs YOU. On hover rather than always
+        /// on, because six tiles each carrying a paragraph is unreadable.
+        /// </summary>
+        void BuildHoverCard(RectTransform panel)
+        {
+            _hoverCard = AddRect(panel, "HoverCard", new Vector2(0.5f, 0), new Vector2(0.5f, 0));
+            _hoverCard.pivot = new Vector2(0.5f, 0);
+            _hoverCard.anchoredPosition = new Vector2(0, 18);
+            _hoverCard.sizeDelta = new Vector2(1180, HoverCardH - 36);
+            var background = _hoverCard.gameObject.AddComponent<Image>();
+            UiSprites.MakeRounded(background, new Color(0.09f, 0.11f, 0.15f, 0.97f));
+            background.raycastTarget = false;   // never steals a click from a tile
+
+            _hoverName = AddLabel(_hoverCard, "Name", new Vector2(0, 1), new Vector2(0.7f, 1), 26, TextAnchor.UpperLeft);
+            ((RectTransform)_hoverName.transform).pivot = new Vector2(0.5f, 1);
+            ((RectTransform)_hoverName.transform).sizeDelta = new Vector2(-48, 38);
+            ((RectTransform)_hoverName.transform).anchoredPosition = new Vector2(0, -16);
+            _hoverName.fontStyle = FontStyle.Bold;
+
+            _hoverTier = AddLabel(_hoverCard, "Tier", new Vector2(0.7f, 1), new Vector2(1, 1), 17, TextAnchor.UpperRight);
+            ((RectTransform)_hoverTier.transform).pivot = new Vector2(0.5f, 1);
+            ((RectTransform)_hoverTier.transform).sizeDelta = new Vector2(-28, 34);
+            ((RectTransform)_hoverTier.transform).anchoredPosition = new Vector2(0, -18);
+            _hoverTier.color = new Color(0.62f, 0.67f, 0.76f);
+
+            _hoverBody = AddLabel(_hoverCard, "Body", new Vector2(0, 0), new Vector2(1, 1), 17, TextAnchor.UpperLeft);
+            ((RectTransform)_hoverBody.transform).offsetMin = new Vector2(26, 52);
+            ((RectTransform)_hoverBody.transform).offsetMax = new Vector2(-26, -58);
+            _hoverBody.supportRichText = true;
+            _hoverBody.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _hoverBody.lineSpacing = 1.25f;
+            _hoverBody.color = new Color(0.84f, 0.87f, 0.92f);
+
+            _hoverPrice = AddLabel(_hoverCard, "Price", new Vector2(0, 0), new Vector2(1, 0), 22, TextAnchor.LowerRight);
+            ((RectTransform)_hoverPrice.transform).pivot = new Vector2(0.5f, 0);
+            ((RectTransform)_hoverPrice.transform).sizeDelta = new Vector2(-28, 36);
+            ((RectTransform)_hoverPrice.transform).anchoredPosition = new Vector2(0, 14);
+            _hoverPrice.fontStyle = FontStyle.Bold;
+            _hoverPrice.color = PriceTextColor;
+
+            _hoverHint = AddLabel(_hoverCard, "Hint", Vector2.zero, Vector2.one, 18, TextAnchor.MiddleCenter);
+            _hoverHint.text = "Hover a pack to see what is in it.";
+            _hoverHint.color = new Color(0.52f, 0.56f, 0.64f);
         }
 
         /// <summary>The pack-opening takeover: a title, the pack's cards in a
@@ -378,54 +458,91 @@ namespace Game.Client.View
             return sprite;
         }
 
-        void RedrawPackColumn(GameState state, Player player, bool locked)
+        void RedrawPackShelf(GameState state, Player player, bool locked)
         {
-            ClearChildren(_packColumn);
+            ClearChildren(_packShelf);
+            _packTiles.Clear();
+            SetHoveredTile(-1);
+
             bool packOpen = player.OpenPack.Count > 0;
 
             // The LINEUP IS STATE: one tile per entry in the player's PackStock,
-            // which the resolver filled on shop entry. The view must never decide
-            // for itself which packs exist — when it did, the view's filter and
-            // the resolver's could drift and a tile could be permanently
-            // unbuyable. One list, no drift.
+            // which the resolver rolled on shop entry. The view must never
+            // decide for itself which packs exist — when it did, the view's
+            // filter and the resolver's could drift and a tile could be
+            // permanently unbuyable. One list, no drift.
             var slots = new System.Collections.Generic.List<(PackStockEntry Entry, Game.Core.Packs.PackDefinition Pack)>();
             foreach (var entry in player.PackStock)
             {
                 var def = Game.Core.Packs.PackCatalog.Get(entry.PackId);
                 if (def != null) slots.Add((entry, def));
             }
+            if (slots.Count == 0) return;
 
-            // Size the tiles so however many packs are listed fit the column
-            // (up to the full PackTileW x PackTileH when there's room).
-            const float columnH = (0.84f - 0.06f) * 1080f - 44f - 12f;   // panel height minus title + padding
-            float perTile = (columnH - 18f * (slots.Count - 1)) / Mathf.Max(1, slots.Count);
-            float tileH = Mathf.Min(PackTileH, perTile - 34f);
-            float tileW = tileH * (PackTileW / PackTileH);
+            // Size the tiles so however many slots the lineup has fit the
+            // shelf, capped so a three-slot shop doesn't show three billboards.
+            float shelfW = (0.98f - 0.02f) * 1920f;
+            float shelfH = (0.84f - 0.06f) * 1080f - 44f - HoverCardH;
+            float byWidth = (shelfW - 48f - PackTileGap * (slots.Count - 1)) / slots.Count;
+            float byHeight = (shelfH - PackTileBandH - PackHoverLift - 24f) / PackTileAspect;
+            float tileW = Mathf.Min(PackTileMaxW, Mathf.Min(byWidth, byHeight));
+            float tileH = tileW * PackTileAspect;
+            float step = tileW + PackTileGap;
+            float firstX = -step * (slots.Count - 1) * 0.5f;
 
-            foreach (var (entry, pack) in slots)
+            for (int i = 0; i < slots.Count; i++)
             {
-                // This SLOT's own supply: -1 = unlimited, 0 = sold out.
-                int remaining = entry.Remaining;
+                var (entry, pack) = slots[i];
+                // A free SLOT costs nothing however the model prices the pack
+                // in it — and this must agree with the resolver, which charges
+                // exactly this.
+                int price = entry.Free ? 0 : pack.PriceFor(state, player);
                 bool claimed = !entry.CanBuy;
-                // Must be the player's price, not the global one, or the tile
-                // and the resolver disagree about what a pack costs.
-                int price = pack.PriceFor(state, player);
                 bool affordable = player.Gold >= price;
                 bool usable = !locked && !packOpen && !claimed && affordable;
 
-                var tile = new GameObject($"Pack_{pack.Id}", typeof(RectTransform), typeof(Image), typeof(Button),
-                                          typeof(CanvasGroup));
-                var rect = (RectTransform)tile.transform;
-                rect.SetParent(_packColumn, false);
-                rect.sizeDelta = new Vector2(tileW, tileH + 34f);
-                tile.GetComponent<Image>().color = Color.clear;   // the hit area; the art is its child
-                var button = tile.GetComponent<Button>();
+                var root = new GameObject($"Slot{entry.SlotIndex}_{pack.Id}",
+                    typeof(RectTransform), typeof(Image), typeof(Button),
+                    typeof(CanvasGroup), typeof(PointerHoverRelay));
+                var rect = (RectTransform)root.transform;
+                rect.SetParent(_packShelf, false);
+                rect.anchorMin = rect.anchorMax = rect.pivot = new Vector2(0.5f, 0.5f);
+                rect.anchoredPosition = new Vector2(firstX + i * step, 0);
+                rect.sizeDelta = new Vector2(tileW, tileH + PackTileBandH);
+                root.GetComponent<Image>().color = Color.clear;   // the hit area; the art is a child
+
+                var button = root.GetComponent<Button>();
                 button.interactable = usable;
                 string packId = pack.Id;
-                button.onClick.AddListener(() => _controller.BuyPack(packId));
-                tile.GetComponent<CanvasGroup>().alpha = usable || packOpen ? 1f : LockedCardAlpha;
+                int slotIndex = entry.SlotIndex;
+                button.onClick.AddListener(() => _controller.BuyPack(packId, slotIndex));
+                root.GetComponent<CanvasGroup>().alpha = usable || packOpen ? 1f : LockedCardAlpha;
 
-                var art = AddRect(rect, "Art", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
+                // The shadow stays on the table while the tile rises off it, so
+                // it belongs to the hit area and not to the part that moves.
+                var shadow = AddRect(rect, "Shadow", new Vector2(0.5f, 0), new Vector2(0.5f, 0));
+                shadow.pivot = new Vector2(0.5f, 0.5f);
+                shadow.sizeDelta = new Vector2(tileW * 0.95f, tileH * 0.26f);
+                shadow.anchoredPosition = new Vector2(0, 4f);
+                var shadowImage = shadow.gameObject.AddComponent<Image>();
+                shadowImage.sprite = UiSprites.Glow;
+                shadowImage.color = new Color(0f, 0f, 0f, 0f);
+                shadowImage.raycastTarget = false;
+
+                var lift = AddRect(rect, "Lift", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                lift.pivot = new Vector2(0.5f, 0.5f);
+                lift.sizeDelta = rect.sizeDelta;
+
+                var glow = AddRect(lift, "Glow", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+                glow.pivot = new Vector2(0.5f, 0.5f);
+                glow.sizeDelta = new Vector2(tileW * 1.35f, (tileH + PackTileBandH) * 1.25f);
+                var glowImage = glow.gameObject.AddComponent<Image>();
+                glowImage.sprite = UiSprites.Glow;
+                glowImage.color = new Color(1f, 0.86f, 0.48f, 0f);
+                glowImage.raycastTarget = false;
+                UiSprites.MakeAdditive(glowImage);
+
+                var art = AddRect(lift, "Art", new Vector2(0.5f, 1), new Vector2(0.5f, 1));
                 art.pivot = new Vector2(0.5f, 1);
                 art.sizeDelta = new Vector2(tileW, tileH);
                 var artImage = art.gameObject.AddComponent<Image>();
@@ -434,23 +551,267 @@ namespace Game.Client.View
                 artImage.raycastTarget = false;
 
                 // The name sits on the dark band painted into the pack art.
-                var name = AddLabel(art, "Name", new Vector2(0.08f, 0.17f), new Vector2(0.92f, 0.32f), 19, TextAnchor.MiddleCenter);
+                var name = AddLabel(art, "Name", new Vector2(0.06f, 0.17f), new Vector2(0.94f, 0.32f),
+                                    Mathf.RoundToInt(Mathf.Clamp(tileW * 0.085f, 13f, 21f)),
+                                    TextAnchor.MiddleCenter);
                 name.text = pack.DisplayName.ToUpperInvariant();
                 name.fontStyle = FontStyle.Bold;
 
-                // A slot with more than one left says so, since "SOLD OUT"
-                // arriving with no warning reads as a bug.
-                string priceText = claimed ? "SOLD OUT" : price == 0 ? "FREE" : $"{price} GOLD";
-                if (!claimed && remaining > 1) priceText += $"  (x{remaining})";
-                AddPriceBarText(rect, priceText, usable);
+                // The price strip says the price and only the price. How many
+                // are left is a property of the SLOT, and lives below with the
+                // reroll — the two things you can change about a slot without
+                // changing which pack is in it.
+                AddPriceBarText(lift, price == 0 ? "FREE" : $"{price} GOLD", usable,
+                                PackFooterH + 6f);
+
+                var footer = AddRect(lift, "Footer", new Vector2(0, 0), new Vector2(1, 0));
+                footer.pivot = new Vector2(0.5f, 0);
+                footer.sizeDelta = new Vector2(-8f, PackFooterH);
+                footer.anchoredPosition = new Vector2(0, 2f);
+
+                // Side by side when the slot can be rerolled, otherwise the
+                // stock chip takes the middle on its own.
+                float chipH = PackFooterH - 6f;
+                float chipW = entry.Rerollable
+                    ? (tileW - 8f - 6f) / 2f
+                    : Mathf.Min(tileW - 8f, 140f);
+                float chipX = entry.Rerollable ? (chipW + 6f) * 0.5f : 0f;
+
+                if (entry.Rerollable)
+                {
+                    // The count is the player's whole pool, not this slot's, so
+                    // every tile shows the same number — which is the honest
+                    // thing: spending one here is one fewer everywhere. Spelled
+                    // out rather than a recycling glyph, because the built-in
+                    // font has no guaranteed U+21BB and a missing-glyph box on
+                    // every pack tile is a worse look than a word.
+                    var reroll = AddButton(footer, "Reroll",
+                        new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                        new Vector2(-chipX, 0), new Vector2(chipW, chipH),
+                        $"REROLL {player.ShopRerolls}", 12,
+                        () => _controller.RerollShopSlot(slotIndex));
+                    reroll.interactable = !locked && !packOpen && player.ShopRerolls > 0;
+                    // Greyed at zero rather than hidden: "REROLL 0" says why it
+                    // can't be clicked, where a missing button says nothing.
+                    reroll.image.color = player.ShopRerolls > 0
+                        ? RerollChipColor : RerollChipSpentColor;
+                }
+
+                AddStockChip(footer, entry, chipX, chipW, chipH);
+
+                _packTiles.Add(new PackTile
+                {
+                    SlotIndex = entry.SlotIndex, PackId = pack.Id,
+                    Lift = lift, Glow = glowImage, Shadow = shadowImage, Usable = usable,
+                });
+                int tileIndex = _packTiles.Count - 1;
+                var relay = root.GetComponent<PointerHoverRelay>();
+                relay.Enter = () => SetHoveredTile(tileIndex);
+                relay.Exit = () => { if (_hoveredTile == tileIndex) SetHoveredTile(-1); };
             }
         }
 
-        static void AddPriceBarText(Transform cell, string text, bool active)
+        void SetHoveredTile(int index)
+        {
+            _hoveredTile = index;
+            for (int i = 0; i < _packTiles.Count; i++)
+                _packTiles[i].Target = i == index ? 1f : 0f;
+            ShowHoverDetails(index);
+        }
+
+        /// <summary>Eases the hovered tile up off the shelf, fading its shadow
+        /// and glow in with it. Driven from the per-frame countdown tick rather
+        /// than a coroutine, because a Redraw destroys and respawns every tile
+        /// and a coroutine would be left tweening a dead transform.</summary>
+        void TickPackHover()
+        {
+            float step = Time.unscaledDeltaTime * PackHoverSpeed;
+            foreach (var tile in _packTiles)
+            {
+                if (tile.Lift == null) continue;              // respawned mid-tween
+                if (Mathf.Approximately(tile.Raised, tile.Target)) continue;
+                tile.Raised = Mathf.MoveTowards(tile.Raised, tile.Target, step);
+
+                tile.Lift.anchoredPosition = new Vector2(0, tile.Raised * PackHoverLift);
+                if (tile.Glow != null)
+                {
+                    var color = tile.Glow.color;
+                    color.a = tile.Raised * (tile.Usable ? 0.5f : 0.18f);
+                    tile.Glow.color = color;
+                }
+                if (tile.Shadow != null)
+                {
+                    var color = tile.Shadow.color;
+                    color.a = tile.Raised * 0.45f;
+                    tile.Shadow.color = color;
+                }
+            }
+        }
+
+        /// <summary>Fills the details card for a hovered tile, or shows the
+        /// hint when nothing is hovered.</summary>
+        void ShowHoverDetails(int tileIndex)
+        {
+            bool show = tileIndex >= 0 && tileIndex < _packTiles.Count &&
+                        _lastState != null && _lastPlayer != null;
+            var pack = show ? Game.Core.Packs.PackCatalog.Get(_packTiles[tileIndex].PackId) : null;
+            var entry = show ? _lastPlayer.FindSlot(_packTiles[tileIndex].SlotIndex) : null;
+            show = pack != null && entry != null;
+
+            _hoverHint.gameObject.SetActive(!show);
+            _hoverName.gameObject.SetActive(show);
+            _hoverTier.gameObject.SetActive(show);
+            _hoverBody.gameObject.SetActive(show);
+            _hoverPrice.gameObject.SetActive(show);
+            if (!show) return;
+
+            _hoverName.text = pack.DisplayName;
+            _hoverTier.text = $"{pack.Tier.ToString().ToUpperInvariant()} PACK";
+
+            var body = new System.Text.StringBuilder();
+            if (!string.IsNullOrEmpty(pack.Description)) body.Append(pack.Description).Append('\n');
+
+            string odds = PackOddsText(pack);
+            if (!string.IsNullOrEmpty(odds)) body.Append("ODDS   ").Append(odds).Append('\n');
+            body.Append(PackPoolText(pack)).Append('\n');
+            body.Append("STOCK   ").Append(StockText(entry));
+            if (pack.Tags != null && pack.Tags.Count > 0)
+                body.Append("        TAGS   ").Append(string.Join(", ", pack.Tags));
+            _hoverBody.text = body.ToString();
+
+            int worth = pack.PriceFor(_lastState, _lastPlayer);
+            int price = entry.Free ? 0 : worth;
+            _hoverPrice.text = entry.Free
+                ? (worth > 0 ? $"FREE   (worth {worth})" : "FREE")
+                : $"{price} GOLD";
+            _hoverPrice.color = _lastPlayer.Gold >= price ? PriceTextColor : PriceTextLockedColor;
+        }
+
+        static string StockText(PackStockEntry entry)
+        {
+            if (entry.IsUnlimited) return "unlimited";
+            if (entry.Remaining <= 0) return "sold out";
+            return entry.Remaining == 1 ? "1 left in this slot"
+                                        : $"{entry.Remaining} left in this slot";
+        }
+
+        /// <summary>
+        /// What a pack's card slots are likely to produce, as one line of
+        /// percentages. Each card slot contributes an equal share, split inside
+        /// itself by its own rarity table — or given whole to the rarity its
+        /// filter pins, which is how a fixed-rarity pack like the Test Pack
+        /// reads as one of each.
+        ///
+        /// These are the AUTHORED odds, not this hero's: a weight no card can
+        /// satisfy still shows here, because the shop is not the place to learn
+        /// about a content gap. F1 ▸ Simulate a pack is.
+        /// </summary>
+        static string PackOddsText(Game.Core.Packs.PackDefinition pack)
+        {
+            var share = new System.Collections.Generic.Dictionary<Rarity, float>();
+            int cardSlots = 0;
+            bool anyUnweighted = false;
+
+            foreach (var slot in pack.Slots)
+            {
+                if (slot == null || !slot.IsCardSlot) continue;
+                cardSlots++;
+
+                if (slot.Weights != null && slot.Weights.Count > 0)
+                {
+                    int total = 0;
+                    foreach (var pair in slot.Weights) total += Mathf.Max(0, pair.Value);
+                    if (total <= 0) { anyUnweighted = true; continue; }
+                    foreach (var pair in slot.Weights)
+                        if (pair.Value > 0) Accumulate(share, pair.Key, pair.Value / (float)total);
+                }
+                else if (slot.Filter != null && slot.Filter.RarityExact.HasValue)
+                {
+                    Accumulate(share, slot.Filter.RarityExact.Value, 1f);
+                }
+                else anyUnweighted = true;
+            }
+
+            if (cardSlots == 0) return "";
+
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var rarity in RarityOrder)
+            {
+                if (!share.TryGetValue(rarity, out float weight) || weight <= 0f) continue;
+                float percent = weight / cardSlots * 100f;
+                string shown = percent >= 1f ? $"{percent:0}%" : $"{percent:0.#}%";
+                string hex = ColorUtility.ToHtmlStringRGB(RarityColor(rarity));
+                parts.Add($"<color=#{hex}>{rarity}</color> {shown}");
+            }
+            if (anyUnweighted) parts.Add("plus unweighted slots");
+            string cards = cardSlots == 1 ? "1 card" : $"{cardSlots} cards";
+            return parts.Count == 0 ? cards : cards + "  -  " + string.Join("  ", parts);
+        }
+
+        static readonly Rarity[] RarityOrder =
+            { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary };
+
+        static void Accumulate(System.Collections.Generic.Dictionary<Rarity, float> share,
+                               Rarity rarity, float amount)
+        {
+            share.TryGetValue(rarity, out float existing);
+            share[rarity] = existing + amount;
+        }
+
+        /// <summary>Where the pack draws from, in one line. Deliberately coarse:
+        /// the exact filters are an authoring concern, and what a player needs
+        /// to know is whether this pack is theirs or is anybody's.</summary>
+        static string PackPoolText(Game.Core.Packs.PackDefinition pack)
+        {
+            int cardSlots = 0, heroPool = 0;
+            foreach (var slot in pack.Slots)
+            {
+                if (slot == null || !slot.IsCardSlot) continue;
+                cardSlots++;
+                if (slot.Filter != null && slot.Filter.HeroPool) heroPool++;
+            }
+            if (cardSlots == 0) return "No cards in this pack.";
+            if (heroPool == cardSlots) return "From the cards your hero can be offered.";
+            if (heroPool == 0) return "From the whole card set.";
+            return "Some slots roll from your classes, some from the whole set.";
+        }
+
+        /// <summary>How much of this SLOT is left, shaped like the reroll
+        /// button beside it: both are about the slot, not about the pack that
+        /// happens to be sitting in it.</summary>
+        static void AddStockChip(Transform footer, PackStockEntry entry,
+                                 float x, float width, float height)
+        {
+            string label;
+            Color color;
+            if (!entry.CanBuy) { label = "0 LEFT"; color = StockSoldOutColor; }
+            else if (entry.IsUnlimited) { label = "NO LIMIT"; color = StockSpareColor; }
+            else if (entry.Remaining > 1) { label = $"{entry.Remaining} LEFT"; color = StockSpareColor; }
+            else { label = "1 LEFT"; color = new Color(0.66f, 0.70f, 0.78f); }
+
+            var chip = AddRect(footer, "Stock", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f));
+            chip.pivot = new Vector2(0.5f, 0.5f);
+            chip.sizeDelta = new Vector2(width, height);
+            chip.anchoredPosition = new Vector2(x, 0);
+            var background = chip.gameObject.AddComponent<Image>();
+            background.color = StockChipColor;
+            background.raycastTarget = false;      // the buy click belongs to the tile
+
+            var text = AddLabel(chip, "Text", Vector2.zero, Vector2.one, 12, TextAnchor.MiddleCenter);
+            text.text = label;
+            text.fontStyle = FontStyle.Bold;
+            text.color = color;
+        }
+
+        /// <param name="bottomOffset">Lifts the strip clear of the footer row
+        /// of buttons below it.</param>
+        static void AddPriceBarText(Transform cell, string text, bool active,
+                                    float bottomOffset = 0f)
         {
             var rect = AddRect(cell, "PriceBar", new Vector2(0, 0), new Vector2(1, 0));
             rect.pivot = new Vector2(0.5f, 0);
-            rect.sizeDelta = new Vector2(0, 28f);
+            rect.sizeDelta = new Vector2(0, PackPriceBandH);
+            rect.anchoredPosition = new Vector2(0, bottomOffset);
             var background = rect.gameObject.AddComponent<Image>();
             background.color = active ? PriceBarColor : PriceBarLockedColor;
             background.raycastTarget = false;
@@ -746,8 +1107,12 @@ namespace Game.Client.View
             title.fontStyle = FontStyle.Bold;
             ((RectTransform)title.transform).offsetMin = new Vector2(24, 0);
 
-            _goldLabel = AddLabel(bar, "Gold", new Vector2(0.25f, 0), new Vector2(0.45f, 1), 24, TextAnchor.MiddleLeft);
+            _goldLabel = AddLabel(bar, "Gold", new Vector2(0.25f, 0), new Vector2(0.37f, 1), 24, TextAnchor.MiddleLeft);
             _goldLabel.color = new Color(1f, 0.85f, 0.3f);
+
+            _rerollLabel = AddLabel(bar, "Rerolls", new Vector2(0.37f, 0), new Vector2(0.45f, 1), 19, TextAnchor.MiddleLeft);
+            _rerollLabel.color = new Color(0.55f, 0.72f, 1f);
+            _rerollLabel.fontStyle = FontStyle.Bold;
 
             _timerLabel = AddLabel(bar, "Timer", new Vector2(0.45f, 0), new Vector2(0.62f, 1), 26, TextAnchor.MiddleLeft);
             _timerLabel.fontStyle = FontStyle.Bold;
@@ -785,24 +1150,6 @@ namespace Game.Client.View
                 _hotSeatButtons[i] = btn;
                 _hotSeatLabels[i] = btn.GetComponentInChildren<Text>();
             }
-        }
-
-        /// <summary>A scrollable, cell-sized grid anchored to a sub-region of the
-        /// canvas — the same GridLayoutGroup+ScrollRect construction CardGallery
-        /// uses for its full-screen debug grid, parameterized down to one panel.</summary>
-        static RectTransform BuildScrollGrid(Transform canvas, string name,
-            Vector2 anchorMin, Vector2 anchorMax, float cellW, float cellH)
-        {
-            var panelGo = new GameObject(name + "Panel", typeof(RectTransform), typeof(Image));
-            var panelRect = (RectTransform)panelGo.transform;
-            panelRect.SetParent(canvas, false);
-            panelRect.anchorMin = anchorMin;
-            panelRect.anchorMax = anchorMax;
-            panelRect.offsetMin = Vector2.zero;
-            panelRect.offsetMax = Vector2.zero;
-            panelGo.GetComponent<Image>().color = new Color(1f, 1f, 1f, 0.04f);
-
-            return BuildScrollGridContent(panelRect, cellW, cellH);
         }
 
         /// <summary>The Scroll+clip+GridLayoutGroup content alone, filling
@@ -867,7 +1214,11 @@ namespace Game.Client.View
         /// GameController.Update) so the countdown ticks smoothly without the
         /// cost of a full Redraw (which respawns every card view). Safe to
         /// call even when the shop canvas is hidden.</summary>
-        public void TickCountdown(GameState state) => UpdateTimerLabel(state);
+        public void TickCountdown(GameState state)
+        {
+            UpdateTimerLabel(state);
+            TickPackHover();
+        }
 
         void UpdateTimerLabel(GameState state)
         {
@@ -976,6 +1327,11 @@ namespace Game.Client.View
 
             UpdateTimerLabel(state);
             _goldLabel.text = $"GOLD {player.Gold}";
+            // Rerolls are granted, not bought, so the chip only exists when
+            // the player actually has some — an always-visible "REROLLS 0"
+            // would advertise a resource most matches never see.
+            _rerollLabel.gameObject.SetActive(player.ShopRerolls > 0);
+            _rerollLabel.text = player.ShopRerolls == 1 ? "1 REROLL" : $"{player.ShopRerolls} REROLLS";
             _statusLabel.text = opponent.ShopReady && !player.ShopReady ? "opponent is waiting on you..." : "";
 
             bool locked = player.ShopReady;
@@ -995,65 +1351,14 @@ namespace Game.Client.View
                 }
             }
 
+            _lastState = state;
             _lastPlayer = player;
             bool packOpen = player.OpenPack.Count > 0;
             _doneButton.interactable = !locked && !packOpen;   // finish the pack first
 
-            RedrawPackColumn(state, player, locked);
-            RedrawOffers(player, locked);
+            RedrawPackShelf(state, player, locked);
             RedrawDeck(player, locked);
             RedrawOpenPack(player);
-        }
-
-        void RedrawOffers(Player player, bool locked)
-        {
-            ClearChildren(_offersGrid);
-
-            foreach (var card in player.ShopOffers)
-            {
-                var def = _db?.Get(card.DefinitionId);
-                int price = def?.GoldCost ?? 0;
-                bool affordable = player.Gold >= price;
-
-                var wrapper = MakeCardCell(_offersGrid, card);
-                var button = wrapper.GetComponent<Button>();
-                button.interactable = !locked && affordable;
-                button.onClick.AddListener(() => _controller.BuyCard(card));
-
-                var view = CardViewFactory.Spawn(card, wrapper.transform, _db, _skins);
-                if (view != null)
-                {
-                    // Lifted clear of the price bar the cell reserves below it.
-                    PlaceCardView(view, OfferScale, OfferCellPriceBand * 0.5f);
-
-                    // Dim the card itself, not just its price — an unaffordable
-                    // offer should read as unavailable at a glance. Hovering
-                    // still shows it at full strength in the preview.
-                    var group = view.gameObject.AddComponent<CanvasGroup>();
-                    group.alpha = affordable ? 1f : LockedCardAlpha;
-                }
-
-                AddPriceBar(wrapper.transform, price, affordable);
-            }
-        }
-
-        /// <summary>The offer's price on its own bar under the card, so the cost
-        /// is always readable at cell size instead of tucked in a corner.</summary>
-        static void AddPriceBar(Transform cell, int price, bool affordable)
-        {
-            var rect = AddRect(cell, "PriceBar", new Vector2(0, 0), new Vector2(1, 0));
-            rect.pivot = new Vector2(0.5f, 0);
-            rect.sizeDelta = new Vector2(-10f, OfferCellPriceBand - 9f);
-            rect.anchoredPosition = new Vector2(0, 5f);
-
-            var background = rect.gameObject.AddComponent<Image>();
-            background.color = affordable ? PriceBarColor : PriceBarLockedColor;
-            background.raycastTarget = false;   // the click belongs to the cell
-
-            var label = AddLabel(rect, "Text", Vector2.zero, Vector2.one, 15, TextAnchor.MiddleCenter);
-            label.text = $"{price} GOLD";
-            label.fontStyle = FontStyle.Bold;
-            label.color = affordable ? PriceTextColor : PriceTextLockedColor;
         }
 
         /// <summary>The draw pile, and only the draw pile — the shop edits what

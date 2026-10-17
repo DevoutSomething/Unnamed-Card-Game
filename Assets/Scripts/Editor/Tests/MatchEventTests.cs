@@ -134,7 +134,7 @@ namespace Game.Core.Tests
             Assert.AreEqual(0, state.ActivePlayerId);
             foreach (var p in state.Players)
             {
-                CollectionAssert.IsEmpty(p.ShopOffers, "an event rotation opens no shop");
+                CollectionAssert.IsEmpty(p.PackStock, "an event rotation opens no shop");
                 CollectionAssert.IsEmpty(p.AugmentOffers, "and offers no augment");
             }
         }

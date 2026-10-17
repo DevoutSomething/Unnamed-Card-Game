@@ -120,6 +120,16 @@ namespace Game.Client.View
             // comes out — rarity spread, price vs worth, and any dead filter.
             // Reading a pack's authored weights tells you what you MEANT; this
             // tells you what it does. Result lands in the status line + Console.
+            // The shop-slot effects. Nothing in the game grants these yet
+            // (that is the augment/tag plumbing), so this is how you see them
+            // work — open a shop first, since they act on its lineup.
+            Label(panel, "SHOP SLOTS   <size=13><color=#A0A8B8>open a shop first</color></size>", 16, 26);
+            var shopRow = Row(panel);
+            Button(shopRow, "+1 Reroll", ButtonColor, () => Send("rerolls", 1));
+            Button(shopRow, "+2 Stock", ButtonColor, () => Send("packstock", 2));
+            Button(shopRow, "Reroll All", JumpColor, () => Send("rerollshop"));
+            Button(shopRow, "Bump a Tier", JumpColor, () => Send("bumpshop", 1));
+
             Label(panel, "SIMULATE A PACK (x1000)", 16, 26);
             var simRow = Row(panel);
             foreach (var pack in Game.Core.Packs.PackCatalog.All)

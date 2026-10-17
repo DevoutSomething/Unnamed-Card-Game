@@ -1,29 +1,46 @@
 namespace Game.Core.State
 {
     /// <summary>
-    /// One shop slot's worth of a pack: which pack sits there, and how many
-    /// purchases that slot has left this visit.
+    /// One shop slot: which pack is sitting there this visit, how many
+    /// purchases it has left, and the handful of slot properties the resolver
+    /// and the view both need without going back to the catalog.
     ///
-    /// Stock is per SLOT, not per pack. If the same pack is rolled into two
-    /// shop slots it gets two independent stocks, so the player really can buy
-    /// it twice — a slot's supply is a property of the slot, not of the pack's
-    /// identity. A pack decides how much stock it brings when it lands in a
-    /// slot (PackDefinition.Stock), and a player's PackStockBonus adds on top.
+    /// Stock is per SLOT, not per pack. The v2 shop rolls a lineup that can
+    /// land the same pack in two slots, and each of those is an independent
+    /// supply — a slot's stock is a property of the slot, not of the pack's
+    /// identity. A pack declares what it brings (PackDefinition.Stock), a slot
+    /// may override it (ShopSlot.StockOverride), and the player's
+    /// PackStockBonus deepens every limited slot on top.
     ///
-    /// Re-stocked from scratch every time the shop opens.
+    /// This is STATE: the shop lineup lives here and the view renders it, so
+    /// the view can never decide for itself which packs exist. Re-rolled from
+    /// scratch every time the shop opens (CommandResolver.StockShopPacks).
     /// </summary>
     public class PackStockEntry
     {
-        /// <summary>Which shop slot this is. Today every pack gets exactly one
-        /// slot, so this is the pack id; once the v2 shop rolls a lineup it
-        /// becomes the slot's own key and duplicates become possible.</summary>
-        public string SlotKey;
+        /// <summary>Which authored shop slot this is — the index into
+        /// <see cref="Game.Core.Packs.PackCatalog.ShopSlots"/>. It identifies
+        /// the slot for a buy or a reroll, and is how the resolver finds the
+        /// pool to re-roll from.</summary>
+        public int SlotIndex;
 
         public string PackId;
 
         /// <summary>Purchases left. 0 = sold out,
         /// <see cref="Unlimited"/> = never runs out.</summary>
         public int Remaining;
+
+        /// <summary>This slot's pack costs nothing here, however the model
+        /// prices it — the guaranteed free slot. A property of the SLOT, so the
+        /// same pack can be free in one slot and full price in another.</summary>
+        public bool Free;
+
+        /// <summary>Rerolls and slot effects skip this slot entirely.</summary>
+        public bool Locked;
+
+        /// <summary>A reroll effect may replace which pack sits here. Always
+        /// false for a locked slot, so one check covers both.</summary>
+        public bool Rerollable;
 
         /// <summary>Sentinel for a slot that never runs out (the Test Pack).</summary>
         public const int Unlimited = -1;
@@ -34,6 +51,14 @@ namespace Game.Core.State
         public void TakeOne()
         {
             if (!IsUnlimited && Remaining > 0) Remaining--;
+        }
+
+        /// <summary>Add to a limited slot's supply. An unlimited one is already
+        /// as deep as it gets, and a sold-out one can be refilled.</summary>
+        public void AddStock(int amount)
+        {
+            if (IsUnlimited || amount <= 0) return;
+            Remaining += amount;
         }
     }
 }

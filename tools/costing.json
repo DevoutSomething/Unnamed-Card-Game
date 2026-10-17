@@ -58,21 +58,6 @@
     "Mythic": 30,
     "Legendary": 30
   },
-  "packPricing": {
-    "_comment": "Pack price = EV x keepRate, snapped to 5, where EV = cardCount * SUM over rarities of (weight share * budget at referenceEnergy for that rarity). Built from the MODEL ONLY — this curve, rarityMultiplier, and the pack's weights in PackCatalog.cs. It deliberately does NOT look at the cards that exist: the set still needs rebalancing, so pricing off today's average budgets would bake in exactly the numbers we intend to change, and would have to be redone after every pass. keepRate < 1 because you do not keep all 4 cards; 0.75 assumes you keep 3 of 4. referenceEnergy is the energy of a 'typical' opened card — 2, the same anchor as the rest of the model (a 2-energy Common guy = 50 gold). Raising it raises every pack price.",
-    "keepRate": 0.75,
-    "referenceEnergy": 2,
-    "_derived": {
-      "freeEV": 241,
-      "rareEV": 315,
-      "legendaryEV": 407,
-      "prices": {
-        "free": 0,
-        "rare": 235,
-        "legendary": 305
-      }
-    }
-  },
   "fieldEffects": {
     "_comment": "Card FIELDS that aren't abilities, so they have nowhere in abilities.json to live. Priced with the same three dials. 'conjure' sits on the shared CardDefinition base, so guys can carry it too.",
     "damageAmount": {

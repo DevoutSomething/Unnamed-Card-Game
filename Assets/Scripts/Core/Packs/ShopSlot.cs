@@ -59,11 +59,50 @@ namespace Game.Core.Packs
             foreach (string tag in TagsNone)
                 if (pack.HasTag(tag)) return false;
 
-            if (PriceMin.HasValue && pack.GoldCost < PriceMin.Value) return false;
-            if (PriceMax.HasValue && pack.GoldCost > PriceMax.Value) return false;
-            if (Affordable && (ctx?.Player == null || ctx.Player.Gold < pack.GoldCost)) return false;
+            // Priced for whoever is shopping: a pack with hero-pool slots is
+            // worth different amounts to different heroes, so filtering on the
+            // global GoldCost would hide packs one hero can afford and offer
+            // ones another can't. Computed once — pricing walks the catalog.
+            if (PriceMin.HasValue || PriceMax.HasValue || Affordable)
+            {
+                int price = PackPricing.PriceFor(pack, ctx);
+                if (PriceMin.HasValue && price < PriceMin.Value) return false;
+                if (PriceMax.HasValue && price > PriceMax.Value) return false;
+                if (Affordable && (ctx?.Player == null || ctx.Player.Gold < price)) return false;
+            }
 
             return true;
+        }
+
+        /// <summary>
+        /// A copy of this filter with its tier floor raised to at least
+        /// <paramref name="tier"/> — what "bump this shop slot up a tier" needs,
+        /// without that effect having to know how to combine two filters.
+        /// An existing, higher floor is kept, so a bump can only ever narrow.
+        /// </summary>
+        public PackFilter WithTierAtLeast(PackTier tier)
+        {
+            var copy = new PackFilter
+            {
+                TierExact = TierExact,
+                TierAtLeast = TierAtLeast.HasValue && TierAtLeast.Value > tier
+                    ? TierAtLeast.Value : tier,
+                TierAtMost = TierAtMost,
+                PriceMin = PriceMin,
+                PriceMax = PriceMax,
+                Affordable = Affordable,
+            };
+            copy.TagsAny.AddRange(TagsAny);
+            copy.TagsAll.AddRange(TagsAll);
+            copy.TagsNone.AddRange(TagsNone);
+            copy.PackIds.AddRange(PackIds);
+            copy.ExcludePackIds.AddRange(ExcludePackIds);
+
+            // An exact tier and a raised floor can't both hold; the bump is the
+            // later, more specific instruction, so it wins.
+            if (copy.TierExact.HasValue && copy.TierExact.Value < tier)
+                copy.TierExact = null;
+            return copy;
         }
     }
 
@@ -88,7 +127,8 @@ namespace Game.Core.Packs
         public Dictionary<PackTier, int> WeightsByTier;
 
         /// <summary>Override how much stock this slot starts with. 0 = use what
-        /// the pack itself brings.</summary>
+        /// the pack itself brings (the normal case). The player's
+        /// PackStockBonus is added on top either way.</summary>
         public int StockOverride;
 
         /// <summary>This slot's pack costs nothing (the guaranteed free slot).</summary>

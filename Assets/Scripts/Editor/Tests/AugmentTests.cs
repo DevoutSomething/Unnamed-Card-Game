@@ -191,7 +191,7 @@ namespace Game.Core.Tests
             foreach (var player in state.Players)
             {
                 CollectionAssert.IsEmpty(player.AugmentOffers, "no augment was put on offer");
-                CollectionAssert.IsEmpty(player.ShopOffers, "and no shop opened");
+                CollectionAssert.IsEmpty(player.PackStock, "and no shop opened");
             }
         }
 

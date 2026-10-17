@@ -232,16 +232,13 @@ namespace Game.Core.Tests
 
             var deckCard = CardFactory.Create(state, Guy(), 0);
             var handCard = CardFactory.Create(state, Guy(), 0);
-            var shopCard = CardFactory.Create(state, Guy(), 0);
 
             Assert.IsTrue(CardZones.TryAdd(state, deckCard, CardZone.Deck, events, out _));
             Assert.IsTrue(CardZones.TryAdd(state, handCard, CardZone.Hand, events, out _));
-            Assert.IsTrue(CardZones.TryAdd(state, shopCard, CardZone.Shop, events, out _));
 
             Assert.Contains(deckCard, player.Deck);
             Assert.Contains(handCard, player.cardsInHand);
-            Assert.Contains(shopCard, player.ShopOffers);
-            Assert.AreEqual(3, events.Count);
+            Assert.AreEqual(2, events.Count);
             Assert.IsInstanceOf<CardGrantedEvent>(events[0]);
         }
 

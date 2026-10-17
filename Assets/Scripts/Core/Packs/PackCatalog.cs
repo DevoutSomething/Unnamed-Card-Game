@@ -21,6 +21,20 @@ namespace Game.Core.Packs
             get { Build(); return _all; }
         }
 
+        /// <summary>
+        /// The shop lineup, left to right — one entry per pack position.
+        /// Authored with set_shop(...) in tools/packs/catalog.py; a hand-written
+        /// lineup in PackCatalogManual.ShopSlots replaces it wholesale (all or
+        /// nothing, because a half-overridden shop would be impossible to read).
+        ///
+        /// Empty means a shop with no packs in it, which is a bug the generator
+        /// refuses to produce — set_shop() must be called.
+        /// </summary>
+        public static IReadOnlyList<ShopSlot> ShopSlots =>
+            PackCatalogManual.ShopSlots != null && PackCatalogManual.ShopSlots.Count > 0
+                ? PackCatalogManual.ShopSlots
+                : PackCatalogGenerated.ShopSlots;
+
         public static PackDefinition Get(string id)
         {
             if (string.IsNullOrEmpty(id)) return null;

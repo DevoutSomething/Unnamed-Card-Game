@@ -27,14 +27,23 @@ public record PlayCardCommand(
 
 public record EndPhaseCommand(int PlayerId) : Command(PlayerId);
 
-public record BuyCardCommand(int PlayerId, int ShopCardInstanceId) : Command(PlayerId);
 public record RemoveCardFromDeckCommand(int PlayerId, int DeckCardInstanceId) : Command(PlayerId);
 public record EndShopCommand(int PlayerId) : Command(PlayerId);
 
 /// <summary>Buys and opens a card pack (see Game.Core.Packs.PackCatalog). Its
 /// cards wait in Player.OpenPack until a ResolvePackCommand; only one pack can
-/// be open at a time.</summary>
-public record BuyPackCommand(int PlayerId, string PackId) : Command(PlayerId);
+/// be open at a time.
+///
+/// SlotIndex names which SHOP SLOT was clicked, and is what the shop sends: the
+/// same pack can sit in a free slot and a paid one, so a pack id alone does not
+/// say what to charge or whose stock to spend. -1 means "any slot holding this
+/// pack that still has stock", which is what dev tools and tests want.</summary>
+public record BuyPackCommand(int PlayerId, string PackId, int SlotIndex = -1) : Command(PlayerId);
+
+/// <summary>Spends one of Player.ShopRerolls to roll a different pack into one
+/// unlocked shop slot. Refused — without spending the charge or touching the
+/// RNG — if that slot has no other pack it could hold.</summary>
+public record RerollShopSlotCommand(int PlayerId, int SlotIndex) : Command(PlayerId);
 
 /// <summary>Finishes the open pack: the listed cards (any of them, or none —
 /// an empty list skips the pack) go into the deck, the rest are discarded.</summary>
@@ -96,7 +105,10 @@ public record ForceEndHandChoicesCommand() : Command(-1);
 /// matches only, never online. PlayerId -1 = both players. Actions:
 ///   "gold"/"addgold" (Value), "energy" (Value = cap, refilled), "health" (Value),
 ///   "draw" (Value cards), "give" (Arg = card id, into hand),
-///   "skipdraft", "goto" (Arg = Shop | Augment | Event | Combat | Turn).
+///   "skipdraft", "goto" (Arg = Shop | Augment | Event | Combat | Turn),
+///   "simpack" (Arg = pack id, Value = runs), and the shop-slot effects
+///   "rerolls" (Value = charges granted), "packstock" (Value added to every
+///   unlocked slot), "rerollshop", "bumpshop" (Value = tiers).
 /// </summary>
 public record DevCommand(int PlayerId, string Action, int Value = 0, string Arg = null) : Command(PlayerId);
 

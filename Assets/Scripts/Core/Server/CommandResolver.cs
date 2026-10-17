@@ -45,7 +45,6 @@ namespace Game.Core.Server
         public static int RoundIncomeFor(int rotationIndex) =>
             GoldIncomeBase + GoldIncomeRampPerRotation * rotationIndex;
 
-        private const int ShopOfferCount = 10;
         private const int ShopRemoveBaseCost = 5;
         private const int ShopRemoveCostIncrement = 5;
         /// <summary>How long a shop visit lasts, from when the screen actually
@@ -88,7 +87,7 @@ namespace Game.Core.Server
                 case StartGameCommand s: HandleStartGame(state, s, events); break;
                 case PlayCardCommand p:  HandlePlayCard(state, p, events);  break;
                 case EndPhaseCommand e:  HandleEndPhase(state, e, events);  break;
-                case BuyCardCommand buy:            HandleBuyCard(state, buy, events);            break;
+                case RerollShopSlotCommand rr:      HandleRerollShopSlot(state, rr, events);      break;
                 case RemoveCardFromDeckCommand rem: HandleRemoveCardFromDeck(state, rem, events);  break;
                 case EndShopCommand es:             HandleEndShop(state, es, events);              break;
                 case ForceEndShopCommand fe:        HandleForceEndShop(state, fe, events);         break;
@@ -958,29 +957,6 @@ namespace Game.Core.Server
         private static int NextRemoveCost(Player player) =>
             ShopRemoveBaseCost + ShopRemoveCostIncrement * player.ShopRemovalsThisVisit;
 
-        private static void HandleBuyCard(GameState state, BuyCardCommand cmd, List<GameEvent> events)
-        {
-            if (!TryShopGuard(state, cmd, events, out var player)) return;
-
-            var offer = player.ShopOffers.Find(c => c.InstanceId == cmd.ShopCardInstanceId);
-            if (offer == null)
-            {
-                events.Add(new CommandRejectedEvent(cmd, "that card isn't in your shop offers"));
-                return;
-            }
-
-            int cost = FindDefinition(offer.DefinitionId)?.GoldCost ?? 0;
-            if (!MutationHelper.TrySpendGold(player, cost, events))
-            {
-                events.Add(new CommandRejectedEvent(cmd, $"not enough gold (have {player.Gold}, need {cost})"));
-                return;
-            }
-
-            player.ShopOffers.Remove(offer);
-            CardZones.TryAdd(state, offer, CardZone.Deck, events, out _);
-            events.Add(new CardBoughtEvent(player.Id, offer.InstanceId, cost));
-        }
-
         /// <summary>
         /// Deletes a card from the player's DRAW PILE. Cards in hand and guys
         /// already deployed are out of reach — the shop edits the pile you draw
@@ -1313,7 +1289,10 @@ namespace Game.Core.Server
             state.InterludeOpensUtc = null;
             foreach (var p in state.Players)
             {
-                p.ShopOffers.Clear();
+                // The lineup belongs to the visit: it is rolled fresh on every
+                // shop entry, so leaving it behind would only let a stale tile
+                // be rendered by anything that looked at PackStock off-phase.
+                p.PackStock.Clear();
                 // A pack still open when the timer runs out is submitted as it
                 // stands: the cards selected so far go into the deck (none
                 // selected = none added), the rest are discarded.
@@ -1372,19 +1351,46 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, "finish the pack you're opening first"));
                 return;
             }
-            // Stock is per shop slot. The buy consumes the first slot holding
-            // this pack that still has any left, so a pack sitting in two slots
-            // really can be bought twice.
-            var stock = player.FindBuyableStock(pack.Id);
-            if (stock == null)
-            {
-                events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is sold out"));
-                return;
-            }
             if (pack.TestOnly && !state.TestMode)
             {
                 events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} only exists in local test matches"));
                 return;
+            }
+
+            // Stock is per shop SLOT, so the buy has to name one. A click does
+            // (the same pack can sit in a free slot and a paid one); a dev
+            // command or a test passes -1 and takes any slot with stock left.
+            PackStockEntry stock;
+            if (cmd.SlotIndex >= 0)
+            {
+                stock = player.FindSlot(cmd.SlotIndex);
+                if (stock == null)
+                {
+                    events.Add(new CommandRejectedEvent(cmd, $"there is no shop slot {cmd.SlotIndex}"));
+                    return;
+                }
+                // A stale click — the slot was rerolled between the redraw and
+                // the click. Refuse rather than quietly buy the other pack.
+                if (stock.PackId != pack.Id)
+                {
+                    events.Add(new CommandRejectedEvent(cmd,
+                        $"that slot is holding the {PackCatalog.Get(stock.PackId)?.DisplayName ?? stock.PackId} now"));
+                    return;
+                }
+                if (!stock.CanBuy)
+                {
+                    events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is sold out"));
+                    return;
+                }
+            }
+            else
+            {
+                stock = player.FindBuyableStock(pack.Id);
+                if (stock == null)
+                {
+                    events.Add(new CommandRejectedEvent(cmd, $"the {pack.DisplayName} is sold out"));
+                    return;
+                }
             }
 
             // Affordability is checked BEFORE rolling: rolling advances
@@ -1392,8 +1398,9 @@ namespace Game.Core.Server
             // otherwise quietly shift every later roll in the match.
             // Priced for THIS player: an in-class slot is worth what their hero
             // can actually pull. Computed once so the check, the charge and the
-            // event can never disagree.
-            int price = pack.PriceFor(state, player);
+            // event can never disagree. A free SLOT costs nothing whatever the
+            // model says the pack in it is worth.
+            int price = stock.Free ? 0 : pack.PriceFor(state, player);
             if (player.Gold < price)
             {
                 events.Add(new CommandRejectedEvent(cmd, $"not enough gold (have {player.Gold}, need {price})"));
@@ -1567,6 +1574,49 @@ namespace Game.Core.Server
                         ? SlotType.Action : target, events);
                     events.Add(new DevActionEvent($"Jumped to {cmd.Arg}"));
                     break;
+
+                // The shop-slot effects, so they can be exercised from F1
+                // long before a spell or an augment grants one. Each is the
+                // same ShopSlotEffects call that plumbing will make.
+                case "rerolls":
+                    foreach (var p in targets) p.ShopRerolls += Math.Max(1, cmd.Value);
+                    events.Add(new DevActionEvent($"+{Math.Max(1, cmd.Value)} shop reroll(s)"));
+                    break;
+
+                case "packstock":
+                {
+                    int amount = Math.Max(1, cmd.Value);
+                    int touched = 0;
+                    foreach (var p in targets)
+                        touched += ShopSlotEffects.AddStock(state, p, Amount.All(), amount);
+                    events.Add(new DevActionEvent($"+{amount} stock on {touched} slot(s)"));
+                    break;
+                }
+
+                case "rerollshop":
+                {
+                    int rolled = 0;
+                    var problems = new List<string>();
+                    foreach (var p in targets)
+                        rolled += ShopSlotEffects.Reroll(state, p, Amount.All(), problems);
+                    events.Add(new DevActionEvent(rolled > 0
+                        ? $"rerolled {rolled} slot(s)"
+                        : "nothing to reroll: " + string.Join("; ", problems)));
+                    break;
+                }
+
+                case "bumpshop":
+                {
+                    int steps = Math.Max(1, cmd.Value);
+                    int bumped = 0;
+                    var problems = new List<string>();
+                    foreach (var p in targets)
+                        bumped += ShopSlotEffects.BumpTier(state, p, Amount.All(), steps, problems);
+                    events.Add(new DevActionEvent(bumped > 0
+                        ? $"bumped {bumped} slot(s) up {steps} tier(s)"
+                        : "nothing could step up: " + string.Join("; ", problems)));
+                    break;
+                }
 
                 case "simpack":
                 {
@@ -2169,58 +2219,84 @@ namespace Game.Core.Server
             {
                 player.ShopReady = false;
                 player.ShopRemovalsThisVisit = 0;
-                StockShopPacks(state, player);         // every slot's supply is back
                 player.OpenPack.Clear();
                 player.OpenPackSelected.Clear();
                 player.OpenPackId = null;
-                GenerateShopOffers(state, player, events);
+                StockShopPacks(state, player, events);   // a fresh lineup, fully stocked
+                events.Add(new ShopRefreshedEvent(player.Id));
             }
         }
 
         /// <summary>
-        /// Fills this player's shop with one slot per offerable pack, each
-        /// carrying the stock that pack brings (plus the player's
-        /// PackStockBonus). Stock is per SLOT, so once the v2 shop rolls a
-        /// lineup, the same pack landing in two slots will give two supplies —
-        /// only the slot keys change here, nothing else.
+        /// Rolls this player's shop lineup — one pack per authored shop slot
+        /// (tools/packs/catalog.py's set_shop), each carrying that slot's stock.
+        /// The lineup is STATE: the view renders Player.PackStock and never
+        /// decides for itself which packs exist, so the two can't drift.
+        ///
+        /// Content gaps (a slot whose pool matched nothing, an unreachable tier
+        /// weight) are reported as warnings rather than patched over — the slot
+        /// is simply left out, which is visible, instead of being filled with a
+        /// pack nobody asked for. See docs/PACKS_DESIGN.md.
         /// </summary>
-        private static void StockShopPacks(GameState state, Player player)
+        private static void StockShopPacks(GameState state, Player player, List<GameEvent> events)
         {
-            player.PackStock.Clear();
-            foreach (var pack in PackCatalog.All)
-            {
-                if (pack.TestOnly && !state.TestMode) continue;
-                player.PackStock.Add(new PackStockEntry
-                {
-                    SlotKey = pack.Id,     // one slot per pack until the v2 shop lands
-                    PackId = pack.Id,
-                    Remaining = pack.StockFor(player),
-                });
-            }
+            var problems = new List<string>();
+            player.PackStock = ShopRoller.Roll(state, player, player.PacksOfferedThisMatch, problems);
+
+            // No pack id: the gap is in the lineup, not inside one pack.
+            foreach (string problem in problems)
+                events.Add(new PackContentWarningEvent(player.Id, "", problem));
         }
 
         /// <summary>
-        /// ShopOfferCount offers, each rolled independently by <see cref="CardPoolRoller"/>:
-        /// first a pool (this hero's signed cards / a shared archetype / neutral
-        /// commons), then a rarity, then a random card matching that combo. Drawn
-        /// with replacement — duplicate offers are normal for a shop, and it keeps
-        /// every slot filled however small the catalog is. Stops early only if the
-        /// roller finds nothing this player could ever be offered.
+        /// Spends a reroll charge to put a different pack in one shop slot.
+        ///
+        /// Whether anything COULD change is decided before the charge is spent
+        /// and before any randomness is used — rolling to find out would shift
+        /// every later roll in the match, exactly like an unaffordable pack buy.
         /// </summary>
-        private static void GenerateShopOffers(GameState state, Player player, List<GameEvent> events)
+        private static void HandleRerollShopSlot(GameState state, RerollShopSlotCommand cmd,
+            List<GameEvent> events)
         {
-            player.ShopOffers.Clear();
+            if (!TryShopGuard(state, cmd, events, out var player)) return;
 
-            for (int i = 0; i < ShopOfferCount; i++)
+            if (player.OpenPack.Count > 0)
             {
-                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
-                if (def == null) break; // nothing offerable to this player at all
-
-                if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
-                    CardZones.TryAdd(state, card, CardZone.Shop, events, out _);
+                events.Add(new CommandRejectedEvent(cmd, "finish the pack you're opening first"));
+                return;
+            }
+            if (player.ShopRerolls <= 0)
+            {
+                events.Add(new CommandRejectedEvent(cmd, "you have no rerolls left"));
+                return;
             }
 
-            events.Add(new ShopRefreshedEvent(player.Id));
+            var entry = player.FindSlot(cmd.SlotIndex);
+            if (entry == null)
+            {
+                events.Add(new CommandRejectedEvent(cmd, $"no shop slot {cmd.SlotIndex}"));
+                return;
+            }
+            if (!ShopSlotEffects.CanReroll(state, player, entry, out string why))
+            {
+                events.Add(new CommandRejectedEvent(cmd, why));
+                return;
+            }
+
+            string before = entry.PackId;
+            var problems = new List<string>();
+            if (!ShopSlotEffects.TryReroll(state, player, entry, problems))
+            {
+                // CanReroll said yes, so this is a real inconsistency rather
+                // than the ordinary "nothing else fits" — report, charge nothing.
+                events.Add(new CommandRejectedEvent(cmd, "that slot could not be rerolled"));
+                return;
+            }
+
+            player.ShopRerolls--;
+            foreach (string problem in problems)
+                events.Add(new PackContentWarningEvent(player.Id, "", problem));
+            events.Add(new ShopSlotRerolledEvent(player.Id, entry.SlotIndex, before, entry.PackId, 1));
         }
 
         /// <summary>

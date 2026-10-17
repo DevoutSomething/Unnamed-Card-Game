@@ -281,20 +281,37 @@ through the match RNG, so the host stays the only authority.
 
 > `ALL` is an *Amount*. The list of every pack is `ALL_PACKS`.
 
-## Shop slots: a pool of packs, not one pack
+## The shop: a pool of packs per slot
 
-The shop is a list of slots, and a slot can hold a **pool** rather than a named
-pack — filtered and tier-weighted the same way a pack slot filters cards.
+The shop sells **packs and nothing else**. Its lineup is a list of slots at the
+bottom of `catalog.py`, and a slot either names one pack or holds a **pool** —
+filtered and tier-weighted the same way a pack slot filters cards. Change the
+number of slots by adding or removing lines; the shop UI sizes itself to fit.
+
+This is what ships today:
 
 ```python
 set_shop(
-    ShopSlot(pack="free", free=True, locked=True),   # slot 1: always the free pack
-    ShopSlot(tier_at_most=STANDARD) * 2,             # 2 everyday slots
-    ShopSlot(tags_any=["tribe"]),                    # a themed slot
-    ShopSlot(tier_at_least=PREMIUM),                 # a good slot
-    ShopSlot(tier=APEX, stock=1),                    # the feature slot
+    ShopSlot(pack="free", free=True, locked=True, rerollable=False),
+    ShopSlot(tier_at_most=STANDARD) * 2,     # two bread-and-butter slots
+    ShopSlot(tier_at_least=STANDARD) * 2,    # two that can step up
+    ShopSlot(tier_at_least=PREMIUM),         # one treat
+    ShopSlot(pack="test", locked=True, rerollable=False),
 )
 ```
+
+A pool slot picks among every pack that passes its filter, weighted by each
+pack's `shop_weight`. **A pack pinned to its own slot should set
+`shop_weight=0`**, or it can roll into a pool slot as well and show up twice —
+that is why the free and test packs do. A named slot ignores the weight, which
+is the point: being pinned is not winning a lottery.
+
+A slot whose pool matches nothing is **left out**, not filled with a
+substitute — the shop shows five tiles instead of six, and the generator warns
+you at build time. Same rule as everywhere else in packs: no fallbacks.
+
+A slot naming a test-only pack is skipped outside a local test match, which is
+how the Test Pack gets a slot of its own without costing you a real one.
 
 Pool filters (inline on `ShopSlot(...)`, or as `pool=PackFilter(...)`):
 
@@ -310,7 +327,27 @@ Slot options: `stock=` (override what the pack brings), `free=True`,
 `locked=True` (rerolls and slot effects skip it), `rerollable=False`,
 `weights_by_tier={PREMIUM: 70, FEATURE: 30}`.
 
-Because stock is per slot, **the same pack in two slots is two supplies.**
+Because stock is per slot, **the same pack in two slots is two supplies.** With
+today's four packs the two Standard-capped slots can only hold the Rare Pack, so
+it really does appear twice — and really can be bought twice.
+
+### What can happen to a slot mid-match
+
+`ShopSlotEffects` (Core/Server) is the one place anything changes a lineup, and
+every call takes an `Amount`, so "all of them" and "2 at random" mean the same
+thing in each:
+
+| Effect | What it does |
+|---|---|
+| `AddStock(amount, n)` | deepens a slot's supply |
+| `MakeFree(amount)` | that slot's pack costs nothing this visit |
+| `Reroll(amount)` | a different pack lands in the slot |
+| `BumpTier(amount, steps)` | re-rolls the slot against a raised tier floor |
+
+A **locked** slot is skipped by all of them. A reroll that has nothing else to
+roll is refused rather than quietly re-rolling the same pack back in, and it
+never costs the charge — `Player.ShopRerolls`, which spells, abilities, augments
+and tags will grant. Until something does, F1 ▸ SHOP SLOTS has a button for each.
 
 ---
 
@@ -393,11 +430,14 @@ them now is fine — they'll start working as the phases land.
 - **Player tags** (`requires_tags_*`) aren't checked yet — nothing grants tags.
 - **Keep modes** other than `ANY` roll correctly but the UI still shows plain ticking.
 - **Non-card slots** roll as empty — the resolver doesn't hand out gold or augments yet.
-- **`rerollable`** is recorded; nothing grants rerolls.
-- **`stock` works**, but nothing raises `PackStockBonus` yet, and the shop still
-  gives every pack exactly one slot, so duplicates can't happen until the v2 shop.
-- **`set_shop(...)` and `ShopSlot` are modelled but not yet read** — the shop still
-  lists every pack. `Amount` is live in C# and used by nothing yet.
-- **Tiers and `shop_weight`** are recorded; the shop still shows a fixed pack list and
-  individual card offers.
-- **Animations** are recorded; only the existing rip plays.
+- **`rerollable` is live**, but nothing in the game grants `Player.ShopRerolls`
+  yet — use F1 ▸ SHOP SLOTS ▸ +1 Reroll until an augment does.
+- **`stock` works** and so do the slot effects, but nothing raises
+  `PackStockBonus` by itself yet either.
+- **A per-slot DISCOUNT** (as opposed to free) isn't modelled; a tag that wants
+  "packs cost 20% less" has nowhere to put that number yet.
+- **Pack Studio doesn't edit the shop.** It preserves `set_shop(...)` exactly
+  across a save, but the lineup is hand-edited in `catalog.py` for now.
+- **Animations** (`idle_anim` / `hover_anim` / `open_anim` / `transmute_anim`) are
+  recorded; only the existing rip plays. The shop tile's hover lift, shadow and glow
+  are built in and are not these.

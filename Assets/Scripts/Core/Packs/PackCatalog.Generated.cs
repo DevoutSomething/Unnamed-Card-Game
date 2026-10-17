@@ -22,6 +22,7 @@ namespace Game.Core.Packs
                 Tier = PackTier.Basic,
                 ArtId = "free",
                 PriceOverride = 0,
+                ShopWeight = 0,
                 Slots = {
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
@@ -47,7 +48,6 @@ namespace Game.Core.Packs
                 DisplayName = "Rare Pack",
                 Description = "4 cards, mostly Rare or better.",
                 ArtId = "rare",
-                Stock = -1,
                 Slots = {
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
@@ -74,7 +74,6 @@ namespace Game.Core.Packs
                 Description = "4 cards, Rare or better - Mythics and Legendaries live here.",
                 Tier = PackTier.Premium,
                 ArtId = "legendary",
-                Stock = -1,
                 Slots = {
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
@@ -102,6 +101,7 @@ namespace Game.Core.Packs
                 Tier = PackTier.Feature,
                 ArtId = "test",
                 PriceOverride = 0,
+                ShopWeight = 0,
                 Stock = -1,
                 TestOnly = true,
                 ShuffleOrder = true,
@@ -124,5 +124,38 @@ namespace Game.Core.Packs
         /// <summary>Every generated pack, in authoring order.</summary>
         public static readonly IReadOnlyList<PackDefinition> Packs =
             new List<PackDefinition> { Free, Rare, Legendary, Test };
+
+        /// <summary>The shop lineup, left to right - one entry per pack
+        /// position. Authored with set_shop(...) in catalog.py.</summary>
+        public static readonly IReadOnlyList<ShopSlot> ShopSlots =
+            new List<ShopSlot>
+            {
+                new ShopSlot {
+                    PackId = "free",
+                    Free = true,
+                    Locked = true,
+                    Rerollable = false,
+                },
+                new ShopSlot {
+                    Pool = new PackFilter { TierAtMost = PackTier.Standard },
+                },
+                new ShopSlot {
+                    Pool = new PackFilter { TierAtMost = PackTier.Standard },
+                },
+                new ShopSlot {
+                    Pool = new PackFilter { TierAtLeast = PackTier.Standard },
+                },
+                new ShopSlot {
+                    Pool = new PackFilter { TierAtLeast = PackTier.Standard },
+                },
+                new ShopSlot {
+                    Pool = new PackFilter { TierAtLeast = PackTier.Premium },
+                },
+                new ShopSlot {
+                    PackId = "test",
+                    Locked = true,
+                    Rerollable = false,
+                },
+            };
     }
 }

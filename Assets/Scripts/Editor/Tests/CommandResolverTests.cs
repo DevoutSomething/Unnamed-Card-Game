@@ -5,6 +5,7 @@ using Game.Cards;
 using Game.Core.Commands;
 using Game.Core.Events;
 using Game.Core.Heroes;
+using Game.Core.Packs;
 using Game.Core.Server;
 using Game.Core.State;
 using UnityEngine;
@@ -452,14 +453,33 @@ namespace Game.Core.Tests
         private static GameState NewShopGame(int seed = 42) => NewGameWithHero(ShopHero, seed);
 
         [Test]
-        public void Shop_EnteringPhase_PopulatesTenOffersPerPlayer()
+        public void Shop_EnteringPhase_DealsEachPlayerTheAuthoredPackLineup()
         {
+            // The shop sells PACKS and nothing else. Its lineup is state
+            // (Player.PackStock), one entry per authored shop slot, so the
+            // view renders it instead of deciding for itself what is on sale.
             ConfigureShopCatalog();
             var state = NewShopGame();
             AdvanceToShop(state);
 
             foreach (var p in state.Players)
-                Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id} shop offers");
+            {
+                Assert.IsNotEmpty(p.PackStock, $"P{p.Id} got a lineup");
+                var seenSlots = new List<int>();
+                foreach (var entry in p.PackStock)
+                {
+                    Assert.IsNotNull(PackCatalog.Get(entry.PackId),
+                        $"P{p.Id} slot {entry.SlotIndex} holds a real pack");
+                    CollectionAssert.DoesNotContain(seenSlots, entry.SlotIndex,
+                        "one entry per slot");
+                    seenSlots.Add(entry.SlotIndex);
+                }
+                // The first slot is the authored freebie, pinned and locked.
+                var first = p.PackStock[0];
+                Assert.AreEqual("free", first.PackId);
+                Assert.IsTrue(first.Free, "the guaranteed free slot");
+                Assert.IsTrue(first.Locked, "and nothing may reroll it away");
+            }
         }
 
         // ----- shop hero/archetype filtering -----
@@ -513,15 +533,10 @@ namespace Game.Core.Tests
             CardCatalogRuntime.Configure(defs);
 
             var state = NewGameWithHero("mage_hero");
-            AdvanceToShop(state);
 
-            foreach (var p in state.Players)
-            {
-                Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id}: shop filled from your own class cards");
-                foreach (var offer in p.ShopOffers)
-                    StringAssert.StartsWith("mage_", offer.DefinitionId,
-                        $"P{p.Id}: another hero's signed card {offer.DefinitionId} must not be offered");
-            }
+            foreach (var id in RollMany(state, state.Players[0]))
+                StringAssert.StartsWith("mage_", id,
+                    $"another hero's signed card {id} must never be offered");
         }
 
         [Test]
@@ -538,15 +553,13 @@ namespace Game.Core.Tests
             CardCatalogRuntime.Configure(defs);
 
             var state = NewGameWithHero("mage_hero");
-            AdvanceToShop(state);
 
-            foreach (var p in state.Players)
-            {
-                Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id}: shop filled");
-                foreach (var offer in p.ShopOffers)
-                    Assert.IsTrue(offer.DefinitionId.StartsWith("mage_") || offer.DefinitionId.StartsWith("neutral_"),
-                        $"P{p.Id}: only the hero's own class cards and neutral cards, got {offer.DefinitionId}");
-            }
+            var rolled = RollMany(state, state.Players[0]);
+            foreach (var id in rolled)
+                Assert.IsTrue(id.StartsWith("mage_") || id.StartsWith("neutral_"),
+                    $"only the hero's own class cards and neutral cards, got {id}");
+            Assert.IsTrue(rolled.Exists(id => id.StartsWith("neutral_")),
+                "neutral cards really are offered, not merely not-excluded");
         }
 
         [Test]
@@ -561,77 +574,25 @@ namespace Game.Core.Tests
             CardCatalogRuntime.Configure(defs);
 
             var state = NewGameWithHero("mage_hero");
-            AdvanceToShop(state);
 
-            foreach (var p in state.Players)
+            var rolled = RollMany(state, state.Players[0]);
+            Assert.IsNotEmpty(rolled, "a signed off-class card is still offerable");
+            foreach (var id in rolled) StringAssert.StartsWith("signed_tank_", id);
+        }
+
+        /// <summary>What the hero pool actually hands out, sampled. This is the
+        /// one rule the shop, the draft and every hero-pool pack slot share
+        /// (CardPoolRoller.ClassifyForPlayer), so it is tested here directly
+        /// rather than through whichever feature happens to call it.</summary>
+        private static List<string> RollMany(GameState state, Player player, int count = 60)
+        {
+            var rolled = new List<string>();
+            for (int i = 0; i < count; i++)
             {
-                Assert.AreEqual(10, p.ShopOffers.Count);
-                foreach (var offer in p.ShopOffers)
-                    StringAssert.StartsWith("signed_tank_", offer.DefinitionId);
+                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
+                if (def != null) rolled.Add(def.CardId);
             }
-        }
-
-        [Test]
-        public void Shop_FillsEverySlot_EvenWhenFewerDistinctCardsExistThanSlots()
-        {
-            // Only 3 distinct non-Commons, but the shop still offers 10 —
-            // offers are drawn with replacement, so a small catalog repeats
-            // rather than silently under-filling the shop.
-            ConfigureShopCatalog(3);
-            var state = NewShopGame();
-            AdvanceToShop(state);
-
-            foreach (var p in state.Players)
-                Assert.AreEqual(10, p.ShopOffers.Count, $"P{p.Id} shop offers");
-        }
-
-        [Test]
-        public void Shop_OffersAreDistinctInstances_EvenWhenDefinitionsRepeat()
-        {
-            ConfigureShopCatalog(2);
-            var state = NewShopGame();
-            AdvanceToShop(state);
-            var offers = state.Players[0].ShopOffers;
-
-            var ids = offers.ConvertAll(c => c.InstanceId);
-            CollectionAssert.AllItemsAreUnique(ids,
-                "duplicate offers must still be separate instances, so buying one leaves the rest");
-        }
-
-        [Test]
-        public void BuyCard_MovesOfferIntoDeckAndDeductsGold()
-        {
-            ConfigureShopCatalog();
-            var state = NewShopGame();
-            AdvanceToShop(state);
-            var p0 = state.Players[0];
-            p0.Gold = 999;
-            var offer = p0.ShopOffers[0];
-            int deckBefore = p0.Deck.Count;
-
-            var events = Submit(state, new BuyCardCommand(0, offer.InstanceId));
-
-            AssertNoRejections(events);
-            Assert.IsTrue(p0.Deck.Contains(offer), "bought card lands in the deck");
-            Assert.IsFalse(p0.ShopOffers.Contains(offer), "no longer offered");
-            Assert.AreEqual(deckBefore + 1, p0.Deck.Count);
-            Assert.AreEqual(999 - 10, p0.Gold, "GoldCost deducted");
-        }
-
-        [Test]
-        public void BuyCard_RejectedWhenTooExpensive()
-        {
-            ConfigureShopCatalog();
-            var state = NewShopGame();
-            AdvanceToShop(state);
-            var p0 = state.Players[0];
-            p0.Gold = 0;
-            var offer = p0.ShopOffers[0];
-
-            var events = Submit(state, new BuyCardCommand(0, offer.InstanceId));
-
-            AssertRejected(events);
-            Assert.IsTrue(p0.ShopOffers.Contains(offer), "offer untouched after rejection");
+            return rolled;
         }
 
         [Test]
@@ -735,7 +696,7 @@ namespace Game.Core.Tests
             AssertNoRejections(events1);
             Assert.AreEqual(SlotType.Action, state.CurrentSlotType, "both ready -> rotation advances");
             foreach (var p in state.Players)
-                Assert.AreEqual(0, p.ShopOffers.Count, "offers cleared on leaving the shop");
+                Assert.AreEqual(0, p.PackStock.Count, "the lineup is cleared on leaving the shop");
         }
 
         [Test]
@@ -743,7 +704,7 @@ namespace Game.Core.Tests
         {
             var state = NewGame(); // still in the opening Action slot
 
-            AssertRejected(Submit(state, new BuyCardCommand(0, ShopCardInstanceId: 1)));
+            AssertRejected(Submit(state, new BuyPackCommand(0, "free")));
             AssertRejected(Submit(state, new RemoveCardFromDeckCommand(0, DeckCardInstanceId: 1)));
             AssertRejected(Submit(state, new EndShopCommand(0)));
         }
@@ -795,7 +756,7 @@ namespace Game.Core.Tests
             Assert.IsNull(state.ShopDeadlineUtc, "cleared on leaving the shop");
             Assert.IsNull(state.InterludeOpensUtc, "and so is the opening pause");
             foreach (var p in state.Players)
-                Assert.AreEqual(0, p.ShopOffers.Count);
+                Assert.AreEqual(0, p.PackStock.Count);
         }
 
         [Test]
@@ -807,8 +768,7 @@ namespace Game.Core.Tests
             var p0 = state.Players[0];
 
             Submit(state, new EndShopCommand(0));
-            var offer = p0.ShopOffers[0];
-            var events = Submit(state, new BuyCardCommand(0, offer.InstanceId));
+            var events = Submit(state, new BuyPackCommand(0, "free"));
 
             AssertRejected(events);
         }

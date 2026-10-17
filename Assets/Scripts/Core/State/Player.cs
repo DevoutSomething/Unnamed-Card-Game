@@ -32,13 +32,14 @@ namespace Game.Core.State {
         public List<CardInstance> cardsInHand = new List<CardInstance>();
         public List<CardInstance> Deck = new List<CardInstance>();
 
-        // Cards currently offered to this player in the shop phase.
-        public List<CardInstance> ShopOffers = new List<CardInstance>();
-
         // Shop-visit-scoped state, reset every time a Shop slot begins (see
         // CommandResolver.EnterShop). ShopReady latches once the player has
         // signaled they're done shopping; ShopRemovalsThisVisit drives the
         // removal cost's scaling (5, 10, 15, ...).
+        //
+        // The shop sells PACKS only — there are no individual card offers any
+        // more (docs/PACKS_DESIGN.md, phase 5). What is on sale lives in
+        // PackStock below, one entry per shop slot.
         public bool ShopReady;
         public int ShopRemovalsThisVisit;
 
@@ -59,9 +60,34 @@ namespace Game.Core.State {
         /// state it is NOT cleared between shops.</summary>
         public int PackStockBonus;
 
-        /// <summary>The stock entry a buy should consume: the first slot
-        /// holding this pack that still has something left. Null if the pack
-        /// isn't offered, or every slot of it is sold out.</summary>
+        /// <summary>Reroll charges: each one re-rolls which pack sits in one
+        /// unlocked shop slot (RerollShopSlotCommand). Granted by spells, guy
+        /// abilities, augments and tags; a lasting resource, so unspent ones
+        /// carry to the next shop.</summary>
+        public int ShopRerolls;
+
+        /// <summary>Every pack this player has been SHOWN this match, in the
+        /// order it appeared. Only a pack marked OncePerMatch reads it, but it
+        /// is recorded for all of them so the rule can't be retro-fitted
+        /// wrongly later. Never cleared — "this match" is the point.</summary>
+        public List<string> PacksOfferedThisMatch = new List<string>();
+
+        /// <summary>The shop slot at this position, whatever is in it.</summary>
+        public PackStockEntry FindSlot(int slotIndex)
+        {
+            foreach (var entry in PackStock)
+                if (entry.SlotIndex == slotIndex) return entry;
+            return null;
+        }
+
+        /// <summary>The stock entry a buy should consume when only a pack id
+        /// was named: the first slot holding it that still has something left.
+        /// Null if the pack isn't offered, or every slot of it is sold out.
+        ///
+        /// A click in the shop names the SLOT instead — with the same pack
+        /// possibly sitting in a free slot and a paid one, "buy the Rare Pack"
+        /// is genuinely ambiguous. This is for dev commands and tests, which
+        /// only care that they get one.</summary>
         public PackStockEntry FindBuyableStock(string packId)
         {
             foreach (var entry in PackStock)

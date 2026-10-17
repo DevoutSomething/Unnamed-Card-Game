@@ -29,5 +29,12 @@ namespace Game.Core.Packs
                 //     Slots = { new PackSlot { Filter = new CardFilter { HeroPool = true } } },
                 // },
             };
+
+        /// <summary>
+        /// A hand-written shop lineup. Null or empty = use the authored one
+        /// from catalog.py (the normal case). Anything here replaces the whole
+        /// lineup, not part of it.
+        /// </summary>
+        public static readonly IReadOnlyList<ShopSlot> ShopSlots = null;
     }
 }

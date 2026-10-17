@@ -441,14 +441,6 @@ namespace Game.Client
         // SHOP (wired to ShopView's buttons)
         // ---------------------------------------------------------------
 
-        /// <summary>Shop offer card clicked: buy it into ShopViewerId's deck.</summary>
-        public void BuyCard(CardInstance offer)
-        {
-            if (_server.State.IsGameOver) return;
-            _server.Submit(new BuyCardCommand(ShopViewerId, offer.InstanceId));
-            Redraw();
-        }
-
         /// <summary>Deck card's Remove button clicked: pay this visit's scaling cost.</summary>
         public void RemoveCardFromDeck(CardInstance card)
         {
@@ -483,11 +475,22 @@ namespace Game.Client
             Redraw();
         }
 
-        /// <summary>A pack in the shop clicked: buy and open it for ShopViewerId.</summary>
-        public void BuyPack(string packId)
+        /// <summary>A pack tile in the shop clicked: buy and open it for
+        /// ShopViewerId. The SLOT is sent, not just the pack — the same pack can
+        /// sit in a free slot and a paid one, and each slot has its own stock.</summary>
+        public void BuyPack(string packId, int slotIndex)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new BuyPackCommand(ShopViewerId, packId));
+            _server.Submit(new BuyPackCommand(ShopViewerId, packId, slotIndex));
+            Redraw();
+        }
+
+        /// <summary>A shop slot's reroll button clicked: spend one charge to
+        /// put a different pack there.</summary>
+        public void RerollShopSlot(int slotIndex)
+        {
+            if (_server.State.IsGameOver) return;
+            _server.Submit(new RerollShopSlotCommand(ShopViewerId, slotIndex));
             Redraw();
         }
 

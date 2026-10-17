@@ -99,10 +99,35 @@ PACK_MAP = {
     "shuffle_order": "ShuffleOrder",
 }
 
+# One shop slot. `pool` and `weights_by_tier` are emitted by hand, so they are
+# deliberately absent here.
+SHOP_SLOT_MAP = {
+    "pack": "PackId",
+    "stock": "StockOverride",
+    "free": "Free",
+    "locked": "Locked",
+    "rerollable": "Rerollable",
+}
+
+PACK_FILTER_MAP = {
+    "tier": "TierExact",
+    "tier_at_least": "TierAtLeast",
+    "tier_at_most": "TierAtMost",
+    "tags_any": "TagsAny",
+    "tags_all": "TagsAll",
+    "tags_none": "TagsNone",
+    "pack_ids": "PackIds",
+    "exclude_pack_ids": "ExcludePackIds",
+    "price_min": "PriceMin",
+    "price_max": "PriceMax",
+    "affordable": "Affordable",
+}
+
 # Fields whose value is a C# enum member rather than a literal.
 ENUM_OF = {
     "rarity": "Rarity", "rarity_at_least": "Rarity", "rarity_at_most": "Rarity",
     "kind": "PackCardKind", "tier": "PackTier",
+    "tier_at_least": "PackTier", "tier_at_most": "PackTier",
 }
 LIST_ENUM_OF = {"archetypes_any": "Archetype", "archetypes_all": "Archetype",
                 "archetypes_none": "Archetype"}
@@ -172,6 +197,110 @@ def validate(packs) -> list[str]:
             problems += _check_filter(pack.id, where, slot.filter)
 
     return problems
+
+
+def validate_shop(slots, packs) -> tuple[list[str], list[str]]:
+    """(errors, warnings) for the authored shop lineup.
+
+    An empty slot is a warning rather than an error: "tier_at_least=APEX" is a
+    perfectly reasonable thing to write the day before you author the Apex pack,
+    and the game copes (the slot simply isn't dealt). It is still worth saying
+    out loud, because the shop quietly showing five tiles instead of six is
+    exactly the kind of thing nobody notices for a week.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not slots:
+        errors.append("shop: set_shop(...) was never called, so the shop would "
+                      "offer no packs at all")
+        return errors, warnings
+
+    by_id = {pack.id: pack for pack in packs}
+    ids = set(by_id)
+
+    for index, slot in enumerate(slots):
+        broken = len(errors)
+
+        def bad(msg, _i=index):
+            errors.append(f"shop slot {_i}: {msg}")
+
+        pool_fields = [name for name in model._PACK_FILTER_FIELDS
+                       if getattr(slot.pool, name) != default_of(slot.pool, name)]
+
+        if slot.pack is not None:
+            if slot.pack not in ids:
+                bad(f"names unknown pack '{slot.pack}'")
+            if pool_fields:
+                bad(f"names pack '{slot.pack}' and also sets {sorted(pool_fields)} - "
+                    "a named slot never rolls, so the pool would be silently ignored")
+            if slot.weights_by_tier:
+                bad(f"names pack '{slot.pack}' and also sets weights_by_tier - "
+                    "a named slot never rolls")
+
+        if slot.stock is not None and slot.stock < 1:
+            bad(f"stock must be 1 or more, or None to use what the pack brings "
+                f"(got {slot.stock})")
+
+        for name in ("tier", "tier_at_least", "tier_at_most"):
+            value = getattr(slot.pool, name)
+            if value is not None and value not in model.TIERS:
+                bad(f"{name}={_short(value)} is not a tier {model.TIERS}")
+
+        for pack_id in list(slot.pool.pack_ids) + list(slot.pool.exclude_pack_ids):
+            if pack_id not in ids:
+                bad(f"pool names unknown pack '{pack_id}'")
+
+        for tier, weight in (slot.weights_by_tier or {}).items():
+            if tier not in model.TIERS:
+                bad(f"'{tier}' is not a tier")
+            if weight < 0:
+                bad(f"weight for {tier} is negative")
+        if slot.weights_by_tier is not None and not any(slot.weights_by_tier.values()):
+            bad("every tier weight is zero")
+
+        low, high = slot.pool.price_min, slot.pool.price_max
+        if low is not None and high is not None and low > high:
+            bad(f"price_min {low} is above price_max {high}")
+
+        # Only worth asking "can anything fill this?" once the slot makes
+        # sense at all — a slot with a misspelled tier would otherwise crash
+        # the check it has already failed.
+        if slot.pack is None and len(errors) == broken and not _static_matches(slot, by_id):
+            warnings.append(f"shop slot {index}: no pack can fill it today "
+                            "(it will simply be left empty)")
+
+    return errors, warnings
+
+
+def _static_matches(slot, by_id) -> list:
+    """Packs a pool slot could roll, judging only what is knowable at build
+    time. Price and affordability depend on who is shopping, so they are not
+    considered here."""
+    out = []
+    for pack in by_id.values():
+        if pack.shop_weight <= 0:
+            continue
+        pool = slot.pool
+        if pool.tier is not None and pack.tier != pool.tier:
+            continue
+        rank = model.TIERS.index(pack.tier)
+        if pool.tier_at_least is not None and rank < model.TIERS.index(pool.tier_at_least):
+            continue
+        if pool.tier_at_most is not None and rank > model.TIERS.index(pool.tier_at_most):
+            continue
+        if pool.pack_ids and pack.id not in pool.pack_ids:
+            continue
+        if pack.id in pool.exclude_pack_ids:
+            continue
+        if pool.tags_any and not any(tag in pack.tags for tag in pool.tags_any):
+            continue
+        if any(tag not in pack.tags for tag in pool.tags_all):
+            continue
+        if any(tag in pack.tags for tag in pool.tags_none):
+            continue
+        out.append(pack)
+    return out
 
 
 def _short(value) -> str:
@@ -244,12 +373,16 @@ def default_of(obj, name):
     return MISSING
 
 
-def emit_assignments(obj, mapping) -> list[str]:
-    """`Name = value,` lines for every field that differs from its default."""
+def emit_assignments(obj, mapping, unlimited_stock: bool = False) -> list[str]:
+    """`Name = value,` lines for every field that differs from its default.
+
+    `unlimited_stock` is for Pack.stock, where None means "never runs out".
+    A ShopSlot's stock=None means the opposite kind of nothing — "use whatever
+    the pack brings" — so it must fall through and emit no line at all."""
     lines = []
     for py_name, cs_name in mapping.items():
         value = getattr(obj, py_name)
-        if py_name == "stock" and value is None:
+        if unlimited_stock and py_name == "stock" and value is None:
             value = -1                      # PackStockEntry.Unlimited
         if value is None or value == default_of(obj, py_name):
             continue
@@ -309,10 +442,38 @@ def emit_slot(slot, indent: str) -> str:
     return "new PackSlot {" + body + f"\n{indent}}}"
 
 
+def emit_pack_filter(flt) -> str:
+    lines = emit_assignments(flt, PACK_FILTER_MAP)
+    if not lines:
+        return ""
+    return "new PackFilter { " + " ".join(lines).rstrip(",") + " }"
+
+
+def emit_shop_slot(slot, indent: str) -> str:
+    inner = indent + "    "
+    lines = []
+
+    pool_text = emit_pack_filter(slot.pool)
+    if pool_text:
+        lines.append(f"Pool = {pool_text},")
+
+    if slot.weights_by_tier:
+        pairs = ", ".join(f"{{ PackTier.{tier}, {weight} }}"
+                          for tier, weight in slot.weights_by_tier.items() if weight)
+        lines.append(f"WeightsByTier = new Dictionary<PackTier, int> {{ {pairs} }},")
+
+    lines += emit_assignments(slot, SHOP_SLOT_MAP)
+
+    if not lines:
+        return "new ShopSlot()"
+    body = "".join(f"\n{inner}{line}" for line in lines)
+    return "new ShopSlot {" + body + f"\n{indent}}}"
+
+
 def emit_pack(pack) -> str:
     lines = [f"Id = {cs_string(pack.id)},",
              f"DisplayName = {cs_string(pack.name)},"]
-    lines += emit_assignments(pack, PACK_MAP)
+    lines += emit_assignments(pack, PACK_MAP, unlimited_stock=True)
 
     slot_texts = [emit_slot(slot, " " * 20) for slot in pack.slots]
     lines.append("Slots = {\n" + "".join(
@@ -332,7 +493,7 @@ def field_name(pack_id: str) -> str:
     return "".join(part.capitalize() for part in pack_id.split("_"))
 
 
-def generate(packs) -> str:
+def generate(packs, shop) -> str:
     out = [
         "// <auto-generated>",
         "//     DO NOT EDIT THIS FILE.",
@@ -361,6 +522,17 @@ def generate(packs) -> str:
         "        /// <summary>Every generated pack, in authoring order.</summary>",
         "        public static readonly IReadOnlyList<PackDefinition> Packs =",
         f"            new List<PackDefinition> {{ {names} }};",
+        "",
+        "        /// <summary>The shop lineup, left to right - one entry per pack",
+        "        /// position. Authored with set_shop(...) in catalog.py.</summary>",
+        "        public static readonly IReadOnlyList<ShopSlot> ShopSlots =",
+        "            new List<ShopSlot>",
+        "            {",
+    ]
+    for slot in shop:
+        out.append(f"                {emit_shop_slot(slot, ' ' * 16)},")
+    out += [
+        "            };",
         "    }",
         "}",
         "",
@@ -379,22 +551,28 @@ def main() -> int:
     args = parser.parse_args()
 
     packs = [pack.resolved() for pack in model.ALL_PACKS]
+    shop = list(model.SHOP)
 
     problems = validate(packs)
+    shop_errors, shop_warnings = validate_shop(shop, packs)
+    problems += shop_errors
     if problems:
         print(f"{len(problems)} problem(s):", file=sys.stderr)
         for line in problems:
             print(f"  {line}", file=sys.stderr)
         return 1
+    for line in shop_warnings:
+        print(f"warning: {line}", file=sys.stderr)
 
-    text = generate(packs)
+    text = generate(packs, shop)
 
     if args.to_stdout:
         print(text)
         return 0
     if args.check:
         print(f"ok: {len(packs)} pack(s), "
-              f"{sum(len(p.slots) for p in packs)} slot(s)")
+              f"{sum(len(p.slots) for p in packs)} slot(s), "
+              f"{len(shop)} shop slot(s)")
         return 0
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -404,7 +582,8 @@ def main() -> int:
         return 0
     OUT_PATH.write_text(text, encoding="utf-8")
     print(f"wrote {OUT_PATH.relative_to(ROOT)} - {len(packs)} pack(s), "
-          f"{sum(len(p.slots) for p in packs)} slot(s)")
+          f"{sum(len(p.slots) for p in packs)} slot(s), "
+          f"{len(shop)} shop slot(s)")
     return 0
 
 

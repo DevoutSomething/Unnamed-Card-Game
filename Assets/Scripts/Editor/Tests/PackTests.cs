@@ -141,9 +141,18 @@ namespace Game.Core.Tests
             var state = NewGameInShop(stockBonus: 1);
             var p0 = state.Players[0];
 
+            Assert.IsNotEmpty(p0.PackStock, "the shop dealt a lineup");
+            foreach (var entry in p0.PackStock)
+            {
+                var pack = PackCatalog.Get(entry.PackId);
+                if (pack.Stock == PackStockEntry.Unlimited)
+                    Assert.IsTrue(entry.IsUnlimited,
+                        $"{pack.Id}: an unlimited slot ignores the bonus");
+                else
+                    Assert.AreEqual(pack.Stock + 1, entry.Remaining,
+                        $"{pack.Id}: the pack's own stock plus the bonus");
+            }
             Assert.AreEqual(2, p0.RemainingStockOf("free"), "1 from the pack + 1 bonus");
-            Assert.AreEqual(PackStockEntry.Unlimited, p0.RemainingStockOf("rare"),
-                "an unlimited slot ignores the bonus");
 
             AssertNoRejections(Submit(state, new BuyPackCommand(0, PackCatalog.Get("free").Id)));
             Submit(state, new ResolvePackCommand(0, new int[0]));
@@ -160,13 +169,13 @@ namespace Game.Core.Tests
         public void StockIsPerSlot_SoTheSamePackInTwoSlotsCanBeBoughtTwice()
         {
             // The point of per-slot stock: a slot's supply belongs to the slot,
-            // not to the pack's identity. The v2 shop will roll lineups that
-            // can repeat a pack; this is the behaviour it relies on.
+            // not to the pack's identity. The shop rolls lineups that can
+            // repeat a pack; this is the behaviour that relies on.
             var state = NewGameInShop();
             var p0 = state.Players[0];
             p0.PackStock.Add(new PackStockEntry
             {
-                SlotKey = "free#2", PackId = "free", Remaining = 1,
+                SlotIndex = 99, PackId = "free", Remaining = 1, Free = true,
             });
             Assert.AreEqual(2, p0.RemainingStockOf("free"), "two slots, one each");
 
@@ -181,7 +190,10 @@ namespace Game.Core.Tests
         [Test]
         public void RarePack_ChargesItsPrice_AndCanBeBoughtRepeatedly()
         {
-            var state = NewGameInShop();
+            // Every slot is stocked 1 deep by default, so buying the same pack
+            // twice needs either two slots of it or a stock bonus. The bonus is
+            // the one that doesn't depend on how the lineup happened to roll.
+            var state = NewGameInShop(stockBonus: 4);
             var p0 = state.Players[0];
             // The price the RESOLVER will charge: packs are model-priced per
             // hero, so the global PackDefinition.GoldCost is a different number.
@@ -266,7 +278,7 @@ namespace Game.Core.Tests
             // and the rest renormalized, which keeps the pack full without
             // inventing a substitute. The content gap is reported instead of
             // being papered over — see PackRoller.
-            var state = NewGameInShop();
+            var state = NewGameInShop(stockBonus: 200);   // deep enough for 60 buys
             var p0 = state.Players[0];
             var seen = new List<string>();
             var warnings = new List<PackContentWarningEvent>();

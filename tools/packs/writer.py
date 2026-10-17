@@ -12,6 +12,9 @@ catalog. It also keeps a .bak of the previous file.
 What is NOT preserved: loose comments in catalog.py, and variables like
 IN_CLASS that several packs share. Per-pack reasoning belongs in the pack's
 `note=` field, which IS written back out as a comment.
+
+The shop lineup (set_shop) is written back out too. It has to be: a save that
+emitted only the packs would silently leave the game with no shop at all.
 """
 
 from __future__ import annotations
@@ -257,19 +260,89 @@ def pack_source(pack: model.Pack) -> str:
     return out
 
 
-def catalog_source(packs: Iterable[model.Pack]) -> str:
+def pack_filter_args(flt: model.PackFilter) -> List[str]:
+    """Only the pool fields that differ from their defaults."""
+    out = []
+    for name in flt.__dataclass_fields__:
+        value = getattr(flt, name)
+        if value == _default(flt, name):
+            continue
+        if name in ("tier", "tier_at_least", "tier_at_most"):
+            out.append(f"{name}={TIER_CONST.get(value, py(value))}")
+        elif isinstance(value, list):
+            out.append(f"{name}={str_list(value)}")
+        else:
+            out.append(f"{name}={py(value)}")
+    return out
+
+
+def tier_weights_expr(weights: dict) -> str:
+    parts = [f"{TIER_CONST.get(tier, py(tier))}: {amount}"
+             for tier, amount in weights.items()]
+    return "{" + ", ".join(parts) + "}"
+
+
+def shop_slot_expr(slot: model.ShopSlot) -> str:
+    args: List[str] = []
+    if slot.pack is not None:
+        args.append(f"pack={py(slot.pack)}")
+    args += pack_filter_args(slot.pool)
+    if slot.weights_by_tier is not None:
+        args.append("weights_by_tier=" + tier_weights_expr(slot.weights_by_tier))
+    for name in ("stock", "free", "locked", "rerollable"):
+        value = getattr(slot, name)
+        if value != _default(slot, name):
+            args.append(f"{name}={py(value)}")
+    return "ShopSlot(" + ", ".join(args) + ")"
+
+
+SHOP_HEADING = """
+# ---------------------------------------------------------------------------
+# THE SHOP - the lineup, slot by slot, left to right. A slot either names one
+# pack or describes a pool to roll from; stock is counted per SLOT, so the same
+# pack in two slots is two purchases.
+# ---------------------------------------------------------------------------
+
+"""
+
+
+def shop_source(slots: Iterable[model.ShopSlot]) -> str:
+    """Identical consecutive slots collapse to `ShopSlot(...) * n`, the way a
+    person would have written them."""
+    slots = list(slots)
+    if not slots:
+        return ""
+
+    groups: List[tuple[str, int]] = []
+    for slot in slots:
+        text = shop_slot_expr(slot)
+        if groups and groups[-1][0] == text:
+            groups[-1] = (text, groups[-1][1] + 1)
+        else:
+            groups.append((text, 1))
+
+    lines = [(f"{text} * {count}" if count > 1 else text) for text, count in groups]
+    return SHOP_HEADING + "set_shop(\n" + "".join(f"    {line},\n" for line in lines) + ")\n"
+
+
+def catalog_source(packs: Iterable[model.Pack], shop: Iterable[model.ShopSlot] = None) -> str:
+    if shop is None:
+        shop = model.SHOP
     body = "\n".join(pack_source(p) for p in packs)
-    return HEADER + "\n" + body
+    return HEADER + "\n" + body + shop_source(shop)
 
 
-def round_trips(packs: Iterable[model.Pack]) -> tuple[bool, str]:
+def round_trips(packs: Iterable[model.Pack],
+                shop: Iterable[model.ShopSlot] = None) -> tuple[bool, str]:
     """Emit, re-read what we emitted, emit again, and compare.
 
     If the two disagree, this writer cannot faithfully represent one of these
-    packs and must not touch the file.
+    packs (or the shop) and must not touch the file.
     """
     packs = list(packs)
-    first = catalog_source(packs)
+    # Read the live shop BEFORE entering the scratch registry, which clears it.
+    shop = list(model.SHOP) if shop is None else list(shop)
+    first = catalog_source(packs, shop)
     namespace = {}
     with model.scratch_registry():
         try:
@@ -277,7 +350,7 @@ def round_trips(packs: Iterable[model.Pack]) -> tuple[bool, str]:
                  {"__name__": "packs.catalog", "__package__": "packs"}, namespace)
         except Exception as exc:
             return False, f"the generated catalog does not run: {exc}"
-        second = catalog_source(list(model.ALL_PACKS))
+        second = catalog_source(list(model.ALL_PACKS), list(model.SHOP))
     if first != second:
         for a, b in zip(first.splitlines(), second.splitlines()):
             if a != b:
@@ -286,15 +359,17 @@ def round_trips(packs: Iterable[model.Pack]) -> tuple[bool, str]:
     return True, ""
 
 
-def write_catalog(packs: Iterable[model.Pack], path: pathlib.Path | None = None) -> str:
+def write_catalog(packs: Iterable[model.Pack], path: pathlib.Path | None = None,
+                  shop: Iterable[model.ShopSlot] = None) -> str:
     """Write catalog.py, refusing if it would not round-trip. Returns a message."""
     packs = list(packs)
-    ok, why = round_trips(packs)
+    shop = list(model.SHOP) if shop is None else list(shop)
+    ok, why = round_trips(packs, shop)
     if not ok:
         raise ValueError("refusing to save - " + why)
 
     path = path or CATALOG_PATH
-    text = catalog_source(packs)
+    text = catalog_source(packs, shop)
     if path.exists():
         current = path.read_text(encoding="utf-8")
         if current == text:

@@ -9,20 +9,18 @@ ever mentioned in a chat message.
 
 | # | Thing | Where it lives now | What wiring it means | Phase |
 |---|---|---|---|---|
-| 3 | **Player tags** | `requires_tags_all`, `requires_tags_any`; `PackDefinition.RequiresTags*` | `Player.Tags`, derived tags each shop, the tag-effect registry, `grantsTags` on augments. Gate pack availability on them | 4 |
-| 4 | **`PackStockBonus` granters** | `Player.PackStockBonus` (works) | Nothing raises it yet. Needs the effect plumbing from #3 | 4 |
-| 5 | **Shop lineup from `ShopSlot`** | `set_shop(...)`, `ShopSlot`, `PackFilter` (modelled, unread) | `StockShopPacks` rolls the lineup from the authored shop slots instead of listing every pack. Unlocks pack pools per slot and the same pack in two slots | 5 |
-| 6 | **Remove card offers** | — | Shop sells packs only; 6 slots, slot 1 free | 5 |
-| 7 | **Slot effects** | `Amount` (works, uncalled) | "add stock to 2 random slots", "bump every slot a tier", "reroll one slot". Needs #5 to have slots to act on | 5 |
-| 8 | **Shop + slot rerolls** | `slot.rerollable`, `ShopSlot.Rerollable` | Nothing grants a reroll | 5 |
+| 3 | **Player tags** | `requires_tags_all`, `requires_tags_any`; `PackDefinition.RequiresTags*` | `Player.Tags`, derived tags each shop, the tag-effect registry, `grantsTags` on augments. `ShopRoller.IsOfferable` has the hook and deliberately skips the check until then | 4 |
+| 4 | **Effect granters** | `Player.PackStockBonus` and `Player.ShopRerolls` both work; `ShopSlotEffects` does the acting | Nothing in the game raises either. A spell/ability/augment/tag has to call `ShopSlotEffects.*` or set the counters. F1 ▸ SHOP SLOTS does it by hand today | 4 |
+| 7b | **Per-slot discount** | — | `MakeFree` exists; "packs cost 20% less" has nowhere to live. Needs a price modifier on `PackStockEntry` and a `PackPricing` hook | 4 |
+| 8b | **Rerolling a card inside an open pack** | `slot.rerollable` on a PACK slot | Recorded and unread. Different thing from a SHOP slot reroll, which is done | 6 |
 | 9 | **Keep modes in the UI** | all five roll correctly | `AUTO` / `PICK_1_OF(k)` / `AT_MOST(k)` / `EXACTLY(k)` still display as plain ticking | 6 |
 | 10 | **Non-card slots** | `gold=`, `augment=`, `max_energy=`, `pack=` | The roller marks them; the resolver hands out nothing | 6 |
 | 11 | **Grants** | `Amount` + `PackFilter` ready | `GrantPack(selector, mode, destination)`, `Player.PendingPacks`, `OPEN_NOW` turn pause + force-resolve timer | 7 |
 | 12 | **Transmute reveal** | rolls correctly, emits nothing | `PackTransmutedEvent` + the morph animation | 8 |
-| 13 | **Animations** | `idle_anim`, `hover_anim`, `open_anim`, `transmute_anim` | Named-effect registry; only the existing rip plays | 8 |
-| 14 | **Pack art fallback** | `art=` | A missing `pack_<art>.png` should fall back to a generated default, not a blank tile | 8 |
-| 15 | **Fingerprint hashes packs** | — | `NetProtocol.Fingerprint` must cover the pack catalog, or two builds with different packs look compatible | 10 |
-| 16 | **`stock=1` becomes universal** | `rare`/`legendary`/`test` carry `stock=None` | Delete those three overrides when #5 lands — they exist only to preserve pre-v2 behaviour | 5 |
+| 13 | **Animations** | `idle_anim`, `hover_anim`, `open_anim`, `transmute_anim` | Named-effect registry; only the existing rip plays. (The shop tile's hover lift / shadow / glow IS built — that is not these.) | 8 |
+| 14 | **Pack art fallback** | `art=` | A missing `pack_<art>.png` should fall back to a generated default, not a flat teal tile | 8 |
+| 15 | **Fingerprint hashes packs** | — | `NetProtocol.Fingerprint` must cover the pack catalog AND the shop lineup, or two builds with different packs look compatible | 10 |
+| 17 | **Pack Studio edits the shop** | `set_shop(...)` round-trips through `writer.py` | The GUI preserves the lineup across a save but can't edit it; the lineup is hand-edited in `catalog.py` | GUI |
 
 ## Done, don't re-litigate
 
@@ -32,10 +30,22 @@ ever mentioned in a chat message.
   heroes different amounts — intended. Only the free and test packs pin a price.
 - **F1 dev panel simulates a pack 1000x** (`PackSimulator`): rarity spread, price vs
   worth, and every dead filter.
-
+- **The shop sells packs only.** Card offers, `BuyCardCommand`, `CardBoughtEvent`,
+  `CardZone.Shop` and `Player.ShopOffers` are gone. Deck thinning stays.
+- **The lineup is authored and rolled**, not a constant: `set_shop(...)` →
+  `PackCatalogGenerated.ShopSlots` → `ShopRoller.Roll` on shop entry. A slot naming a pack
+  takes it or nothing; a pool slot rolls weighted by `shop_weight`, with unreachable tier
+  weights dropped and reported. A slot that matches nothing is left out, never substituted.
 - Shop lineup is **state** (`Player.PackStock`), and the view renders it. The view no longer
   decides which packs exist, so the two lists can't drift.
-- Stock is **per slot**, with `PackStockBonus` on top.
+- Stock is **per slot**, with `PackStockBonus` on top. `stock=1` is now the rule for every
+  pack; only the Test Pack is unlimited, and deliberately so.
+- **Buying names the slot.** `BuyPackCommand.SlotIndex`; a stale click is refused, not
+  redirected. `-1` = any slot with stock, for dev commands and tests.
+- **Shop rerolls work** (`RerollShopSlotCommand` + `Player.ShopRerolls`), and are refused
+  without spending a charge or any randomness when the slot has no alternative.
+- **`ShopSlotEffects`** is the one place a lineup changes: AddStock / MakeFree / Reroll /
+  BumpTier, each driven by an `Amount`. Locked slots are skipped by all of them.
 - Unreachable rarity weights renormalize and are reported **once per pack**, not per slot.
 - Affordability is checked **before** rolling, so a rejected buy doesn't consume RNG.
-- `NetProtocol.Version` is **13**.
+- `NetProtocol.Version` is **14**.

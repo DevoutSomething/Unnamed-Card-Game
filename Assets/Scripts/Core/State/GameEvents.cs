@@ -58,7 +58,6 @@ namespace Game.Core.Events
 
     public record ShopRefreshedEvent(int PlayerId) : GameEvent;
     public record CardGrantedEvent(int PlayerId, int CardInstanceId, string DefinitionId, string Zone) : GameEvent;
-    public record CardBoughtEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
     public record CardRemovedFromDeckEvent(int PlayerId, int CardInstanceId, int Cost) : GameEvent;
     /// <summary>A player now owes hand choices (totals outstanding after this).</summary>
     public record HandChoiceRequiredEvent(int PlayerId, int Discards, int TopDecks, int BottomDecks) : GameEvent;
@@ -86,8 +85,17 @@ namespace Game.Core.Events
     /// cards, or a rarity weight no card can satisfy. Not a player-facing
     /// problem and never a rejection: the pack still opens. It exists so the
     /// dev panel and the pack audit can show which filters have nothing behind
-    /// them, since v2 has no fallbacks by design (docs/PACKS_DESIGN.md).</summary>
+    /// them, since v2 has no fallbacks by design (docs/PACKS_DESIGN.md).
+    ///
+    /// PackId is empty when the gap is in the SHOP lineup rather than inside one
+    /// pack — a slot whose pool matched nothing, or an unreachable tier weight.</summary>
     public record PackContentWarningEvent(int PlayerId, string PackId, string Detail) : GameEvent;
+
+    /// <summary>A shop slot now holds a different pack (RerollShopSlotCommand,
+    /// or an effect that rerolled or bumped it). Cost is the reroll charges
+    /// spent — 0 when an effect paid for it.</summary>
+    public record ShopSlotRerolledEvent(int PlayerId, int SlotIndex, string FromPackId,
+                                        string ToPackId, int Cost) : GameEvent;
 
     public record AugmentOfferedEvent(int PlayerId, string[] OptionIds) : GameEvent;
     public record AugmentSelectedEvent(int PlayerId, string AugmentId) : GameEvent;
