@@ -1,0 +1,16 @@
+{
+  "cardId": "snuff_out_01",
+  "type": "spell",
+  "displayName": "Snuff Out",
+  "energyCost": 1,
+  "goldCost": 20,
+  "description": "Kill target guy with total stats less than 3.",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "AnyGuy",
+  "destroy": 1,
+  "destroyStatLimit": 3
+}

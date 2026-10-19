@@ -51,8 +51,15 @@ namespace Game.Core.Server
         /// <paramref name="catalog"/>, or null if the catalog holds nothing this
         /// player could be offered (empty catalog, or every card is signed to
         /// another hero / off this hero's class).
+        /// <paramref name="rarityWeights"/>: an optional table replacing the default
+        /// rarity knobs, indexed by Rarity (Common..Legendary). In a table a 0 means
+        /// NEVER — that rarity is ruled out up front, not kept as a last resort — so
+        /// the draft's "Rare at minimum" can't quietly hand out a Common. A rarity
+        /// with weight but no card behind it is dropped and the rest renormalized,
+        /// as always. Null = the shop's defaults, unchanged.
         /// </summary>
-        public static CardDefinition RollOne(GameRng rng, Player player, IReadOnlyList<CardDefinition> catalog)
+        public static CardDefinition RollOne(GameRng rng, Player player, IReadOnlyList<CardDefinition> catalog,
+                                             int[] rarityWeights = null)
         {
             if (rng == null || player == null || catalog == null || catalog.Count == 0)
                 return null;
@@ -75,9 +82,14 @@ namespace Game.Core.Server
             // the combos already tried, so it never repeats one and always
             // terminates (at most 3 pools x 4 rarities = 12 iterations).
             var tried = new HashSet<(Pool, Rarity)>();
+            if (rarityWeights != null)
+                foreach (var p in AllPools)
+                    foreach (var r in AllRarities)
+                        if (RarityWeight(r, rarityWeights) <= 0) tried.Add((p, r));   // never, not "last resort"
+
             while (TryRollPool(rng, tried, out var pool))
             {
-                var rarity = RollRarity(rng, pool, tried);
+                var rarity = RollRarity(rng, pool, tried, rarityWeights);
                 var key = (pool, rarity);
                 if (buckets.TryGetValue(key, out var candidates) && candidates.Count > 0)
                     return rng.Pick(candidates);
@@ -201,7 +213,9 @@ namespace Game.Core.Server
             _ => 0,
         };
 
-        static int RarityWeight(Rarity rarity) => rarity switch
+        static int RarityWeight(Rarity rarity, int[] table = null) =>
+            table != null ? ((int)rarity < table.Length ? table[(int)rarity] : 0)
+            : rarity switch
         {
             Rarity.Common => CommonRarityWeight,
             Rarity.Rare => RareRarityWeight,
@@ -251,11 +265,11 @@ namespace Game.Core.Server
         }
 
         /// <summary>Weighted pick of a not-yet-tried rarity within the chosen pool.</summary>
-        static Rarity RollRarity(GameRng rng, Pool pool, HashSet<(Pool, Rarity)> tried)
+        static Rarity RollRarity(GameRng rng, Pool pool, HashSet<(Pool, Rarity)> tried, int[] table = null)
         {
             int total = 0;
             foreach (var rarity in AllRarities)
-                if (!tried.Contains((pool, rarity))) total += RarityWeight(rarity);
+                if (!tried.Contains((pool, rarity))) total += RarityWeight(rarity, table);
 
             if (total > 0)
             {
@@ -263,7 +277,7 @@ namespace Game.Core.Server
                 foreach (var rarity in AllRarities)
                 {
                     if (tried.Contains((pool, rarity))) continue;
-                    roll -= RarityWeight(rarity);
+                    roll -= RarityWeight(rarity, table);
                     if (roll < 0) return rarity;
                 }
             }

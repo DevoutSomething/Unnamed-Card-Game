@@ -31,6 +31,15 @@ namespace Game.Core.State {
         // Same idea for AttackPerEnemyHandCard (spite): the attack it's giving now,
         // tracked so it follows the enemy's hand size up and down.
         public int HandSizeBonus;
+        // Cost taken off by a ReduceCost ability (spellcheapen) while this sat in
+        // its owner's hand — tracked so it can be handed back, exactly, if the
+        // card returns to the deck: the discount only lives in the hand.
+        public int HandDiscount;
+        // How much the board's spell-cost auras are moving this SPELL's cost right
+        // now: + for enemy spelltax (Silence Imp), - for your spellfocus (Arcane
+        // Familiar), already clamped by the 0 floor. Kept in step as those guys come
+        // and go (CommandResolver.SyncSpellAura); can be negative.
+        public int SpellAuraApplied;
         public bool LastDamageWasCombatDamage;
 
         public int LastDamagerCardId = -1; // instance ID of the card that last damaged this card, or -1 if it was damaged by a non-card source (e.g. burn damage)

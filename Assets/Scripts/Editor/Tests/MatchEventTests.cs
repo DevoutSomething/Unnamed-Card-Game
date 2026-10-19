@@ -172,9 +172,9 @@ namespace Game.Core.Tests
             FinishRotation(state);
 
             Assert.AreEqual(handsBefore[0] + 2 + 1, state.Players[0].cardsInHand.Count,
-                "P0: two from Abundance, one from their turn starting right after");
-            Assert.AreEqual(handsBefore[1] + 2, state.Players[1].cardsInHand.Count,
-                "P1: two from Abundance (their own draw comes at their turn)");
+                "P0: two from Abundance, one from the draw step right after");
+            Assert.AreEqual(handsBefore[1] + 2 + 1, state.Players[1].cardsInHand.Count,
+                "P1: two from Abundance, one from the same draw step");
         }
 
         // ---------- Energize ----------

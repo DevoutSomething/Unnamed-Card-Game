@@ -19,9 +19,11 @@ namespace Game.Client.View
     /// A countdown sits in the header — when it runs out the server auto-keeps
     /// the next cards for you.
     ///
-    /// The draft is sequential: player 0 decides on all their offers, then player
-    /// 1 (GameState.DraftingPlayerId). Online, the player who isn't drafting sees a
-    /// waiting message over their own slots — never the opponent's offers.
+    /// Online the draft is simultaneous (GameState.SimultaneousDraft): both players
+    /// pick at once on one shared timer, and whoever finishes first sees a waiting
+    /// message over their own slots — never the opponent's offers. Hot-seat it is
+    /// sequential: player 0 decides on all their offers, then player 1
+    /// (GameState.DraftingPlayerId).
     ///
     /// Built once (Build), shown/hidden with SetVisible, rebuilt every Redraw.
     /// </summary>
@@ -232,17 +234,22 @@ namespace Game.Client.View
                HeroRuntime.Database.TryGet(player.HeroId, out var hero)
                 ? hero.DisplayName : null;
 
-        /// <param name="viewerPlayerId">Online, this client's fixed player id: while
-        /// it isn't their turn they get a waiting screen over their OWN slots —
-        /// never the opponent's offers. Null in hot-seat, where the screen always
-        /// follows whoever is drafting.</param>
+        /// <param name="viewerPlayerId">Online, this client's fixed player id: once
+        /// their picks are done (or before a sequential draft reaches them) they get
+        /// a waiting screen over their OWN slots — never the opponent's offers.
+        /// Null in hot-seat, where the screen always follows whoever is drafting.</param>
         public void Redraw(GameState state, int? viewerPlayerId = null)
         {
             if (state.DraftingPlayerId < 0 || state.DraftingPlayerId >= state.Players.Length) return;
 
-            bool myTurn = !viewerPlayerId.HasValue || viewerPlayerId.Value == state.DraftingPlayerId;
-            var drafter = state.Players[state.DraftingPlayerId];
-            var player = myTurn ? drafter : state.Players[viewerPlayerId.Value];
+            // Whose picks this screen shows: hot-seat, whoever is drafting; online,
+            // always this client's own. It's "my turn" while they still have cards
+            // to decide on — at once with the opponent in a simultaneous draft,
+            // only when the draft has reached them in a sequential one.
+            int viewer = viewerPlayerId ?? state.DraftingPlayerId;
+            var player = state.Players[viewer];
+            var opponent = state.Players[1 - viewer];
+            bool myTurn = !player.DraftReady && (state.SimultaneousDraft || viewer == state.DraftingPlayerId);
 
             _preview.Hide();
             UpdateTimerLabel(state);
@@ -250,8 +257,13 @@ namespace Game.Client.View
             _swipe.ResetCard();
 
             // Kept so far = the offers already decided on, minus the ones cut.
+            // Matched by InstanceId, never by reference: online the guest's state
+            // is rebuilt from JSON, so DraftCut and DraftOffers hold separate
+            // copies of the same card and a reference check matched nothing —
+            // every decided card read as kept (8 keeps, 4 cuts).
             int decided = Mathf.Clamp(player.DraftIndex, 0, player.DraftOffers.Count);
-            var kept = player.DraftOffers.Take(decided).Where(c => !player.DraftCut.Contains(c)).ToList();
+            var cutIds = new HashSet<int>(player.DraftCut.Select(c => c.InstanceId));
+            var kept = player.DraftOffers.Take(decided).Where(c => !cutIds.Contains(c.InstanceId)).ToList();
             int keepTotal = kept.Count + player.DraftKeepsRemaining;
             int cutTotal = player.DraftCut.Count + player.DraftCutsRemaining;
 
@@ -282,19 +294,20 @@ namespace Game.Client.View
             }
             else
             {
-                // The draft is sequential: the opponent is mid-picks. Show only
-                // their progress, never which cards they're looking at.
+                // Waiting on the opponent (we're done, or a sequential draft hasn't
+                // reached us). Show only their progress, never which cards they're
+                // looking at.
                 _current = null;
                 _canKeep = _canCut = false;
-                string theirs = HeroNameOf(drafter);
+                string theirs = HeroNameOf(opponent);
                 _statusLabel.text = theirs == null
                     ? "OPPONENT IS DRAFTING"
                     : $"OPPONENT IS DRAFTING   ·   {theirs}";
                 _waitingLabel.text = player.DraftReady
                     ? "Your picks are locked in.\nWaiting for your opponent to finish theirs…"
                     : "Your opponent picks first.\nYour cards are up next…";
-                _progressLabel.text = drafter.DraftOffers.Count > 0
-                    ? $"Opponent: card {Math.Min(drafter.DraftIndex + 1, drafter.DraftOffers.Count)} of {drafter.DraftOffers.Count}"
+                _progressLabel.text = opponent.DraftOffers.Count > 0
+                    ? $"Opponent: card {Math.Min(opponent.DraftIndex + 1, opponent.DraftOffers.Count)} of {opponent.DraftOffers.Count}"
                     : "";
             }
 

@@ -183,6 +183,18 @@ def evaluate(card, cfg, abilities, fields):
             if card.get(fname):
                 charge(f"{fname} {card[fname]}", fname, card[fname], fields)
 
+        # destroy is all-or-nothing (a flat price); a stat limit REPLACES that
+        # price with one that grows with the limit, never above the full one.
+        if card.get("destroy"):
+            limit = card.get("destroyStatLimit") or 0
+            if limit > 0 and "destroyStatLimit" in fields and "destroy" in fields:
+                full = value(1, *fields["destroy"][:3])
+                v = min(value(limit, *fields["destroyStatLimit"][:3]), full)
+                total += v
+                r.lines.append((f"destroy a guy with attack+health < {limit}", v))
+            else:
+                charge("destroy", "destroy", 1, fields)
+
         gid = card.get("grantAbilityId")
         if gid:
             charge(f"grants {gid}:{card.get('grantAbilityX', 1)}", gid,

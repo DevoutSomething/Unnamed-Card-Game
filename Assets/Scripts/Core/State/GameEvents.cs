@@ -38,6 +38,9 @@ namespace Game.Core.Events
     public record CardDodgedEvent(int CardInstanceId, int AttackerCardId, int DamageAvoided) : GameEvent;
     public record CardHealedEvent(int CardInstanceId, int Amount, int DamageHealed) : GameEvent;
     public record CardBuffedEvent(int CardInstanceId, int AttackChange, int HealthChange) : GameEvent;
+    /// <summary>A card's energy cost moved (spellcheapen's discount, spelltax, or
+    /// either being undone). Change = new cost minus old.</summary>
+    public record CardCostChangedEvent(int CardInstanceId, int OwnerId, int NewCost, int Change) : GameEvent;
     public record CardGainedAbilityEvent(int CardInstanceId, string AbilityId, int X) : GameEvent;
     /// <summary>SourceCardId: the guy whose ability made the gold (goldgen, goldsteal), or -1.</summary>
     public record GoldGainedEvent(int PlayerId, int GoldGained, int SourceCardId = -1) : GameEvent;
@@ -51,6 +54,13 @@ namespace Game.Core.Events
     /// per side per round) land simultaneously, and the client lunges them together.</summary>
     public record CardAttackedEvent(int AttackerId, int LaneIndex, int TargetCardId, int TargetPlayerId,
                                     int Wave = 0) : GameEvent;
+    /// <summary>Overkill carrying a swing's excess onward: from the guy it went
+    /// through (FromCardId) into the next guy behind it (ToCardId), or — once no
+    /// living guy is left behind — into the enemy hero (ToPlayerId, ToCardId -1).
+    /// Emitted just BEFORE the damage it causes, so the client can fly the excess
+    /// from one to the other and land the hit on arrival.</summary>
+    public record OverkillSpilledEvent(int AttackerId, int FromCardId, int ToCardId, int ToPlayerId,
+                                       int Amount) : GameEvent;
     public record EventTriggeredEvent(string EventId) : GameEvent;
 
     public record LaneAssignedEvent(int LaneIndex, string LaneTypeId) : GameEvent;

@@ -106,6 +106,58 @@ namespace Game.Core.Tests
         }
 
         [Test]
+        public void Overkill_ExcessHitsTheBackGuy_ThenThePlayer()
+        {
+            var state = new GameState(seed: 1);
+            int faceStart = state.Players[1].Health;
+            PlaceGuy(state, 0, 0, 0, attack: 10, health: 20, abilities: ("overkill", 1));
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 2);
+            PlaceGuy(state, 1, 0, 1, attack: 0, health: 3);
+
+            var events = RunCombat(state);
+
+            Assert.IsNull(state.Lanes[0].P2.Slots[0], "front dies to the first 2");
+            Assert.IsNull(state.Lanes[0].P2.Slots[1], "back dies to the next 3 of the 8 carried");
+            Assert.AreEqual(faceStart - 5, state.Players[1].Health, "10 - 2 - 3 = 5 reaches the player");
+            var spills = events.OfType<OverkillSpilledEvent>().ToList();
+            Assert.AreEqual(2, spills.Count, "front → back, then back → hero");
+            Assert.AreEqual(8, spills[0].Amount);
+            Assert.AreEqual(5, spills[1].Amount);
+            Assert.AreEqual(-1, spills[1].ToCardId);
+        }
+
+        [Test]
+        public void Overkill_BackGuySoaksTheRest_PlayerUntouched()
+        {
+            var state = new GameState(seed: 1);
+            int faceStart = state.Players[1].Health;
+            PlaceGuy(state, 0, 0, 0, attack: 5, health: 20, abilities: ("overkill", 1));
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 2);
+            var back = PlaceGuy(state, 1, 0, 1, attack: 0, health: 10);
+
+            RunCombat(state);
+
+            Assert.AreEqual(7, back.CurrentHealth, "the 3 carried past the front lands on the back guy");
+            Assert.AreEqual(faceStart, state.Players[1].Health, "nothing left over for the player");
+        }
+
+        [Test]
+        public void Overkill_BackGuysArmourAppliesToTheCarriedDamage()
+        {
+            var state = new GameState(seed: 1);
+            int faceStart = state.Players[1].Health;
+            PlaceGuy(state, 0, 0, 0, attack: 6, health: 20, abilities: ("overkill", 1));
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 1);
+            var back = PlaceGuy(state, 1, 0, 1, attack: 0, health: 2, abilities: ("defend", 1));
+
+            RunCombat(state);
+
+            // 5 carried, armour 1 → 4 against 2 health: dies, 2 go on to the player.
+            Assert.IsNull(state.Lanes[0].P2.Slots[1], "back dies");
+            Assert.AreEqual(faceStart - 2, state.Players[1].Health);
+        }
+
+        [Test]
         public void NoOverkill_ExcessDamageIsLost()
         {
             var state = new GameState(seed: 1);

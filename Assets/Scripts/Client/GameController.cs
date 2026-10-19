@@ -531,8 +531,9 @@ namespace Game.Client
         // ---------------------------------------------------------------
 
         /// <summary>Keep button clicked: keep the card on offer into the drafter's
-        /// deck. Online, always as this client's own fixed player (the resolver
-        /// rejects it if it isn't their turn); hot-seat, as whoever the server
+        /// deck. Online, always as this client's own fixed player (the draft is
+        /// simultaneous there, so it's always their turn until they're done);
+        /// hot-seat, as whoever the server
         /// says is drafting — not the shop's viewer toggle.</summary>
         public void KeepDraftCard(CardInstance card)
         {
@@ -728,7 +729,7 @@ namespace Game.Client
 
         /// <summary>
         /// Pops "YOUR TURN" the moment your turn STARTS: your first action slot
-        /// of a stretch (GameState.IsMainActionSlot — the slot you draw on),
+        /// of a stretch (GameState.IsMainActionSlot — where goldgen/regen fire),
         /// once it goes live. Not between your own back-to-back slots, and not
         /// on your later spell slot (OP YOU YOU OP pops on the first YOU only;
         /// YOU OP OP YOU on the first YOU only) — the turn tracker shows those.

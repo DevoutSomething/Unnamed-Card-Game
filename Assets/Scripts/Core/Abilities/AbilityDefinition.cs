@@ -16,7 +16,8 @@ namespace Game.Core.Abilities
         StartOfTurn,    // the start of the owner's turn: their first action slot of a stretch, right after the draw (regen keywords)
         EndOfTurn, // when the owner's action slot ends
         OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
-        DrawStep,       // the regular draw at the start of the owner's turn (ApplyStartOfTurn) — e.g. Study Habit's extra card
+        DrawStep,       // the regular draw in the draw step at the top of each stretch (CommandResolver.DrawStep) — e.g. Study Habit's extra card
+        OnSpellCastInHand, // the owner casts a spell while this card sits in their HAND (Spellbound Colossus)
     }
 
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>
@@ -34,7 +35,7 @@ namespace Game.Core.Abilities
         StealGold,      // steal gold from the enemy player, scaled by damage dealt to them (rob)
         DrawCard,      // draw x cards from owners deck to hand
         HitAllInLane,   // this card's attacks hit every enemy guy in the lane (pierce)
-        Overkill,       // excess attack damage carries over to the enemy player
+        Overkill,       // excess attack damage carries on to the guy behind, then the enemy player
         ExtraAttack,    // this card attacks X extra times (double tap)
         TargetPlayer,   // this card attacks the enemy player directly, ignoring blockers (precision)
         ApplyStatus,    // add StatusId to the target's StatusEffects
@@ -48,6 +49,9 @@ namespace Game.Core.Abilities
         PlaceCardOnEnemyBoard, // the owner puts X fresh copies of CardId into empty slots of their choice on the enemy's side (rubble)
         AttackPerEnemyHandCard, // +X attack for every card in the enemy's hand, kept in step as it changes (spite)
         DodgeDamage,    // X in TENS OF PERCENT: chance to avoid an incoming combat hit entirely (dodge)
+        ReduceCost,     // this card costs X less, floor 0; a hand-only discount, undone if it goes back to the deck (spellcheapen)
+        IncreaseEnemySpellCost, // while this guy is on the board, the enemy's spells cost X more; stacks, kept in step (spelltax)
+        ReduceFriendlySpellCost, // while this guy is on the board, its owner's spells cost X less, floor 0; stacks (spellfocus)
     }
 
     /// <summary>Who an ability affects.</summary>

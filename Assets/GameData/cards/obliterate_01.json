@@ -1,0 +1,15 @@
+{
+  "cardId": "obliterate_01",
+  "type": "spell",
+  "displayName": "Obliterate",
+  "energyCost": 5,
+  "goldCost": 95,
+  "description": "Destroy target guy.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": [],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "AnyGuy",
+  "destroy": 1
+}

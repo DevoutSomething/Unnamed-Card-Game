@@ -1,0 +1,22 @@
+{
+  "cardId": "assassin_student_01",
+  "type": "guy",
+  "displayName": "Assassin Student",
+  "energyCost": 3,
+  "goldCost": 40,
+  "description": "Hero Damage 2.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": ["Assassin"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 4,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "herodamage",
+      "x": 2
+    }
+  ],
+  "killRewardGold": 25
+}

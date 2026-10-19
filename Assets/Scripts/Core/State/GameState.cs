@@ -60,15 +60,23 @@ namespace Game.Core.State
         /// the ceremony sits in front of the rotation, it isn't part of it.</summary>
         public bool InDraft { get; set; }
 
-        /// <summary>The player currently making their keep/cut picks. The draft is
-        /// sequential (P0 completes, then P1), so only one player drafts at a time.
+        /// <summary>True when both players draft at the same time, on one shared
+        /// timer — online, where each has their own screen. False in hot-seat,
+        /// where the one screen takes them in turn (P0 completes, then P1).
+        /// Set from StartGameCommand.SimultaneousDraft.</summary>
+        public bool SimultaneousDraft { get; set; }
+
+        /// <summary>The player currently making their keep/cut picks: in a
+        /// sequential draft the only one who may; in a simultaneous one just the
+        /// lowest-id player still picking (what a single screen would show).
         /// -1 outside the draft.</summary>
         public int DraftingPlayerId { get; set; } = -1;
 
-        /// <summary>Set while InDraft: the wall-clock time the current drafter's
-        /// window closes, past which CommandResolver auto-keeps the next cards for
-        /// them (one fresh window per player). Compared against DateTime.UtcNow on
-        /// the authoritative side only — never a client's own clock.</summary>
+        /// <summary>Set while InDraft: the wall-clock time the draft window closes,
+        /// past which CommandResolver auto-keeps the next cards for whoever is
+        /// still picking. Sequential: a fresh window per player. Simultaneous: one
+        /// window shared by both. Compared against DateTime.UtcNow on the
+        /// authoritative side only — never a client's own clock.</summary>
         public DateTime? DraftDeadlineUtc { get; set; }
 
         // Rotation pointer. SlotIndex is the single source of truth for
@@ -82,6 +90,9 @@ namespace Game.Core.State
         /// <summary>True on the active player's first action slot in the current
         /// stretch between system slots; false on their bonus (spell-only) slots.</summary>
         public bool IsMainActionSlot => Rotation.IsMainActionSlot[SlotIndex];
+        /// <summary>The first action slot of a stretch: both players draw here
+        /// (Rotation.IsDrawStepSlot).</summary>
+        public bool IsDrawStepSlot => Rotation.IsDrawStepSlot[SlotIndex];
 
         public bool IsGameOver =>
             Players[0].Health <= 0 || Players[1].Health <= 0;

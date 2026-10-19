@@ -107,6 +107,18 @@
       "per": 10,
       "ramp": 5,
       "note": "DRAWBACK - subtracted. Same idea as bloodprice."
+    },
+    "destroy": {
+      "base": 95,
+      "per": 0,
+      "ramp": 0,
+      "note": "Destroy target guy, no questions asked: ignores armour, dodge and health. A flat price (destroy is 1 or 0). Set to what a 5-energy Rare spell's budget allows - an estimate, not fitted."
+    },
+    "destroyStatLimit": {
+      "base": 5,
+      "per": 5,
+      "ramp": 5,
+      "note": "REPLACES the destroy price when set: destroy only a guy whose attack + health is BELOW n. Priced value(n), capped at the full destroy price - limit 3 (a 1/1 or a 2/0) = 20, limit 6 (up to a 3/2) = 80."
     }
   },
   "drawbacks": {

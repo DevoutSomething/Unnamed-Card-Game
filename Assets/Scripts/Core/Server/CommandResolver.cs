@@ -18,7 +18,7 @@ namespace Game.Core.Server
         private const int StartingHandSize = 4;
         private const int StartingEnergyCap = 1;
         private const int EnergyCapGrowthPerBlock = 1;
-        private const int CardsDrawnPerTurn = 1;   // at the start of your turn (see ApplyStartOfTurn)
+        private const int CardsDrawnPerTurn = 1;   // per player, in the draw step at the top of each stretch (see DrawStep)
         private const int DeckSize = 10;
         private const int MaxStarterSpells = 3;   // cap on spells in a random starter deck
         /// <summary>Cards a hand can hold; draws and conjures past it are lost.
@@ -65,7 +65,18 @@ namespace Game.Core.Server
         private const int DraftOfferCount = 8;
         private const int DraftKeepCount = 4;
         private const int DraftCutCount = 4;
-        private const int DraftTimeLimitSeconds = 60; // per player — the draft is sequential
+        private const int DraftTimeLimitSeconds = 60; // per player (hot-seat), shared (online)
+
+        // Draft offer rarities — relative weights, Rare at minimum: a 0 is NEVER
+        // offered (see CardPoolRoller.RollOne). A rarity the hero has no cards of
+        // is dropped and the rest renormalized. Easily changeable.
+        private const int DraftCommonWeight = 0;
+        private const int DraftRareWeight = 75;
+        private const int DraftEpicWeight = 15;
+        private const int DraftMythicWeight = 10;
+        private const int DraftLegendaryWeight = 0;
+        private static readonly int[] DraftRarityWeights =
+            { DraftCommonWeight, DraftRareWeight, DraftEpicWeight, DraftMythicWeight, DraftLegendaryWeight };
 
         /// <summary>How many lanes start the match with a lane effect. The rest
         /// stay plain. Bump this to see more lane types per game.</summary>
@@ -182,10 +193,20 @@ namespace Game.Core.Server
                             SyncDeckSizeBonus(card, enemyDeck, events);
                             SyncHandSizeBonus(card, enemyHand, events);
                         }
+                int spellAura = SpellCostAura(state, player.Id);
                 foreach (var card in player.cardsInHand)
                 {
                     SyncDeckSizeBonus(card, enemyDeck, events);
                     SyncHandSizeBonus(card, enemyHand, events);
+                    SyncSpellAura(card, FindDefinition(card.DefinitionId) is SpellCardDefinition ? spellAura : 0, events);
+                }
+                // Cost changes live in the hand only: a card that went back to the
+                // deck (Trash, Entomb...) hands its aura and its discount back.
+                foreach (var card in player.Deck)
+                {
+                    SyncSpellAura(card, 0, events);
+                    if (card.HandDiscount > 0) ChangeCost(card, card.HandDiscount, events);
+                    card.HandDiscount = 0;
                 }
 
                 MutationHelper.TrimHandChoices(player);
@@ -207,6 +228,75 @@ namespace Game.Core.Server
             if (delta > 0) MutationHelper.ApplyStatModifier(card, delta, 0, events);
             else if (delta < 0) MutationHelper.RemoveStatModifier(card, -delta, 0, events);
             card.HandSizeBonus = want;
+        }
+
+        /// <summary>The board's net effect on this player's spells right now: the
+        /// ENEMY's living guys' IncreaseEnemySpellCost (spelltax, Silence Imp) minus
+        /// this player's own living guys' ReduceFriendlySpellCost (spellfocus,
+        /// Arcane Familiar). Every copy counts, so both stack, and each ends the
+        /// moment its guy dies. An Imp and a Familiar cancel out.</summary>
+        private static int SpellCostAura(GameState state, int playerId)
+        {
+            int net = 0;
+            foreach (var lane in state.Lanes)
+            {
+                foreach (var guy in lane.SublaneOf(1 - playerId).Cards)
+                    if (guy.CurrentHealth > 0)
+                        net += AbilityRuntime.Sum(guy, AbilityTrigger.Passive, AbilityEffect.IncreaseEnemySpellCost,
+                                                  AbilityTarget.EnemyPlayer);
+                foreach (var guy in lane.SublaneOf(playerId).Cards)
+                    if (guy.CurrentHealth > 0)
+                        net -= AbilityRuntime.Sum(guy, AbilityTrigger.Passive, AbilityEffect.ReduceFriendlySpellCost,
+                                                  AbilityTarget.Owner);
+            }
+            return net;
+        }
+
+        /// <summary>
+        /// Puts one card's cost at (its cost without any aura) + <paramref name="net"/>,
+        /// never below 0. Recomputed from scratch each time — NOT by adding deltas —
+        /// because the 0 floor makes deltas lossy: a 1-cost spell under -2 sits at
+        /// 0, and when that aura leaves it must go back to exactly 1. SpellAuraApplied
+        /// records what is actually baked in (may be negative), so the aura-free cost
+        /// is always CurrentCost - SpellAuraApplied.
+        /// </summary>
+        private static void SyncSpellAura(CardInstance card, int net, List<GameEvent> events)
+        {
+            int withoutAura = card.CurrentCost - card.SpellAuraApplied;
+            int want = Math.Max(0, withoutAura + net);
+            int moved = want - card.CurrentCost;
+            if (moved != 0)
+            {
+                card.CurrentCost = want;
+                events.Add(new CardCostChangedEvent(card.InstanceId, card.OwnerId, card.CurrentCost, moved));
+            }
+            card.SpellAuraApplied = want - withoutAura;
+        }
+
+        /// <summary>Moves a card's cost by <paramref name="delta"/> (never below 0)
+        /// and reports it. Returns how much it actually moved.</summary>
+        private static int ChangeCost(CardInstance card, int delta, List<GameEvent> events)
+        {
+            int before = card.CurrentCost;
+            card.CurrentCost = Math.Max(0, before + delta);
+            int moved = card.CurrentCost - before;
+            if (moved != 0)
+                events.Add(new CardCostChangedEvent(card.InstanceId, card.OwnerId, card.CurrentCost, moved));
+            return moved;
+        }
+
+        /// <summary>Spellbound Colossus: the caster just cast a spell, so every card
+        /// in their hand with OnSpellCastInHand/ReduceCost gets X cheaper, floor 0.
+        /// The amount actually taken off is remembered (HandDiscount) so a trip
+        /// back to the deck can hand it back exactly.</summary>
+        private static void ApplySpellCastDiscounts(Player caster, List<GameEvent> events)
+        {
+            foreach (var card in caster.cardsInHand)
+            {
+                int x = AbilityRuntime.Sum(card, AbilityTrigger.OnSpellCastInHand, AbilityEffect.ReduceCost,
+                                           AbilityTarget.Self);
+                if (x > 0) card.HandDiscount -= ChangeCost(card, -x, events);
+            }
         }
 
         private static bool HasEmptySlot(GameState state, int playerId)
@@ -387,6 +477,7 @@ namespace Game.Core.Server
         {
             events.Add(new GameStartedEvent(state.Seed));
             state.TestMode = cmd.TestMode;
+            state.SimultaneousDraft = cmd.SimultaneousDraft;
 
             if (!cmd.Draft)
             {
@@ -803,8 +894,16 @@ namespace Game.Core.Server
             events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
 
             player.cardsInHand.Remove(card);
+            // Report the target the spell actually RESOLVED to, never the raw
+            // command's: a spell is cast at whatever it was dropped on, so an
+            // untargeted one (the tutor) still arrives with the card under the
+            // pointer — and the client would draw a targeting line to it.
             events.Add(new SpellCastEvent(
-                player.Id, card.InstanceId, cmd.TargetCardInstanceId, cmd.TargetPlayerId, card.DefinitionId));
+                player.Id, card.InstanceId, targetCard?.InstanceId ?? -1, targetPlayer?.Id ?? -1, card.DefinitionId));
+
+            // Spellbound Colossus: cards already in hand get cheaper. Before the
+            // spell's own effects, so one it draws/tutors/conjures doesn't count it.
+            ApplySpellCastDiscounts(player, events);
 
             if (def.DamageAmount > 0)
             {
@@ -819,6 +918,14 @@ namespace Game.Core.Server
                 {
                     MutationHelper.DealCombatDamageToPlayer(targetPlayer, def.DamageAmount, events);
                 }
+            }
+
+            // Destroy: the guy is simply gone — no damage, so armour, dodge and
+            // health don't matter. The stat limit was checked with the target, so
+            // a guy too big for it never got this far. The sweep below removes it.
+            if (def.Destroy && targetCard != null)
+            {
+                MutationHelper.DestroyCard(targetCard, card.InstanceId);
             }
 
             if (def.HealAmount > 0 && targetCard != null)
@@ -921,6 +1028,15 @@ namespace Game.Core.Server
             if (def.Target == SpellTarget.FriendlyGuy && targetCard.OwnerId != caster.Id)
             {
                 error = "this spell can only target your own guys";
+                targetCard = null;
+                return false;
+            }
+
+            // A limited destroy can't be aimed at a guy too big for it — refused
+            // here, before any energy is spent, so the card stays in hand.
+            if (def.Destroy && !def.CanDestroy(targetCard))
+            {
+                error = $"too big — this can only destroy a guy with attack + health below {def.DestroyStatLimit}";
                 targetCard = null;
                 return false;
             }
@@ -1779,10 +1895,11 @@ namespace Game.Core.Server
 
         /// <summary>
         /// Enters the draft: rolls each player their own set of offers from the
-        /// pools valid for their hero, then hands the first player their picks.
-        /// The draft is sequential — P0 decides on all their cards, then P1 (see
-        /// AdvanceDrafter). A player with nothing offerable is auto-ready and
-        /// skipped; if neither has anything, the match just begins.
+        /// pools valid for their hero, then opens the picks. Simultaneous (online):
+        /// both players pick at once on one shared timer. Sequential (hot-seat):
+        /// P0 decides on all their cards, then P1 (see AdvanceDrafter). A player
+        /// with nothing offerable is auto-ready and skipped; if neither has
+        /// anything, the match just begins.
         /// </summary>
         private static void EnterDraftPhase(GameState state, List<GameEvent> events)
         {
@@ -1817,8 +1934,9 @@ namespace Game.Core.Server
 
         /// <summary>Rolls up to <paramref name="count"/> cards for the player, each
         /// a distinct card id where the pool allows, into <paramref name="into"/>.
-        /// Uses the same weighted pool/rarity roll as the shop (CardPoolRoller),
-        /// just de-duplicated for variety; if the offerable pool has fewer than
+        /// Uses the same weighted pool roll as the shop (CardPoolRoller) with the
+        /// draft's own rarity table (DraftRarityWeights — Rare at minimum), just
+        /// de-duplicated for variety; if the offerable pool has fewer than
         /// <paramref name="count"/> distinct cards it fills the rest allowing
         /// duplicates, so the keep/cut budget always has cards to act on.</summary>
         private static void RollDistinctOffers(GameState state, Player player, int count, List<CardInstance> into)
@@ -1827,7 +1945,7 @@ namespace Game.Core.Server
             int guard = count * 8;   // bounded so a thin pool can't spin forever
             while (into.Count < count && guard-- > 0)
             {
-                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
+                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool, DraftRarityWeights);
                 if (def == null) return;                     // nothing offerable to this player
                 if (!seenDefs.Add(def.CardId)) continue;     // already offered a copy — reroll
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
@@ -1838,7 +1956,7 @@ namespace Game.Core.Server
             guard = count * 8;
             while (into.Count < count && guard-- > 0)
             {
-                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool);
+                var def = CardPoolRoller.RollOne(state.Rng, player, CardCatalogRuntime.Pool, DraftRarityWeights);
                 if (def == null) return;
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
                     into.Add(card);
@@ -1867,6 +1985,12 @@ namespace Game.Core.Server
             }
             if (candidates.Count == 0) return;
 
+            // Still the draft's rarity floor where the catalog allows it; only a
+            // catalog with nothing at those rarities falls back to any rarity.
+            var atFloor = candidates.FindAll(d => (int)d.Rarity < DraftRarityWeights.Length &&
+                                                  DraftRarityWeights[(int)d.Rarity] > 0);
+            if (atFloor.Count > 0) candidates = atFloor;
+
             foreach (var def in state.Rng.PickN(candidates, count))
             {
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
@@ -1891,22 +2015,29 @@ namespace Game.Core.Server
 
         /// <summary>Hands the given player their turn to draft: a fresh timer and a
         /// DraftStartedEvent listing their offers. EmitSlotChanged re-announces the
-        /// Draft phase (InDraft is set) so the client opens/refreshes the view.</summary>
+        /// Draft phase (InDraft is set) so the client opens/refreshes the view.
+        /// Simultaneous: called once, opening EVERY player still picking under the
+        /// one shared timer.</summary>
         private static void BeginDrafterTurn(GameState state, int playerId, List<GameEvent> events)
         {
             state.DraftingPlayerId = playerId;
             state.DraftDeadlineUtc = DateTime.UtcNow.AddSeconds(DraftTimeLimitSeconds);
             EmitSlotChanged(state, events);
 
-            var player = state.Players[playerId];
-            var ids = new int[player.DraftOffers.Count];
-            for (int i = 0; i < ids.Length; i++) ids[i] = player.DraftOffers[i].InstanceId;
-            events.Add(new DraftStartedEvent(playerId, ids));
+            foreach (var player in state.Players)
+            {
+                bool opens = state.SimultaneousDraft ? !player.DraftReady : player.Id == playerId;
+                if (!opens) continue;
+                var ids = new int[player.DraftOffers.Count];
+                for (int i = 0; i < ids.Length; i++) ids[i] = player.DraftOffers[i].InstanceId;
+                events.Add(new DraftStartedEvent(player.Id, ids));
+            }
         }
 
         /// <summary>Shared guard for keep/cut: must be the draft, must be this
-        /// player's turn, and there must be a card still on offer. Hands back the
-        /// player and the card currently on offer.</summary>
+        /// player's turn (sequential) or a real player (simultaneous), and there
+        /// must be a card still on offer. Hands back the player and the card
+        /// currently on offer.</summary>
         private static bool TryDraftGuard(
             GameState state, Command cmd, List<GameEvent> events, out Player player, out CardInstance current)
         {
@@ -1918,7 +2049,8 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, "not the draft phase"));
                 return false;
             }
-            if (cmd.PlayerId != state.DraftingPlayerId)
+            if (cmd.PlayerId < 0 || cmd.PlayerId >= state.Players.Length ||
+                (!state.SimultaneousDraft && cmd.PlayerId != state.DraftingPlayerId))
             {
                 events.Add(new CommandRejectedEvent(cmd, "it's not your turn to draft"));
                 return false;
@@ -1981,16 +2113,28 @@ namespace Game.Core.Server
             AdvanceDraftIfDone(state, player, events);
         }
 
-        /// <summary>The timer for the current drafter expired: auto-keep the next
-        /// (remaining-keeps) cards for them and cut the rest — exactly the "next x
-        /// cards go into your deck" fallback the design calls for — then move on.
-        /// A no-op until the resolver's own clock confirms the deadline passed.</summary>
+        /// <summary>The draft timer expired: auto-keep the next (remaining-keeps)
+        /// cards and cut the rest — exactly the "next x cards go into your deck"
+        /// fallback the design calls for — for the current drafter (sequential) or
+        /// everyone still picking (simultaneous), then move on. A no-op until the
+        /// resolver's own clock confirms the deadline passed.</summary>
         private static void HandleForceEndDraft(GameState state, ForceEndDraftCommand cmd, List<GameEvent> events)
         {
             if (!state.InDraft) return;
             if (!state.DraftDeadlineUtc.HasValue || DateTime.UtcNow < state.DraftDeadlineUtc.Value) return;
 
-            var player = state.Players[state.DraftingPlayerId];
+            foreach (var player in state.Players)
+            {
+                bool late = state.SimultaneousDraft ? !player.DraftReady : player.Id == state.DraftingPlayerId;
+                if (late) AutoFinishDraft(player, events);
+            }
+            AdvanceDrafter(state, events);
+        }
+
+        /// <summary>Decides every card a player hasn't yet: keeps while keeps
+        /// remain, cuts the rest. Latches them ready.</summary>
+        private static void AutoFinishDraft(Player player, List<GameEvent> events)
+        {
             while (player.DraftIndex < player.DraftOffers.Count)
             {
                 var current = player.DraftOffers[player.DraftIndex];
@@ -2010,7 +2154,6 @@ namespace Game.Core.Server
             }
 
             player.DraftReady = true;
-            AdvanceDrafter(state, events);
         }
 
         /// <summary>After a pick: if this player has more cards, stay on them;
@@ -2023,13 +2166,20 @@ namespace Game.Core.Server
         }
 
         /// <summary>Moves to the next player who still has picks, or ends the
-        /// ceremony (and begins the match) when everyone is done.</summary>
+        /// ceremony (and begins the match) when everyone is done. Simultaneous:
+        /// the other player is already picking on the shared timer, so nothing
+        /// restarts — whoever finished first just waits.</summary>
         private static void AdvanceDrafter(GameState state, List<GameEvent> events)
         {
             int next = FirstDrafter(state);
             if (next < 0)
             {
                 CompleteDraft(state, events);
+                return;
+            }
+            if (state.SimultaneousDraft)
+            {
+                state.DraftingPlayerId = next;
                 return;
             }
             BeginDrafterTurn(state, next, events);
@@ -2104,38 +2254,33 @@ namespace Game.Core.Server
         }
 
         /// <summary>
-        /// The start of a player's turn: the moment they draw, right before
-        /// they play their FIRST action slot of a stretch (their guy slot,
-        /// Rotation.IsMainActionSlot). Their later spell slot in the same
-        /// stretch is a continuation of that turn, not a new one — so with
-        /// P0 P1 P1 P0 | Combat | P1 P0 P0 P1, each player's turn starts
-        /// twice per rotation. In order:
-        ///   1. the draw step — CardsDrawnPerTurn plus any DrawStep augment
-        ///      (Study Habit). Skipped in the match's opening stretch: the
-        ///      opening hand is that stretch's draw.
-        ///   2. StartOfTurn — augments (Dividends) and the board's keywords:
-        ///      regen (guy heals itself), heroregen (heals its owner), goldgen
-        ///      (owner gains gold) and goldsteal (taken from the opponent).
+        /// Settles a new action slot. Two things can happen, in order:
+        ///   1. the DRAW STEP — on the first slot of a stretch (Rotation.IsDrawStepSlot),
+        ///      BOTH players draw CardsDrawnPerTurn plus any DrawStep augment (Study
+        ///      Habit), before anyone acts: like Magic's draw step, but shared, so
+        ///      P0 P1 P1 P0 | Combat | P1 P0 P0 P1 reads "draw, P0 P1 P1 P0, combat,
+        ///      draw, P1 P0 P0 P1". The player about to act draws first. Skipped in
+        ///      the match's opening stretch: the opening hand is that stretch's draw.
+        ///   2. the START OF A PLAYER'S TURN — on their FIRST slot of a stretch (their
+        ///      guy slot, Rotation.IsMainActionSlot): StartOfTurn augments (Dividends)
+        ///      and the board's keywords — regen (guy heals itself), heroregen (heals
+        ///      its owner), goldgen (owner gains gold) and goldsteal (taken from the
+        ///      opponent). Their later spell slot continues that turn, so each
+        ///      player's turn starts twice per rotation.
         /// Energy is NOT here: it refills for both players when a combat ends
         /// a block (StartNewEnergyBlock).
         /// </summary>
         private static void ApplyStartOfTurn(GameState state, List<GameEvent> events)
         {
             if (state.CurrentSlotType != SlotType.Action) return;
+
+            if (state.IsDrawStepSlot && !IsOpeningStretch(state))
+                DrawStep(state, events);
+
             if (!state.IsMainActionSlot) return;   // a spell slot continues the turn
 
             var player = state.Players[state.ActivePlayerId];
             var opponent = state.Players[1 - player.Id];
-
-            if (!IsOpeningStretch(state))
-            {
-                int draws = CardsDrawnPerTurn + AugmentRuntime.Sum(
-                    player, AbilityTrigger.DrawStep, AbilityEffect.DrawCard, AbilityTarget.Owner);
-                for (int i = 0; i < draws; i++)
-                {
-                    DrawCard(state, player, events);
-                }
-            }
 
             // Augments fire on the same beat a guy's StartOfTurn keywords do.
             int augmentGold = AugmentRuntime.Sum(
@@ -2182,6 +2327,22 @@ namespace Game.Core.Server
             }
         }
 
+        /// <summary>The shared draw step at the top of a stretch: each player draws
+        /// CardsDrawnPerTurn plus their DrawStep augments (Study Habit), the
+        /// player about to act first.</summary>
+        private static void DrawStep(GameState state, List<GameEvent> events)
+        {
+            int first = state.ActivePlayerId;
+            foreach (int id in new[] { first, 1 - first })
+            {
+                var player = state.Players[id];
+                int draws = CardsDrawnPerTurn + AugmentRuntime.Sum(
+                    player, AbilityTrigger.DrawStep, AbilityEffect.DrawCard, AbilityTarget.Owner);
+                for (int i = 0; i < draws; i++)
+                    DrawCard(state, player, events);
+            }
+        }
+
         /// <summary>True while the match is still in its very first stretch
         /// (rotation 1, before its first combat) — the turns played off the
         /// opening hand, which have no draw step.</summary>
@@ -2192,8 +2353,8 @@ namespace Game.Core.Server
         /// <summary>
         /// Combat ends a block: both players' energy caps grow and refill, both
         /// collect their round income, and the lanes' upkeep runs. Cards are NOT
-        /// drawn here — each player draws at the start of their own turn
-        /// (ApplyStartOfTurn).
+        /// drawn here — both draw in the draw step that opens the next stretch
+        /// (ApplyStartOfTurn → DrawStep).
         ///
         /// Note this runs after EACH of the rotation's two Combat slots, so the
         /// energy cap really grows +2 per rotation and income pays out twice.

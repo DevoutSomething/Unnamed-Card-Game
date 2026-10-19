@@ -1,0 +1,22 @@
+{
+  "cardId": "silence_imp_01",
+  "type": "guy",
+  "displayName": "Silence Imp",
+  "energyCost": 2,
+  "goldCost": 65,
+  "description": "While this is on the board, your opponent's spells cost 1 more.",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": ["Assassin"],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 1,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "spelltax",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 20
+}

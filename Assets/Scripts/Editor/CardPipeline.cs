@@ -111,6 +111,8 @@ namespace Game.Cards.EditorTools {
             public int drawCount;
             public int tutorCount;
             public int lifeCost;
+            public int destroy;            // 1 = destroy the target guy (int so every tool treats it like the other fields)
+            public int destroyStatLimit;   // 0 = any guy; N = only attack + health below N
             public string enemyDeckCardId = "";
             public int enemyDeckCardCount;
             public string grantAbilityId = "";
@@ -287,6 +289,8 @@ namespace Game.Cards.EditorTools {
                 spell.DrawCount = dto.drawCount;
                 spell.TutorCount = dto.tutorCount;
                 spell.LifeCost = dto.lifeCost;
+                spell.Destroy = dto.destroy > 0;
+                spell.DestroyStatLimit = dto.destroyStatLimit;
                 spell.EnemyDeckCardId = dto.enemyDeckCardId;
                 spell.EnemyDeckCardCount = dto.enemyDeckCardCount;
                 spell.GrantAbilityId = dto.grantAbilityId;
@@ -430,6 +434,8 @@ namespace Game.Cards.EditorTools {
                     dto.drawCount = spell.DrawCount;
                     dto.tutorCount = spell.TutorCount;
                     dto.lifeCost = spell.LifeCost;
+                    dto.destroy = spell.Destroy ? 1 : 0;
+                    dto.destroyStatLimit = spell.DestroyStatLimit;
                     dto.enemyDeckCardId = spell.EnemyDeckCardId;
                     dto.enemyDeckCardCount = spell.EnemyDeckCardCount;
                     dto.grantAbilityId = spell.GrantAbilityId;

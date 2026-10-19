@@ -163,8 +163,8 @@ namespace Game.Core.Server
         /// <summary>
         /// One card's attack: 1 + ExtraAttack swings. Precision swings go straight
         /// at the enemy player; pierce swings hit every living enemy guy in the lane;
-        /// otherwise the front-most guy takes it, with overkill overflow spilling onto
-        /// the player. Rob steals gold scaled by any damage this attack deals to the
+        /// otherwise the front-most guy takes it, with overkill overflow spilling into
+        /// the guys behind it and then the player. Rob steals gold scaled by any damage this attack deals to the
         /// player. Lifesteal heals the attacker for X per point of combat damage it
         /// dealt (guys + player), applied once in Finish so a surviving attacker is
         /// topped up but a corpse is not resurrected.
@@ -252,8 +252,38 @@ namespace Game.Core.Server
                     int overflow = MutationHelper.DealCombatDamage(target, _attacker, _state.Rng, _events, thorns);
                     _lifestealDamage += healthBefore - target.CurrentHealth;
                     if (_overkill && !_hitsWholeLane && overflow > 0)
-                        HitPlayer(overflow);   // HitPlayer also folds the overflow into lifesteal
+                        CarryOverkill(target, overflow, thorns);
                 }
+            }
+
+            /// <summary>
+            /// Overkill: the excess goes on through the lane — into each living guy
+            /// behind the one just killed, front to back, and whatever is still left
+            /// after the last of them hits the enemy hero. Each guy it reaches takes
+            /// it as this attacker's combat hit (its own armour, dodge and thorns
+            /// apply, and a kill pays gold), so a dodge or armour can stop the chain.
+            /// A guy already dropped earlier this round is skipped: it's dead, and the
+            /// excess carries straight past it.
+            /// </summary>
+            void CarryOverkill(CardInstance through, int overflow,
+                               List<(CardInstance target, int amount, int sourceId)> thorns)
+            {
+                int index = System.Array.IndexOf(_foes.Slots, through);
+                for (int i = index + 1; index >= 0 && i < _foes.Slots.Length && overflow > 0; i++)
+                {
+                    var next = _foes.Slots[i];
+                    if (next == null || next.CurrentHealth <= 0) continue;
+
+                    _events.Add(new OverkillSpilledEvent(_attacker.InstanceId, through.InstanceId, next.InstanceId, -1, overflow));
+                    int healthBefore = next.CurrentHealth;
+                    overflow = MutationHelper.DealCombatDamage(next, _attacker, _state.Rng, _events, thorns, overflow);
+                    _lifestealDamage += healthBefore - next.CurrentHealth;
+                    through = next;
+                }
+
+                if (overflow <= 0) return;
+                _events.Add(new OverkillSpilledEvent(_attacker.InstanceId, through.InstanceId, -1, _foe.Id, overflow));
+                HitPlayer(overflow);   // HitPlayer also folds the overflow into lifesteal
             }
 
             /// <summary>Lifesteal, once, after every round — and never onto a corpse.</summary>

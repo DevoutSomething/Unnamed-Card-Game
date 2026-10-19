@@ -44,6 +44,11 @@ namespace Game.Client.View
         static readonly Color PriceBarLockedColor = new Color(0.10f, 0.11f, 0.13f, 0.96f);
         static readonly Color PriceTextColor = new Color(1f, 0.84f, 0.35f);
         static readonly Color PriceTextLockedColor = new Color(0.50f, 0.53f, 0.60f);
+        // Done Shopping: blue to click, a green "✓ DONE" stamp once clicked.
+        static readonly Color DoneIdleColor = new Color(0.25f, 0.45f, 0.75f);
+        static readonly Color DoneWaitingColor = new Color(0.20f, 0.68f, 0.32f);
+        static readonly Color DoneWaitingText = new Color(0.50f, 0.92f, 0.60f);
+        static readonly Color OpponentWaitingText = new Color(1f, 0.6f, 0.55f);
         const float LockedCardAlpha = 0.35f;
 
         // Must match CommandResolver's ShopRemoveBaseCost/ShopRemoveCostIncrement —
@@ -62,6 +67,8 @@ namespace Game.Client.View
         Text _timerLabel;
         Text _statusLabel;
         Button _doneButton;
+        Text _doneLabel;
+        bool _waitingOnOpponent;   // we're done, they aren't: the status line pulses
         Button _removeCardButton;
         GameObject _deckPanelRoot;
         Text _deckCountLabel;
@@ -1119,7 +1126,7 @@ namespace Game.Client.View
 
             _statusLabel = AddLabel(bar, "Status", new Vector2(0.62f, 0), new Vector2(1f, 1), 18, TextAnchor.MiddleRight);
             ((RectTransform)_statusLabel.transform).offsetMax = new Vector2(-410, 0);
-            _statusLabel.color = new Color(1f, 0.6f, 0.55f);
+            _statusLabel.color = OpponentWaitingText;
 
             _removeCardButton = AddButton(bar, "RemoveCardButton", new Vector2(1, 0.5f), new Vector2(1, 0.5f),
                 new Vector2(-380, 0), new Vector2(180, 48), "Edit Draw Pile", 16,
@@ -1128,6 +1135,7 @@ namespace Game.Client.View
             _doneButton = AddButton(bar, "DoneButton", new Vector2(1, 0.5f), new Vector2(1, 0.5f),
                 new Vector2(-190, 0), new Vector2(170, 48), "Done Shopping", 18,
                 () => _controller.EndShop());
+            _doneLabel = _doneButton.GetComponentInChildren<Text>();
 
             BuildHotSeatToggle(bar);
         }
@@ -1218,6 +1226,15 @@ namespace Game.Client.View
         {
             UpdateTimerLabel(state);
             TickPackHover();
+
+            // Done and waiting: a slow breathe on the status line, so it reads as
+            // "still waiting" rather than a frozen screen.
+            if (_waitingOnOpponent)
+            {
+                var c = DoneWaitingText;
+                c.a = 0.65f + 0.35f * Mathf.Sin(Time.unscaledTime * 3f);
+                _statusLabel.color = c;
+            }
         }
 
         void UpdateTimerLabel(GameState state)
@@ -1334,9 +1351,28 @@ namespace Game.Client.View
             int rerolls = player.TotalShopRerolls;
             _rerollLabel.gameObject.SetActive(rerolls > 0);
             _rerollLabel.text = rerolls == 1 ? "1 REROLL" : $"{rerolls} REROLLS";
-            _statusLabel.text = opponent.ShopReady && !player.ShopReady ? "opponent is waiting on you..." : "";
-
             bool locked = player.ShopReady;
+
+            // Done Shopping, once clicked, becomes a full-colour green "✓ DONE"
+            // stamp — the old greyed-out button read as "can't click", not "you
+            // already did" — and the status line says who we're waiting for.
+            _waitingOnOpponent = locked && !opponent.ShopReady;
+            var colors = _doneButton.colors;
+            colors.disabledColor = locked ? Color.white : ColorBlock.defaultColorBlock.disabledColor;
+            _doneButton.colors = colors;
+            _doneButton.image.color = locked ? DoneWaitingColor : DoneIdleColor;
+            _doneLabel.text = locked ? "✓ DONE" : "Done Shopping";
+            if (locked)
+            {
+                _statusLabel.text = opponent.ShopReady ? "" : "Done! Waiting for opponent…";
+                _statusLabel.color = DoneWaitingText;
+            }
+            else
+            {
+                _statusLabel.text = opponent.ShopReady ? "opponent is waiting on you..." : "";
+                _statusLabel.color = OpponentWaitingText;
+            }
+
             _doneButton.interactable = !locked;
             _removeCardButton.interactable = !locked;
             _deckCountLabel.text = $"YOUR DRAW PILE ({player.Deck.Count} cards)";

@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.GuyCardDefinition
   CardId: rubble_master_01
   DisplayName: Rubble Master
-  EnergyCost: 3
+  EnergyCost: 4
   GoldCost: 65
   Description: When played, put a Clutter (2-cost 0/2) into an empty slot of your
     choice on the enemy's side.
@@ -39,7 +39,7 @@ MonoBehaviour:
     AttackBonus: 0
     HealthBonus: 0
   BaseAttack: 3
-  BaseHealth: 3
+  BaseHealth: 4
   Abilities:
   - Id: rubble
     X: 1

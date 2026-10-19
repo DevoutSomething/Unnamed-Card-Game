@@ -1,0 +1,24 @@
+{
+  "cardId": "strong_champion_01",
+  "type": "guy",
+  "displayName": "Strong Champion",
+  "energyCost": 8,
+  "goldCost": 100,
+  "description": "Armor 3",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": [
+    "Bruiser"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 5,
+  "baseHealth": 5,
+  "abilities": [
+    {
+      "id": "defend",
+      "x": 3
+    }
+  ],
+  "killRewardGold": 65
+}

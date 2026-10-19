@@ -44,12 +44,14 @@ namespace Game.Core.Tests
         }
 
         /// <summary>A catalog of n distinct guys all signed to <see cref="Hero"/>, so
-        /// every one is offerable to a Hero player (CardPoolRoller's Character pool).</summary>
-        private static void ConfigureHeroCatalog(int n)
+        /// every one is offerable to a Hero player (CardPoolRoller's Character pool).
+        /// Rare, since the draft never offers a Common — a Common catalog would
+        /// only ever exercise the safety-net fallback.</summary>
+        private static void ConfigureHeroCatalog(int n, int commons = 0)
         {
             HeroRuntime.Configure(HeroDb(Hero));
             var cards = new List<CardDefinition>();
-            for (int i = 0; i < n; i++)
+            for (int i = 0; i < n + commons; i++)
             {
                 var guy = ScriptableObject.CreateInstance<GuyCardDefinition>();
                 guy.CardId = $"draftguy_{i}";
@@ -57,10 +59,28 @@ namespace Game.Core.Tests
                 guy.EnergyCost = 0;
                 guy.BaseAttack = 2;
                 guy.BaseHealth = 2;
+                guy.Rarity = i < n ? Rarity.Rare : Rarity.Common;
                 guy.Heroes = new List<string> { Hero };
                 cards.Add(guy);
             }
             CardCatalogRuntime.Configure(cards);
+        }
+
+        [Test]
+        public void DraftOffers_AreNeverCommon()
+        {
+            ConfigureHeroCatalog(10, commons: 30);   // Commons outnumber Rares 3 to 1
+            var state = new GameState(42);
+            CommandResolver.Resolve(state, new StartGameCommand(0, new[] { Hero, Hero }, Draft: true));
+
+            foreach (var p in state.Players)
+            {
+                Assert.AreEqual(8, p.DraftOffers.Count);
+                foreach (var offer in p.DraftOffers)
+                    Assert.AreEqual(Rarity.Rare,
+                        CardCatalogRuntime.Pool.First(d => d.CardId == offer.DefinitionId).Rarity,
+                        "the draft's floor is Rare: a Common is never offered");
+            }
         }
 
         /// <summary>A plain 2/2 guy; signed to <paramref name="heroId"/> when given.</summary>
@@ -317,6 +337,71 @@ namespace Game.Core.Tests
 
             Assert.AreEqual(0, state.DraftingPlayerId, "still player 0's turn");
             Assert.AreEqual(indexBefore, state.Players[0].DraftIndex, "nothing auto-resolved");
+        }
+
+        // ---------- simultaneous (online) ----------
+
+        private static GameState NewSimultaneousDraftGame(int seed = 42, int catalog = 16)
+        {
+            ConfigureHeroCatalog(catalog);
+            var state = new GameState(seed);
+            CommandResolver.Resolve(state, new StartGameCommand(0, new[] { Hero, Hero }, Draft: true,
+                                                                SimultaneousDraft: true));
+            return state;
+        }
+
+        private static List<GameEvent> Decide(GameState s, int playerId)
+        {
+            var p = s.Players[playerId];
+            int id = p.DraftOffers[p.DraftIndex].InstanceId;
+            return p.DraftKeepsRemaining > 0
+                ? Submit(s, new KeepDraftCardCommand(playerId, id))
+                : Submit(s, new CutDraftCardCommand(playerId, id));
+        }
+
+        [Test]
+        public void Simultaneous_BothPlayersCanPickAtOnce()
+        {
+            var state = NewSimultaneousDraftGame();
+
+            Assert.IsFalse(Rejected(Decide(state, 1)), "player 1 needn't wait for player 0");
+            Assert.IsFalse(Rejected(Decide(state, 0)));
+            Assert.IsFalse(Rejected(Decide(state, 1)));
+            Assert.AreEqual(1, state.Players[0].DraftIndex);
+            Assert.AreEqual(2, state.Players[1].DraftIndex);
+        }
+
+        [Test]
+        public void Simultaneous_MatchStartsOnlyWhenBothAreDone()
+        {
+            var state = NewSimultaneousDraftGame();
+            var deadline = state.DraftDeadlineUtc;
+
+            for (int i = 0; i < 8; i++) Decide(state, 1);
+            Assert.IsTrue(state.Players[1].DraftReady);
+            Assert.IsTrue(state.InDraft, "player 0 is still picking");
+            Assert.AreEqual(deadline, state.DraftDeadlineUtc, "the shared timer doesn't restart");
+            int lastOffer = state.Players[1].DraftOffers[7].InstanceId;
+            Assert.IsTrue(Rejected(Submit(state, new KeepDraftCardCommand(1, lastOffer))),
+                "a finished player has nothing left to decide");
+
+            for (int i = 0; i < 8; i++) Decide(state, 0);
+            Assert.IsFalse(state.InDraft, "both done: the match begins");
+            Assert.AreEqual(14, state.Players[0].Deck.Count + state.Players[0].cardsInHand.Count);
+            Assert.AreEqual(14, state.Players[1].Deck.Count + state.Players[1].cardsInHand.Count);
+        }
+
+        [Test]
+        public void Simultaneous_TimeoutFinishesEveryoneStillPicking()
+        {
+            var state = NewSimultaneousDraftGame();
+            Decide(state, 0);
+            Decide(state, 1);
+
+            state.DraftDeadlineUtc = System.DateTime.UtcNow.AddSeconds(-1);
+            Submit(state, new ForceEndDraftCommand());
+
+            Assert.IsFalse(state.InDraft, "one shared timer: both auto-finished, the match begins");
         }
 
         // ---------- backward compatibility / degenerate pools ----------

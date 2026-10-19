@@ -1,0 +1,24 @@
+{
+  "cardId": "spellbound_colossus_01",
+  "type": "guy",
+  "displayName": "Spellbound Colossus",
+  "energyCost": 10,
+  "goldCost": 790,
+  "description": "Costs 1 less for each spell you cast while this is in your hand.",
+  "rarity": "Legendary",
+  "heroes": [],
+  "archetypes": [
+    "Mage"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 10,
+  "baseHealth": 10,
+  "abilities": [
+    {
+      "id": "spellcheapen",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 235
+}
