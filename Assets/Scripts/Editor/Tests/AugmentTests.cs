@@ -445,15 +445,16 @@ namespace Game.Core.Tests
             var state = NewGameAtAugment();
 
             Submit(state, new SelectAugmentCommand(0, "study_habit"));
-            // The second pick ends the rotation and starts P0's turn: P0 draws.
+            // The second pick ends the rotation; the new stretch opens with its
+            // draw step, where both players draw.
             var events = Submit(state, new SelectAugmentCommand(1, "dividends"));
             Assert.AreEqual(0, state.ActivePlayerId);
             Assert.AreEqual(2, events.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 0), "1 + Study Habit's extra");
-            Assert.AreEqual(0, events.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1), "P1 draws at their own turn");
+            Assert.AreEqual(1, events.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1), "no augment, the normal 1");
 
-            // P1's turn starts: the normal 1, no augment.
+            // P1's turn starts: they already drew in the draw step.
             var p1Turn = Submit(state, new EndPhaseCommand(0));
-            Assert.AreEqual(1, p1Turn.OfType<CardDrawnEvent>().Count(e => e.PlayerId == 1), "no augment, the normal 1");
+            Assert.IsFalse(p1Turn.OfType<CardDrawnEvent>().Any(), "no second draw at a turn start");
 
             // The spell slots continue those turns — no draws, extra or otherwise.
             var spellSlots = new List<GameEvent>();

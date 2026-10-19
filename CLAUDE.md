@@ -84,7 +84,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
   hero archetypes + augment rarity/abilities. Needed because the guest renders
   cards/tooltips from **its own local assets** while the host plays by its own. **Bump
-  `NetProtocol.Version`** (now **15**) when adding a command/event/message/state field an
+  `NetProtocol.Version`** (now **16**) when adding a command/event/message/state field an
   older build couldn't follow; content changes are hashed automatically (so both players
   must have run Import All on the same data).
 - Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
@@ -402,13 +402,18 @@ assuming a pack field does anything.**
 
 - Rotation: `P0 P1 P1 P0 | Combat | P1 P0 P0 P1 | Combat | interlude`. A player's first
   action slot in a stretch is guys-only, the second is spells-only.
+- **Draw step = the top of each stretch, both players** (`Rotation.IsDrawStepSlot`, the
+  first action slot after a combat/interlude; `CommandResolver.DrawStep`): like Magic's
+  draw step but shared — "draw, P0 P1 P1 P0 | Combat | draw, P1 P0 P0 P1". Each player draws
+  `CardsDrawnPerTurn` (1) + DrawStep augments, the player about to act first, before anyone
+  acts. **No draw in the opening stretch** (`IsOpeningStretch`: rotation 0 before the
+  first combat) — the opening hand is that draw. (Until 2026-10-19 each player drew at their
+  OWN first slot, so the second player's card arrived mid-stretch.)
 - **Start of turn = a player's FIRST slot of a stretch** (`GameState.IsMainActionSlot`),
-  in `CommandResolver.ApplyStartOfTurn`: draw `CardsDrawnPerTurn` (1) + DrawStep augments,
-  then StartOfTurn effects (goldgen/regen/heroregen/goldsteal/Dividends). The later spell
-  slot continues that turn — no draw, no triggers. So each player's turn starts twice per
-  rotation. **No draw in the opening stretch** (`IsOpeningStretch`: rotation 0 before the
-  first combat) — the opening hand is that draw. Combat's `StartNewEnergyBlock` only refills
-  energy + lane upkeep; it no longer draws.
+  in `CommandResolver.ApplyStartOfTurn`, after the draw step: StartOfTurn effects only
+  (goldgen/regen/heroregen/goldsteal/Dividends). The later spell slot continues that turn —
+  no triggers. So each player's turn starts twice per rotation. Combat's
+  `StartNewEnergyBlock` only refills energy + lane upkeep; it never draws.
 - Interlude cycle (`Rotation.InterludeCycle`): **Augment → Shop → Event → Shop**, repeat.
 - **Economy**: `StartingGold = 100`, dealt in `HandleStartGame` — **not** the `Player` ctor,
   so a Player built for a test starts broke. Then **round income** in `StartNewEnergyBlock`:
@@ -431,7 +436,20 @@ assuming a pack field does anything.**
 - Draft: keep-4-cut-4 opening ceremony. UI (`DraftView`): big centre card, red CUT /
   green KEEP panels with one numbered slot per pick (kept = decided offers minus
   `DraftCut`), big ✕ CUT / KEEP ✓ buttons, swipe left/right (`DraftSwipe`), ← / A and
-  → / D keys. Same Keep/CutDraftCard commands as ever. Augments: 4 total in `augments.json`.
+  → / D keys. Same Keep/CutDraftCard commands as ever. **Online it is simultaneous**
+  (`StartGameCommand.SimultaneousDraft` → `GameState.SimultaneousDraft`, set by the host):
+  both players pick at once on ONE shared timer, whoever finishes first sees a waiting
+  screen, and the timeout auto-finishes everyone still picking. Hot-seat stays sequential
+  (P0 then P1, a fresh timer each), since it's one screen. `DraftingPlayerId` is then just
+  the lowest-id player still picking. **Offer odds** (`CommandResolver.Draft*Weight`):
+  Rare 75 / Epic 15 / Mythic 10, never Common or Legendary — passed to
+  `CardPoolRoller.RollOne` as a rarity table, where a 0 means NEVER (ruled out up front),
+  unlike the shop's default knobs, where a zero-weight rarity is still a last resort. A
+  rarity the hero has no cards of is dropped and the rest renormalized. The empty-pool safety
+  net (`RollFallbackDraftOffers`) keeps the floor too, unless the catalog has nothing at it.
+  **The guest rebuilds state from JSON, so two lists never share a `CardInstance`**: compare
+  by `InstanceId`, never `Contains`/reference (that was the guest's "8 keeps, 4 cuts").
+  Augments: 4 total in `augments.json`.
 - **Shop (v2): packs only, no individual card offers.** The lineup is authored
   (`set_shop(...)` in `tools/packs/catalog.py`) and **rolled per player on shop entry**
   into `Player.PackStock` — 6 slots today plus a test-only 7th, slot 0 the guaranteed free
@@ -515,8 +533,8 @@ assuming a pack field does anything.**
   **Post-combat wait**: if a combat leaves choices owed, the rotation parks on the Combat slot
   (`GameState.AwaitingChoicesAfterCombat`) BEFORE the energy block. Order: combat + every
   combat ability → owed choices → `FinishCombatStep` = `StartNewEnergyBlock` (refill, cap
-  growth) → next slot, whose turn start draws. So a top-decked card is drawn back at the
-  victim's next turn start; a bottom-decked one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
+  growth) → next slot, which opens with the draw step. So a top-decked card is drawn straight
+  back in that draw step; a bottom-decked one is swapped for a fresh draw. Phase bar shows "WAITING FOR P2 TO CHOOSE (12s)"; hot-seat
   `ActingPlayerId` switches to the chooser.
 - **Combat is simultaneous per lane** (`CombatResolver.ResolveLaneFight`): after the
   StartOfCombat abilities, EVERY guy in the lane (front + back, both sides) swings, and only
@@ -544,7 +562,19 @@ assuming a pack field does anything.**
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **15** — see Networking.)
+  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **16** — see Networking.)
+- **Overkill chains through the lane** (`CombatResolver.Attack.CarryOverkill`): the excess
+  goes into each living guy BEHIND the one just killed, front to back, then whatever is left
+  hits the hero. Each guy it reaches takes it as the attacker's combat hit — its own armour,
+  dodge and thorns apply and a kill pays bounty — so armour or a dodge can stop the chain. A
+  guy already dropped earlier in the round is skipped. Each hop emits `OverkillSpilledEvent`
+  (From/ToCardId, ToPlayerId, Amount) right BEFORE the damage it causes; `BoardAnimator`
+  flies one orb per hop, in sequence, and lands that next event on arrival.
+  `MutationHelper.DealCombatDamage` takes an optional `amount` for this (null = the
+  attacker's attack). Pierce still never overkills.
+- **A spell's cast event reports the target it RESOLVED to**, not the command's. A spell is
+  cast at whatever it was dropped on, so an untargeted one (the tutor) used to arrive with
+  the guy under the pointer, and the animation drew a targeting line to it.
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).
@@ -560,9 +590,10 @@ assuming a pack field does anything.**
   `entomb` (OnPlay, both bottom-deck X). Card: `stone_warden_01` (Tank Epic 2/3, 3 energy). Hot-seat:
   `GameController.ActingPlayerId` hands the screen to whoever owes a hand choice once the active player
   owes nothing (so the victim of Discard/Entomb can actually pick); both clocks start together.
-- **Augment triggers**: `DrawStep` = the regular start-of-turn draw in `ApplyStartOfTurn`.
-  Study Habit (`turndraw`) uses it: +1 card only when you'd normally draw (not on spell
-  slots, not in the opening stretch). StartOfTurn drives goldgen-style augments, same beat.
+- **Augment triggers**: `DrawStep` = the regular draw in the shared draw step
+  (`CommandResolver.DrawStep`). Study Habit (`turndraw`) uses it: +1 card only when you'd
+  normally draw (once per stretch, not in the opening stretch). StartOfTurn drives
+  goldgen-style augments, on the owner's own turn start.
 - **Continuous effects** run after every command (`CommandResolver.ApplyContinuousEffects`):
   `bulk` = +X/+X per enemy deck card (`CardInstance.DeckSizeBonus`, on board and in hand;
   losing bonus uses `RemoveStatModifier`, which never kills). Trasher = trash_bottom + bulk.
@@ -645,8 +676,8 @@ batch to `BoardAnimator.Enqueue` when `IsWorthAnimating` (and no shop/augment is
 open); otherwise it redraws instantly as before. Per batch:
 1. **Old board** (before the redraw), walking the events in order: "COMBAT" popup,
    each **volley** (all swings of one lane + round, `VolleyEnd`) lunging together with
-   all its hits landing at once, overkill's excess as an orb streaking from the guy it went
-   through into the hero ("OVERKILL"), hit flash + floating damage/heal/buff
+   all its hits landing at once, overkill's excess as orbs hopping front guy → back guy →
+   hero, one after another ("OVERKILL", `OverkillSpilledEvent`), hit flash + floating damage/heal/buff
    numbers, hero jolt, deaths fade and tip over, **every spell** (both players)
    flies from the caster's hand to the left of the lanes with a line + ring on its
    target (`SpellCastEvent.DefinitionId`/targets), and **goldgen** (a coin arcs from

@@ -2,7 +2,7 @@
   "cardId": "rubble_master_01",
   "type": "guy",
   "displayName": "Rubble Master",
-  "energyCost": 3,
+  "energyCost": 4,
   "goldCost": 65,
   "description": "When played, put a Clutter (2-cost 0/2) into an empty slot of your choice on the enemy's side.",
   "rarity": "Epic",
@@ -11,7 +11,7 @@
   "tribes": [],
   "tags": [],
   "baseAttack": 3,
-  "baseHealth": 3,
+  "baseHealth": 4,
   "abilities": [
     {
       "id": "rubble",

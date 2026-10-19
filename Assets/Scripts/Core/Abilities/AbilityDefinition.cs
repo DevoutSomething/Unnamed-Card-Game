@@ -16,7 +16,7 @@ namespace Game.Core.Abilities
         StartOfTurn,    // the start of the owner's turn: their first action slot of a stretch, right after the draw (regen keywords)
         EndOfTurn, // when the owner's action slot ends
         OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
-        DrawStep,       // the regular draw at the start of the owner's turn (ApplyStartOfTurn) — e.g. Study Habit's extra card
+        DrawStep,       // the regular draw in the draw step at the top of each stretch (CommandResolver.DrawStep) — e.g. Study Habit's extra card
     }
 
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>
@@ -34,7 +34,7 @@ namespace Game.Core.Abilities
         StealGold,      // steal gold from the enemy player, scaled by damage dealt to them (rob)
         DrawCard,      // draw x cards from owners deck to hand
         HitAllInLane,   // this card's attacks hit every enemy guy in the lane (pierce)
-        Overkill,       // excess attack damage carries over to the enemy player
+        Overkill,       // excess attack damage carries on to the guy behind, then the enemy player
         ExtraAttack,    // this card attacks X extra times (double tap)
         TargetPlayer,   // this card attacks the enemy player directly, ignoring blockers (precision)
         ApplyStatus,    // add StatusId to the target's StatusEffects

@@ -410,7 +410,7 @@ namespace Game.Net
 
         /// <summary>Host-only: begins a match with the room's heroes, once
         /// CanStart. <paramref name="draft"/> runs the keep-4-cut-4 ceremony
-        /// first, same as a local match.</summary>
+        /// first — both players at once, since each has their own screen.</summary>
         public bool StartMatch(int seed, bool draft = true)
         {
             if (!CanStart) return false;
@@ -421,7 +421,8 @@ namespace Game.Net
             BroadcastRoom();   // the guest learns a match is on BEFORE its first state arrives
 
             State = new GameState(seed);
-            ResolveAndBroadcast(new StartGameCommand(seed, new[] { Room.Host.HeroId, Room.Guest.HeroId }, draft));
+            ResolveAndBroadcast(new StartGameCommand(seed, new[] { Room.Host.HeroId, Room.Guest.HeroId }, draft,
+                                                     SimultaneousDraft: true));
             return true;
         }
 

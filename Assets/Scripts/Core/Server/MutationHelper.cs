@@ -24,15 +24,19 @@ namespace Game.Core.Server
         /// instead of dealt now — combat collects a round's reflections and deals
         /// them after every swing has landed, so the order swings are applied in
         /// never matters.
+        /// <paramref name="amount"/>: the damage before armour; null = the
+        /// attacker's attack. Overkill passes the excess it carries onto the next
+        /// guy — still the attacker's combat hit (armour, dodge, thorns, kill gold).
         /// </summary>
         public static int DealCombatDamage(
             CardInstance damagedCard,
             CardInstance attackingCard,
             Game.Core.Util.GameRng rng,
             List<GameEvent> events,
-            List<(CardInstance target, int amount, int sourceId)> deferredThorns = null)
+            List<(CardInstance target, int amount, int sourceId)> deferredThorns = null,
+            int? amount = null)
         {
-            int incomingDamage = attackingCard.CurrentAttack;
+            int incomingDamage = amount ?? attackingCard.CurrentAttack;
 
             // Armor: the defend keyword, stacks by X.
             incomingDamage -= AbilityRuntime.Sum(

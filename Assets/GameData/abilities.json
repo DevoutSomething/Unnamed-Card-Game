@@ -85,7 +85,7 @@
     {
       "abilityId": "overkill",
       "displayName": "Overkill",
-      "description": "Excess damage from this guy's attacks hits the enemy player.",
+      "description": "Excess damage from this guy's attacks carries on to the guy behind, then the enemy player.",
       "trigger": "OnAttack",
       "effect": "Overkill",
       "target": "EnemyPlayer",

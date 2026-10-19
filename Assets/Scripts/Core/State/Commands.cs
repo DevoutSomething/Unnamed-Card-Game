@@ -8,7 +8,10 @@ public abstract record Command(int PlayerId);
 /// Draft=true (see LocalGameServer.StartNewGame) to run the keep-4-cut-4
 /// opening ceremony before the first turn. TestMode (local hot-seat only, see
 /// GameController.StartLocalMatch) unlocks testing aids like the Test Pack.</summary>
-public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = false, bool TestMode = false) : Command(-1);
+/// <summary>SimultaneousDraft: both players make their keep/cut picks at once on
+/// one shared timer (online, two screens); false = one after the other (hot-seat).</summary>
+public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = false, bool TestMode = false,
+                               bool SimultaneousDraft = false) : Command(-1);
 
 /// <summary>
 /// Plays a card from hand. Guys use LaneIndex/SlotIndex to pick where they

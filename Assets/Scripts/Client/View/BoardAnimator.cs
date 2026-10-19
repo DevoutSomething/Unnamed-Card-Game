@@ -34,7 +34,7 @@ namespace Game.Client.View
         const float CombatIntroPause = 0.45f;   // "COMBAT" popup before the first swing
         const float EventReadPause = 0.6f;       // a match event's banner, before its effects land
         const float LungeOutTime = 0.13f;
-        const float SpillTime = 0.3f;            // overkill's excess flying from the guy to the hero
+        const float SpillTime = 0.3f;            // one hop of overkill's excess (front guy → back guy → hero)
         const float LungeBackTime = 0.16f;
         const float LungeReach = 0.35f;          // fraction of the way to the target...
         const float LungeMaxPx = 70f;            // ...but never further than this
@@ -338,7 +338,7 @@ namespace Game.Client.View
                     if (a.LaneIndex != first.LaneIndex || a.Wave != first.Wave || !attackers.Add(a.AttackerId)) break;
                     continue;
                 }
-                if (e is CardDamagedEvent || e is CardDodgedEvent || e is PlayerDamagedEvent || e is CardHealedEvent || e is GoldGainedEvent
+                if (e is CardDamagedEvent || e is CardDodgedEvent || e is OverkillSpilledEvent || e is PlayerDamagedEvent || e is CardHealedEvent || e is GoldGainedEvent
                     || e is GoldLostEvent || e is CardBuffedEvent || e is HandChoiceRequiredEvent) continue;
                 break;
             }
@@ -374,17 +374,21 @@ namespace Game.Client.View
             });
 
             CardAttackedEvent current = null;
+            int hop = 0;   // how far down this swing's overkill chain we are
             for (int k = start; k < end; k++)
             {
                 switch (events[k])
                 {
                     case CardAttackedEvent a:
                         current = a;
+                        hop = 0;
                         break;
-                    // Overkill: this swing was aimed at a guy, yet the hero got hit —
-                    // the excess carried through. Show it flying from the guy into the hero.
-                    case PlayerDamagedEvent pd when pd.Amount > 0 && current != null && current.TargetCardId >= 0:
-                        Spill(current.TargetCardId, current.LaneIndex, pd);
+                    // Overkill: the excess carries on — front guy → back guy → hero.
+                    // Each hop flies after the last one lands, and the hit it causes
+                    // (the very next event) waits for the orb to arrive.
+                    case OverkillSpilledEvent s:
+                        GameEvent landing = k + 1 < end && IsSpillLanding(events[k + 1], s) ? events[++k] : null;
+                        Spill(s, current?.LaneIndex ?? 0, hop++ * SpillTime, landing);
                         break;
                     default:
                         Instant(events[k]);
@@ -399,30 +403,47 @@ namespace Game.Client.View
             });
         }
 
-        /// <summary>Overkill's excess: "OVERKILL" pops on the guy it went through and a
-        /// fiery orb streaks from there into the enemy hero, who takes the hit as it lands.</summary>
-        void Spill(int throughCardId, int laneIndex, PlayerDamagedEvent hit)
+        /// <summary>Is `e` the hit an overkill spill causes on arrival? (A dodge counts —
+        /// it shows on arrival too; armour that ate it all leaves no event at all.)</summary>
+        static bool IsSpillLanding(GameEvent e, OverkillSpilledEvent s) => e switch
         {
-            var through = _board.FindCardView(throughCardId);
+            CardDamagedEvent d => s.ToCardId >= 0 && d.CardInstanceId == s.ToCardId,
+            CardDodgedEvent d => s.ToCardId >= 0 && d.CardInstanceId == s.ToCardId,
+            PlayerDamagedEvent p => s.ToCardId < 0 && p.PlayerId == s.ToPlayerId,
+            _ => false,
+        };
+
+        /// <summary>One hop of overkill's excess: a fiery orb streaks from the guy it
+        /// went through to the next guy behind, or into the enemy hero, and `landing`
+        /// (that hit) plays as it arrives. "OVERKILL" pops on the first hop only;
+        /// later hops wait `delay` so the chain reads front → back → hero.</summary>
+        void Spill(OverkillSpilledEvent s, int laneIndex, float delay, GameEvent landing)
+        {
+            var through = _board.FindCardView(s.FromCardId);
             Vector3 from = through != null ? through.position : _board.LanePoint(laneIndex);
-            Vector3 to = _board.HeroPoint(hit.PlayerId);
-            FloatAt(from + Vector3.up * 44f, "OVERKILL", OverkillColor, 24);
+            var toView = s.ToCardId >= 0 ? _board.FindCardView(s.ToCardId) : null;
+            Vector3 to = s.ToCardId < 0 ? _board.HeroPoint(s.ToPlayerId)
+                       : toView != null ? toView.position : from;
+            if (delay <= 0f) FloatAt(from + Vector3.up * 44f, "OVERKILL", OverkillColor, 24);
 
             var orb = _board.SpawnFxOrb(from, OverkillColor, new Color(1f, 0.35f, 0.15f, 0.8f));
+            if (orb != null) orb.gameObject.SetActive(delay <= 0f);
+            float total = delay + SpillTime;
             bool landed = false;
-            Parallel(SpillTime, t =>
+            Parallel(total, t =>
             {
-                if (orb != null)
+                float k = Mathf.Clamp01((t * total - delay) / SpillTime);
+                if (orb != null && k > 0f)
                 {
-                    float k = EaseIn(t);
-                    orb.position = Vector3.Lerp(from, to, k) + Vector3.up * (50f * Mathf.Sin(k * Mathf.PI));
-                    orb.localScale = Vector3.one * (1f + 0.4f * t);
+                    orb.gameObject.SetActive(true);
+                    float e = EaseIn(k);
+                    orb.position = Vector3.Lerp(from, to, e) + Vector3.up * (50f * Mathf.Sin(e * Mathf.PI));
+                    orb.localScale = Vector3.one * (1f + 0.4f * k);
                 }
                 if (t < 1f || landed) return;
                 landed = true;
                 if (orb != null) Destroy(orb.gameObject);
-                _board.ShakeHero(hit.PlayerId);
-                FloatAt(to, $"-{hit.Amount}", DamageColor, 40);
+                if (landing != null) Instant(landing);
             });
         }
 

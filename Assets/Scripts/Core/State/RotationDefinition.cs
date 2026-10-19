@@ -63,6 +63,23 @@ namespace Game.Core.State
         /// </summary>
         public static readonly bool[] IsMainActionSlot = ComputeMainActionSlots();
 
+        /// <summary>
+        /// True for the first action slot of each stretch — where the DRAW STEP
+        /// happens: both players draw, before anyone acts (like Magic's draw step,
+        /// but shared). So P0 P1 P1 P0 reads "draw, P0 P1 P1 P0", and the stretch
+        /// after a combat or interlude opens with its own draw.
+        /// </summary>
+        public static readonly bool[] IsDrawStepSlot = ComputeDrawStepSlots();
+
+        static bool[] ComputeDrawStepSlots()
+        {
+            var result = new bool[Slots.Length];
+            for (int i = 0; i < Slots.Length; i++)
+                result[i] = Slots[i].Type == SlotType.Action &&
+                            (i == 0 || Slots[i - 1].Type != SlotType.Action);
+            return result;
+        }
+
         static bool[] ComputeMainActionSlots()
         {
             var result = new bool[Slots.Length];
