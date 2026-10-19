@@ -118,6 +118,64 @@ namespace Game.Core.Tests
         private static void AssertNoRejections(IEnumerable<GameEvent> events) =>
             Assert.IsFalse(events.OfType<CommandRejectedEvent>().Any(), "expected no rejection");
 
+        // ---------- destroy ----------
+
+        private static SpellCardDefinition Destroyer(int statLimit = 0)
+        {
+            var def = Spell(statLimit > 0 ? "snuff" : "obliterate", 1, SpellTarget.AnyGuy);
+            def.Destroy = true;
+            def.DestroyStatLimit = statLimit;
+            return def;
+        }
+
+        [Test]
+        public void Destroy_KillsAnyGuy_ThroughArmourAndHealth()
+        {
+            var state = NewGameOnSpellTurn(Destroyer(), out var spell);
+            var big = Deploy(state, 1, 0, 0, attack: 9, health: 30);
+            big.Abilities.Add(new Game.Core.Abilities.AbilityRef { Id = "defend", X = 5 });
+
+            var events = Submit(state, new PlayCardCommand(0, spell.InstanceId, LaneIndex: -1,
+                                                           TargetCardInstanceId: big.InstanceId));
+
+            AssertNoRejections(events);
+            Assert.IsNull(state.Lanes[0].P2.Slots[0], "a 9/30 with armour is simply gone");
+            Assert.AreEqual(1, events.OfType<CardDiedEvent>().Count(e => e.CardInstanceId == big.InstanceId));
+            Assert.IsFalse(events.OfType<CardDamagedEvent>().Any(), "destroy is not damage");
+        }
+
+        [Test]
+        public void Destroy_WithAStatLimit_KillsOnlyGuysBelowIt()
+        {
+            var state = NewGameOnSpellTurn(Destroyer(statLimit: 3), out var spell);
+            var small = Deploy(state, 1, 0, 0, attack: 1, health: 1);   // 2 < 3
+            var edge = Deploy(state, 1, 1, 0, attack: 2, health: 1);    // 3, not below 3
+            int energy = state.Players[0].CurrentEnergy;
+
+            AssertRejected(Submit(state, new PlayCardCommand(0, spell.InstanceId, LaneIndex: -1,
+                                                             TargetCardInstanceId: edge.InstanceId)));
+            Assert.IsNotNull(state.Lanes[1].P2.Slots[0], "a 2/1 is too big for 'less than 3'");
+            Assert.AreEqual(energy, state.Players[0].CurrentEnergy, "a refused cast costs nothing");
+            Assert.IsTrue(state.Players[0].cardsInHand.Contains(spell), "and stays in hand");
+
+            AssertNoRejections(Submit(state, new PlayCardCommand(0, spell.InstanceId, LaneIndex: -1,
+                                                                 TargetCardInstanceId: small.InstanceId)));
+            Assert.IsNull(state.Lanes[0].P2.Slots[0], "a 1/1 is destroyed");
+        }
+
+        [Test]
+        public void Destroy_PaysNoKillGold()
+        {
+            var state = NewGameOnSpellTurn(Destroyer(), out var spell);
+            var guy = Deploy(state, 1, 0, 0);
+            guy.KillRewardGold = 50;
+            int gold = state.Players[0].Gold;
+
+            Submit(state, new PlayCardCommand(0, spell.InstanceId, LaneIndex: -1, TargetCardInstanceId: guy.InstanceId));
+
+            Assert.AreEqual(gold, state.Players[0].Gold, "bounties are for combat kills only");
+        }
+
         // ---------- slot gating ----------
 
         [Test]

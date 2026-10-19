@@ -290,6 +290,15 @@ def card_problems(card, ability_ids=None):
             _, default = FIELDS[f]
             if f != "baseHealth" and card.get(f, default) != default:
                 problems.append(f"spell has guy-only field '{f}' set (ignored in game)")
+        # destroy: kills the target guy outright. It needs a guy to aim at — a
+        # hero target (AnyCharacter) would cast and destroy nothing.
+        if card.get("destroy") and card.get("spellTarget") not in ("AnyGuy", "FriendlyGuy"):
+            problems.append("destroy needs spellTarget AnyGuy or FriendlyGuy "
+                            f"(got '{card.get('spellTarget', 'None')}')")
+        if card.get("destroyStatLimit") and not card.get("destroy"):
+            problems.append("destroyStatLimit does nothing without destroy")
+        if isinstance(card.get("destroyStatLimit"), int) and card["destroyStatLimit"] < 0:
+            problems.append("destroyStatLimit is negative (0 = any guy)")
     return problems
 
 

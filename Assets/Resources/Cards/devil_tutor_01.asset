@@ -45,6 +45,8 @@ MonoBehaviour:
   BuffHealth: 0
   DrawCount: 0
   TutorCount: 1
+  Destroy: 0
+  DestroyStatLimit: 0
   LifeCost: 2
   EnemyDeckCardId: 
   EnemyDeckCardCount: 0

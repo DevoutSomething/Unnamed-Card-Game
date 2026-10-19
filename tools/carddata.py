@@ -82,7 +82,7 @@ CARD_KEY_ORDER = [
     "baseAttack", "baseHealth", "abilities", "killRewardGold",
     # spell-only
     "spellTarget", "damageAmount", "healAmount", "buffAttack", "buffHealth", "drawCount",
-    "lifeCost", "tutorCount", "enemyDeckCardId", "enemyDeckCardCount",
+    "lifeCost", "tutorCount", "destroy", "destroyStatLimit", "enemyDeckCardId", "enemyDeckCardCount",
     "grantAbilityId", "grantAbilityX",
     # shared, last
     "conjure",
@@ -97,7 +97,7 @@ ALWAYS_BOTH = ["cardId", "type", "displayName", "energyCost", "goldCost",
 
 # Optional spell fields: written only when non-zero / non-blank.
 SPELL_EFFECT_FIELDS = ["damageAmount", "healAmount", "buffAttack", "buffHealth",
-                       "drawCount", "lifeCost", "tutorCount"]
+                       "drawCount", "lifeCost", "tutorCount", "destroy", "destroyStatLimit"]
 
 CONJURE_DEFAULTS = {
     "count": 0, "kind": "Any", "rarityFilter": "Any", "rarity": "Common",

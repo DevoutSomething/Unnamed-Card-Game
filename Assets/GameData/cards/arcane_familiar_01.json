@@ -1,0 +1,24 @@
+{
+  "cardId": "arcane_familiar_01",
+  "type": "guy",
+  "displayName": "Arcane Familiar",
+  "energyCost": 2,
+  "goldCost": 70,
+  "description": "While this is on the board, your spells cost 1 less.",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": [
+    "Mage"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 1,
+  "baseHealth": 2,
+  "abilities": [
+    {
+      "id": "spellfocus",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 25
+}

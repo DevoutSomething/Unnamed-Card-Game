@@ -392,6 +392,42 @@
       "costPerX": 15,
       "costRamp": 10,
       "costNote": "X is in TENS OF PERCENT (MutationHelper.DodgePercentPerX): dodge:3 is 30%, dodge:10 is flat immunity to guys. Ramps hard - total immunity is not 2x a 50% chance."
+    },
+    {
+      "abilityId": "spellcheapen",
+      "displayName": "Spellbound",
+      "description": "Costs {X} less for each spell you cast while this is in your hand.",
+      "trigger": "OnSpellCastInHand",
+      "effect": "ReduceCost",
+      "target": "Self",
+      "costBase": 40,
+      "costPerX": 30,
+      "costRamp": 10,
+      "costNote": "Hand-only discount, floor 0, undone if the card goes back to the deck. Worth depends on how many spells you cast while holding it - an estimate."
+    },
+    {
+      "abilityId": "spelltax",
+      "displayName": "Spell Tax",
+      "description": "While this is on the board, your opponent's spells cost {X} more.",
+      "trigger": "Passive",
+      "effect": "IncreaseEnemySpellCost",
+      "target": "EnemyPlayer",
+      "costBase": 50,
+      "costPerX": 40,
+      "costRamp": 10,
+      "costNote": "CONTINUOUS aura, stacks across copies, ends when the guy dies. Hurts spell-heavy heroes far more than others - an estimate."
+    },
+    {
+      "abilityId": "spellfocus",
+      "displayName": "Spell Focus",
+      "description": "While this is on the board, your spells cost {X} less.",
+      "trigger": "Passive",
+      "effect": "ReduceFriendlySpellCost",
+      "target": "Owner",
+      "costBase": 50,
+      "costPerX": 40,
+      "costRamp": 10,
+      "costNote": "CONTINUOUS aura, floor 0, stacks across copies, ends when the guy dies; cancels Spell Tax. Mirror of spelltax - worth far more in a spell-heavy deck. An estimate."
     }
   ]
 }

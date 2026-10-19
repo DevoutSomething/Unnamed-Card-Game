@@ -480,6 +480,12 @@ class CardsTab(ttk.Frame):
                 if name == "lifeCost" else None
             row = grid_row(frame, row, label, self._spin(frame, name, to=20),
                            self._gold(frame, name), hint=hint)
+        row = grid_row(frame, row, "Destroy", self._spin(frame, "destroy", to=1),
+                       self._gold(frame, "destroy"),
+                       hint="1 = destroy the target guy outright (ignores armour, dodge, health)")
+        row = grid_row(frame, row, "…if stats below", self._spin(frame, "destroyStatLimit", to=20),
+                       self._gold(frame, "destroyStatLimit"),
+                       hint="0 = any guy; N = only a guy whose attack + health is below N")
 
         grant = ttk.Frame(frame)
         self.grant_box = SearchCombo(grant, [""], textvariable=self._var("grantAbilityId"),
@@ -636,8 +642,8 @@ class CardsTab(ttk.Frame):
         self.vars["baseHealth"].set(str(card.get("baseHealth", 1)))
         self.vars["spellTarget"].set(card.get("spellTarget", "None"))
         for name in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
-                     "drawCount", "tutorCount", "lifeCost", "enemyDeckCardCount",
-                     "grantAbilityX"):
+                     "drawCount", "tutorCount", "lifeCost", "destroy", "destroyStatLimit",
+                     "enemyDeckCardCount", "grantAbilityX"):
             self.vars[name].set(str(card.get(name, 0)))
         self.vars["grantAbilityId"].set(card.get("grantAbilityId", ""))
         self.vars["enemyDeckCardId"].set(card.get("enemyDeckCardId", ""))
@@ -695,7 +701,8 @@ class CardsTab(ttk.Frame):
         else:
             card["spellTarget"] = self.vars["spellTarget"].get()
             for name in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
-                         "drawCount", "tutorCount", "lifeCost", "enemyDeckCardCount"):
+                         "drawCount", "tutorCount", "lifeCost", "destroy", "destroyStatLimit",
+                         "enemyDeckCardCount"):
                 card[name] = to_int(self.vars[name].get())
             card["grantAbilityId"] = self.vars["grantAbilityId"].get()
             card["grantAbilityX"] = to_int(self.vars["grantAbilityX"].get(), 1)
@@ -937,6 +944,13 @@ class CardsTab(ttk.Frame):
             for name in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
                          "drawCount", "tutorCount", "lifeCost"):
                 self.gold[name].config(text=gold_text(self.app.field_gold(name, card.get(name, 0))))
+            # Same rule as cost_check: a stat limit REPLACES destroy's flat price
+            # (capped at it), so the price shows once, on the Destroy row.
+            destroy, limit = card.get("destroy", 0), card.get("destroyStatLimit", 0)
+            full = self.app.field_gold("destroy", 1) if destroy else 0
+            price = min(self.app.field_gold("destroyStatLimit", limit), full) if destroy and limit else full
+            self.gold["destroy"].config(text=gold_text(price))
+            self.gold["destroyStatLimit"].config(text="")
             if card.get("grantAbilityId"):
                 self.gold["grantAbilityId"].config(
                     text=gold_text(self.app.ability_gold(card["grantAbilityId"],

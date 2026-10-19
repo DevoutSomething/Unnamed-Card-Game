@@ -1446,7 +1446,8 @@ namespace Game.Client.View
 
                         var card = sublane.Slots[slot];
                         bool valid = card != null && card.CurrentHealth > 0
-                                     && (def.Target != SpellTarget.FriendlyGuy || card.OwnerId == casterId);
+                                     && (def.Target != SpellTarget.FriendlyGuy || card.OwnerId == casterId)
+                                     && (!def.Destroy || def.CanDestroy(card));   // too big for a limited destroy
                         highlight.SetActive(valid);
                         if (valid) SetOutlineColor(highlight, ValidTargetColor);
                     }
@@ -1491,7 +1492,8 @@ namespace Game.Client.View
                 int ownerId = row == 0 ? _lastViewerPlayerId : 1 - _lastViewerPlayerId;
                 var card = _lastState.Lanes[lane].SublaneOf(ownerId).Slots[slot];
                 bool valid = card != null && card.CurrentHealth > 0
-                             && (def.Target != SpellTarget.FriendlyGuy || card.OwnerId == _draggedSpell.OwnerId);
+                             && (def.Target != SpellTarget.FriendlyGuy || card.OwnerId == _draggedSpell.OwnerId)
+                             && (!def.Destroy || def.CanDestroy(card));
 
                 hl.SetActive(true);
                 SetOutlineColor(hl, valid ? HoverValidColor : HoverInvalidColor);

@@ -1,0 +1,24 @@
+{
+  "cardId": "jouster_01",
+  "type": "guy",
+  "displayName": "Jouster",
+  "energyCost": 5,
+  "goldCost": 100,
+  "description": "Pierce.",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 5,
+  "baseHealth": 2,
+  "abilities": [
+    {
+      "id": "pierce",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 25
+}

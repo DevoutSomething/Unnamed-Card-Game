@@ -37,6 +37,14 @@ namespace Game.Cards {
         [Tooltip("Cards the caster picks from their own deck into their hand (the deck is shuffled after). 0 = none.")]
         public int TutorCount;
 
+        [Header("Destroy — kill the target guy outright")]
+        [Tooltip("Destroys the target guy: no damage, so armour, dodge and health don't matter. " +
+                 "Needs a guy target (AnyGuy / FriendlyGuy).")]
+        public bool Destroy;
+        [Tooltip("0 = any guy. N = only a guy whose CURRENT attack + health is below N " +
+                 "(so 3 = a 1/1 or a 2/0); anything bigger can't be targeted.")]
+        public int DestroyStatLimit;
+
         [Header("Life cost — paid on cast, on top of the energy")]
         [Tooltip("Health the caster loses when casting (a payment, not damage — like Blood Price).")]
         public int LifeCost;
@@ -55,6 +63,13 @@ namespace Game.Cards {
         public int GrantAbilityX = 1;
 
         public bool NeedsTarget => Target != SpellTarget.None;
+
+        /// <summary>Can this spell's destroy be aimed at this guy? Always, unless a
+        /// stat limit rules it out (current attack + health must be below it).
+        /// Shared by the resolver (which refuses the cast) and the board (which
+        /// only highlights guys it can hit), so the two never disagree.</summary>
+        public bool CanDestroy(Game.Core.State.CardInstance guy) =>
+            guy != null && (DestroyStatLimit <= 0 || guy.CurrentAttack + guy.CurrentHealth < DestroyStatLimit);
 
         /// <summary>True if this spell grants a keyword to its target.</summary>
         public bool GrantsAbility => !string.IsNullOrWhiteSpace(GrantAbilityId);

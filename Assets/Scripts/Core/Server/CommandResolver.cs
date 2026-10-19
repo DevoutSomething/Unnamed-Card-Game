@@ -193,10 +193,20 @@ namespace Game.Core.Server
                             SyncDeckSizeBonus(card, enemyDeck, events);
                             SyncHandSizeBonus(card, enemyHand, events);
                         }
+                int spellAura = SpellCostAura(state, player.Id);
                 foreach (var card in player.cardsInHand)
                 {
                     SyncDeckSizeBonus(card, enemyDeck, events);
                     SyncHandSizeBonus(card, enemyHand, events);
+                    SyncSpellAura(card, FindDefinition(card.DefinitionId) is SpellCardDefinition ? spellAura : 0, events);
+                }
+                // Cost changes live in the hand only: a card that went back to the
+                // deck (Trash, Entomb...) hands its aura and its discount back.
+                foreach (var card in player.Deck)
+                {
+                    SyncSpellAura(card, 0, events);
+                    if (card.HandDiscount > 0) ChangeCost(card, card.HandDiscount, events);
+                    card.HandDiscount = 0;
                 }
 
                 MutationHelper.TrimHandChoices(player);
@@ -218,6 +228,75 @@ namespace Game.Core.Server
             if (delta > 0) MutationHelper.ApplyStatModifier(card, delta, 0, events);
             else if (delta < 0) MutationHelper.RemoveStatModifier(card, -delta, 0, events);
             card.HandSizeBonus = want;
+        }
+
+        /// <summary>The board's net effect on this player's spells right now: the
+        /// ENEMY's living guys' IncreaseEnemySpellCost (spelltax, Silence Imp) minus
+        /// this player's own living guys' ReduceFriendlySpellCost (spellfocus,
+        /// Arcane Familiar). Every copy counts, so both stack, and each ends the
+        /// moment its guy dies. An Imp and a Familiar cancel out.</summary>
+        private static int SpellCostAura(GameState state, int playerId)
+        {
+            int net = 0;
+            foreach (var lane in state.Lanes)
+            {
+                foreach (var guy in lane.SublaneOf(1 - playerId).Cards)
+                    if (guy.CurrentHealth > 0)
+                        net += AbilityRuntime.Sum(guy, AbilityTrigger.Passive, AbilityEffect.IncreaseEnemySpellCost,
+                                                  AbilityTarget.EnemyPlayer);
+                foreach (var guy in lane.SublaneOf(playerId).Cards)
+                    if (guy.CurrentHealth > 0)
+                        net -= AbilityRuntime.Sum(guy, AbilityTrigger.Passive, AbilityEffect.ReduceFriendlySpellCost,
+                                                  AbilityTarget.Owner);
+            }
+            return net;
+        }
+
+        /// <summary>
+        /// Puts one card's cost at (its cost without any aura) + <paramref name="net"/>,
+        /// never below 0. Recomputed from scratch each time — NOT by adding deltas —
+        /// because the 0 floor makes deltas lossy: a 1-cost spell under -2 sits at
+        /// 0, and when that aura leaves it must go back to exactly 1. SpellAuraApplied
+        /// records what is actually baked in (may be negative), so the aura-free cost
+        /// is always CurrentCost - SpellAuraApplied.
+        /// </summary>
+        private static void SyncSpellAura(CardInstance card, int net, List<GameEvent> events)
+        {
+            int withoutAura = card.CurrentCost - card.SpellAuraApplied;
+            int want = Math.Max(0, withoutAura + net);
+            int moved = want - card.CurrentCost;
+            if (moved != 0)
+            {
+                card.CurrentCost = want;
+                events.Add(new CardCostChangedEvent(card.InstanceId, card.OwnerId, card.CurrentCost, moved));
+            }
+            card.SpellAuraApplied = want - withoutAura;
+        }
+
+        /// <summary>Moves a card's cost by <paramref name="delta"/> (never below 0)
+        /// and reports it. Returns how much it actually moved.</summary>
+        private static int ChangeCost(CardInstance card, int delta, List<GameEvent> events)
+        {
+            int before = card.CurrentCost;
+            card.CurrentCost = Math.Max(0, before + delta);
+            int moved = card.CurrentCost - before;
+            if (moved != 0)
+                events.Add(new CardCostChangedEvent(card.InstanceId, card.OwnerId, card.CurrentCost, moved));
+            return moved;
+        }
+
+        /// <summary>Spellbound Colossus: the caster just cast a spell, so every card
+        /// in their hand with OnSpellCastInHand/ReduceCost gets X cheaper, floor 0.
+        /// The amount actually taken off is remembered (HandDiscount) so a trip
+        /// back to the deck can hand it back exactly.</summary>
+        private static void ApplySpellCastDiscounts(Player caster, List<GameEvent> events)
+        {
+            foreach (var card in caster.cardsInHand)
+            {
+                int x = AbilityRuntime.Sum(card, AbilityTrigger.OnSpellCastInHand, AbilityEffect.ReduceCost,
+                                           AbilityTarget.Self);
+                if (x > 0) card.HandDiscount -= ChangeCost(card, -x, events);
+            }
         }
 
         private static bool HasEmptySlot(GameState state, int playerId)
@@ -822,6 +901,10 @@ namespace Game.Core.Server
             events.Add(new SpellCastEvent(
                 player.Id, card.InstanceId, targetCard?.InstanceId ?? -1, targetPlayer?.Id ?? -1, card.DefinitionId));
 
+            // Spellbound Colossus: cards already in hand get cheaper. Before the
+            // spell's own effects, so one it draws/tutors/conjures doesn't count it.
+            ApplySpellCastDiscounts(player, events);
+
             if (def.DamageAmount > 0)
             {
                 if (targetCard != null)
@@ -835,6 +918,14 @@ namespace Game.Core.Server
                 {
                     MutationHelper.DealCombatDamageToPlayer(targetPlayer, def.DamageAmount, events);
                 }
+            }
+
+            // Destroy: the guy is simply gone — no damage, so armour, dodge and
+            // health don't matter. The stat limit was checked with the target, so
+            // a guy too big for it never got this far. The sweep below removes it.
+            if (def.Destroy && targetCard != null)
+            {
+                MutationHelper.DestroyCard(targetCard, card.InstanceId);
             }
 
             if (def.HealAmount > 0 && targetCard != null)
@@ -937,6 +1028,15 @@ namespace Game.Core.Server
             if (def.Target == SpellTarget.FriendlyGuy && targetCard.OwnerId != caster.Id)
             {
                 error = "this spell can only target your own guys";
+                targetCard = null;
+                return false;
+            }
+
+            // A limited destroy can't be aimed at a guy too big for it — refused
+            // here, before any energy is spent, so the card stays in hand.
+            if (def.Destroy && !def.CanDestroy(targetCard))
+            {
+                error = $"too big — this can only destroy a guy with attack + health below {def.DestroyStatLimit}";
                 targetCard = null;
                 return false;
             }

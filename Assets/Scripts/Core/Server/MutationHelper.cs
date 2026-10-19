@@ -105,6 +105,20 @@ namespace Game.Core.Server
         }
 
         /// <summary>
+        /// Destroys a guy outright (a destroy spell): health straight to 0, no
+        /// damage dealt — so no armour, no dodge, no damage event, no "when
+        /// damaged" reaction. The caller's dead-sweep removes it and emits the
+        /// CardDiedEvent. Counts as non-combat, so it pays no kill gold.
+        /// </summary>
+        public static void DestroyCard(CardInstance target, int sourceInstanceId)
+        {
+            if (target == null || target.CurrentHealth <= 0) return;
+            target.CurrentHealth = 0;
+            target.LastDamageWasCombatDamage = false;
+            target.LastDamagerCardId = sourceInstanceId;
+        }
+
+        /// <summary>
         /// Non-combat damage from a card source (thorns, spells, burns). Does not
         /// count as combat damage, so it never awards kill gold or triggers
         /// OnDamaged combat abilities.

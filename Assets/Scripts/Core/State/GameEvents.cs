@@ -38,6 +38,9 @@ namespace Game.Core.Events
     public record CardDodgedEvent(int CardInstanceId, int AttackerCardId, int DamageAvoided) : GameEvent;
     public record CardHealedEvent(int CardInstanceId, int Amount, int DamageHealed) : GameEvent;
     public record CardBuffedEvent(int CardInstanceId, int AttackChange, int HealthChange) : GameEvent;
+    /// <summary>A card's energy cost moved (spellcheapen's discount, spelltax, or
+    /// either being undone). Change = new cost minus old.</summary>
+    public record CardCostChangedEvent(int CardInstanceId, int OwnerId, int NewCost, int Change) : GameEvent;
     public record CardGainedAbilityEvent(int CardInstanceId, string AbilityId, int X) : GameEvent;
     /// <summary>SourceCardId: the guy whose ability made the gold (goldgen, goldsteal), or -1.</summary>
     public record GoldGainedEvent(int PlayerId, int GoldGained, int SourceCardId = -1) : GameEvent;

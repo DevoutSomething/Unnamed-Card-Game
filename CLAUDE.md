@@ -578,6 +578,30 @@ assuming a pack field does anything.**
 - **Spells shuffling into the enemy deck**: spells have no ability list, so it's spell fields
   `enemyDeckCardId` + `enemyDeckCardCount` (`SpellCardDefinition.AddsToEnemyDeck`, shared
   `CommandResolver.ShuffleIntoDeck` with the guys' Clutter). Card: `overfill_01` (Rare, 2: Clutter 1, draw 1).
+- **Destroy spells** (spell fields `destroy` 0/1 + `destroyStatLimit`; `SpellCardDefinition.Destroy`
+  / `DestroyStatLimit` / `CanDestroy`): health straight to 0 via `MutationHelper.DestroyCard` —
+  not damage, so no armour/dodge/damage event, no kill gold; the spell's dead-sweep emits the
+  death. A limit N allows only a guy whose CURRENT attack + health is below N; a bigger target
+  is refused in `TryResolveSpellTarget` (free, stays in hand) and isn't highlighted while
+  dragging. `destroy` is an int in JSON so every tool treats it like the other spell fields.
+  Priced in `costing.json` (`destroy` flat 95; `destroyStatLimit` value(N) REPLACES it, capped
+  at 95). Cards: `snuff_out_01` (Common, 1, limit 3), `obliterate_01` (Rare, 5).
+- **Cost-changing abilities** (both kept in step like bulk, and every move emits
+  `CardCostChangedEvent`; `CardInstance.CurrentCost` stays the one number everything reads):
+  `spellcheapen` (trigger `OnSpellCastInHand`, effect `ReduceCost`; `ApplySpellCastDiscounts`
+  in `CastSpell`, right after the spell leaves hand and BEFORE its effects, so a card the
+  spell draws/tutors/conjures isn't discounted by it) takes X off each card in the caster's
+  hand per spell, floor 0, remembering what it actually took in `HandDiscount`. The spell
+  **aura** is one net number per player (`SpellCostAura`): + the ENEMY board's `spelltax`
+  (Passive, `IncreaseEnemySpellCost`, EnemyPlayer) − your OWN board's `spellfocus` (Passive,
+  `ReduceFriendlySpellCost`, Owner), every copy counting, so both stack and they cancel.
+  `SyncSpellAura` sets each hand spell to max(0, cost-without-aura + net) **from scratch**,
+  with `SpellAuraApplied` recording what's actually baked in (can be negative) — never by
+  adding deltas, because the 0 floor makes deltas lossy (a 1-cost spell under −2 must come
+  back to exactly 1). Both live in the HAND only: `ApplyContinuousEffects` hands back aura and
+  discount on any card in the deck, which is how Trash/Entomb reset them without each needing
+  code. Cards: `spellbound_colossus_01` (Mage Legendary 10/10, 10 energy), `silence_imp_01`
+  (Bruiser Mythic 1/1, 1 energy), `arcane_familiar_01` (Mage Epic 1/2, 2 energy).
 - **Enemy-board placement** (`rubble`, effect `PlaceCardOnEnemyBoard`, `cardId`): on play the
   caster owes `Player.PendingEnemyPlacements` (one card id each), clicks an empty ENEMY slot
   (`ChooseEnemySlotCommand`; far-row gold pickers in `BoardView.RedrawEnemyPlacement`). The card
