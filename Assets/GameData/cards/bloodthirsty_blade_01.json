@@ -1,0 +1,24 @@
+{
+  "cardId": "bloodthirsty_blade_01",
+  "type": "guy",
+  "displayName": "Bloodthirsty Blade",
+  "energyCost": 2,
+  "goldCost": 45,
+  "description": "Whenever this deals damage, it gains +1 attack.",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 2,
+  "baseHealth": 2,
+  "abilities": [
+    {
+      "id": "bloodlust",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 15
+}

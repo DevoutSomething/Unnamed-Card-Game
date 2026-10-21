@@ -834,6 +834,17 @@ namespace Game.Core.Server
                 DrawCard(state, player, events);
             }
 
+            // Symmetric draw (shareddraw): both players draw X — the player who
+            // played it first, then the enemy. Each draw respects its own hand cap.
+            int sharedDraws = AbilityRuntime.Sum(
+                card, AbilityTrigger.OnPlay, AbilityEffect.DrawCard, AbilityTarget.BothPlayers);
+            if (sharedDraws > 0)
+            {
+                var enemy = state.Players[1 - player.Id];
+                for (int i = 0; i < sharedDraws; i++) DrawCard(state, player, events);
+                for (int i = 0; i < sharedDraws; i++) DrawCard(state, enemy, events);
+            }
+
             // Blood Price: an additional cost paid on play — the owner loses X
             // health DIRECTLY (not as damage), so it never trips a "when the
             // player takes damage" reaction. See MutationHelper.LosePlayerHealth.

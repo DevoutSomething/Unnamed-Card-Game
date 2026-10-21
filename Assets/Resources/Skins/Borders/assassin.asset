@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: assassin
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: assassin
-  Frame: {fileID: 21300000, guid: da8e9c9984bb8a749af9e9c111bfdeda, type: 3}
+  Frame: {fileID: 0}
   Unlock: 1
   RarityForDefault: 0
   RequiredArtTags: []

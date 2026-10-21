@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: mage
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: mage
-  Frame: {fileID: 21300000, guid: 407e08e69d7f5ed4f900e9d4296e2eca, type: 3}
+  Frame: {fileID: 0}
   Unlock: 1
   RarityForDefault: 0
   RequiredArtTags: []

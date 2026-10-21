@@ -155,6 +155,10 @@ namespace Game.Core.Server
                 foreach (var (target, amount, sourceId) in thorns)
                     MutationHelper.DealDirectDamage(target, amount, sourceId, events);
                 thorns.Clear();
+
+                // Bloodlust lands after the whole round, so a guy that grows from
+                // its hit can't hit harder in the same round it grew in.
+                foreach (var attack in swinging) attack.EndRound();
             }
 
             foreach (var attack in attacks) attack.Finish();
@@ -183,10 +187,15 @@ namespace Game.Core.Server
             readonly bool _overkill;
             readonly int _robPerDamage;
             readonly int _lifestealPerX;
+            readonly int _bloodlustPerHit;
 
             // Combat damage this attack actually put on health pools (guys + player),
             // summed across every swing — the base lifesteal heals from.
             int _lifestealDamage;
+
+            // _lifestealDamage as it stood when this round's swing began, so EndRound
+            // can tell whether the swing hurt anything (a dodge or full armour doesn't).
+            int _damageAtSwingStart;
 
             public readonly int Swings;
 
@@ -212,6 +221,8 @@ namespace Game.Core.Server
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.Overkill, AbilityTarget.EnemyPlayer) > 0;
                 _lifestealPerX = AbilityRuntime.Sum(
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.LifeSteal, AbilityTarget.Self);
+                _bloodlustPerHit = AbilityRuntime.Sum(
+                    attacker, AbilityTrigger.OnAttack, AbilityEffect.BuffAttack, AbilityTarget.Self);
             }
 
             /// <summary>First swing always (even from a guy dropped this round); later swings only while alive.</summary>
@@ -238,6 +249,7 @@ namespace Game.Core.Server
             public void Swing(List<CardInstance> targets, int round,
                               List<(CardInstance target, int amount, int sourceId)> thorns)
             {
+                _damageAtSwingStart = _lifestealDamage;
                 if (targets.Count == 0)
                 {
                     Announce(-1, _foe.Id, round);
@@ -284,6 +296,18 @@ namespace Game.Core.Server
                 if (overflow <= 0) return;
                 _events.Add(new OverkillSpilledEvent(_attacker.InstanceId, through.InstanceId, -1, _foe.Id, overflow));
                 HitPlayer(overflow);   // HitPlayer also folds the overflow into lifesteal
+            }
+
+            /// <summary>
+            /// Bloodlust: +X attack, permanently, for each swing that put damage on a
+            /// guy or the hero — once per swing however many guys a pierce or an
+            /// overkill chain reached, so a double tap can grow twice. Never onto a
+            /// corpse (thorns this round may have killed it).
+            /// </summary>
+            public void EndRound()
+            {
+                if (_bloodlustPerHit > 0 && _lifestealDamage > _damageAtSwingStart && _attacker.CurrentHealth > 0)
+                    MutationHelper.ApplyStatModifier(_attacker, _bloodlustPerHit, 0, _events);
             }
 
             /// <summary>Lifesteal, once, after every round — and never onto a corpse.</summary>

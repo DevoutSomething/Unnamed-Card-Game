@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: tank
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: tank
-  Frame: {fileID: 21300000, guid: 7f5b563d747c10842a945c97f7f7d75f, type: 3}
+  Frame: {fileID: 0}
   Unlock: 1
   RarityForDefault: 0
   RequiredArtTags: []

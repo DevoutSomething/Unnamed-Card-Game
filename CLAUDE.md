@@ -190,7 +190,7 @@ triple IS the behaviour and the name is decoration. A triple no call site asks f
 cleanly and then does **nothing, with no error**. So the ability tab shows trigger / effect /
 target as three free-form fields (any of the three can be an invented value) and grades the
 combination live, in tiers that say how much work it is:
-`THIS COMBO EXISTS` (one of the **43 card-wired triples** — zero C#) · `AUGMENTS ONLY`
+`THIS COMBO EXISTS` (one of the **45 card-wired triples** — zero C#) · `AUGMENTS ONLY`
 (turndraw, energyboost, armyboost: `AugmentRuntime`-only, dead on a card) ·
 `NEEDS CODE — one call site` (all three values real, nobody asks for the combination) ·
 `NEEDS CODE — new trigger/effect/target` (not in the enum, so `AbilityLoader` can't even
@@ -611,6 +611,13 @@ assuming a pack field does anything.**
   (`ChooseEnemySlotCommand`; far-row gold pickers in `BoardView.RedrawEnemyPlacement`). The card
   belongs to the enemy, isn't "played" (no OnPlay/lane/augment buffs), emits `CardPlacedOnBoardEvent`.
   Blocks acting like a tutor (no timer); dropped if the enemy side is full. Card: `rubble_master_01`.
+- **Bloodlust** (`OnAttack` `BuffAttack` `Self`): +X attack, permanently, per SWING that put
+  damage on a guy or the hero (`CombatResolver.Attack.EndRound`, after the round's thorns —
+  so it can't hit harder in the round it grew in, a double tap grows between rounds, a pierce
+  or overkill chain still counts once, and a corpse isn't buffed). Card: `bloodthirsty_blade_01`
+  (Assassin Epic 2/2, 2 energy). **Shared draw** (`shareddraw`, `OnPlay` `DrawCard`
+  `BothPlayers`): the player draws X, then the enemy draws X. Card: `storyteller_01`
+  (neutral Common 3/3, 3 energy, X=2). Tests: `BloodlustAndSharedDrawTests`.
 - **Spite** (`AttackPerEnemyHandCard`): +X attack per enemy hand card, a continuous effect like
   bulk (`CardInstance.HandSizeBonus`, attack only). Card: `spiteful_brute_01` (placeholder name).
 - **Symmetric hand choices** (`AbilityTarget.BothPlayers`, handled in `MutationHelper.QueueHandChoices`

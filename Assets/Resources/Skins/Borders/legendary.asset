@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: legendary
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: legendary
-  Frame: {fileID: 21300000, guid: 0f725391aa5185144957d07f41612d95, type: 3}
+  Frame: {fileID: 0}
   Unlock: 1
   RarityForDefault: 4
   RequiredArtTags: []

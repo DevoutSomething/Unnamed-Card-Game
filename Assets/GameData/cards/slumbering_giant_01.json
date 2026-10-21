@@ -1,0 +1,24 @@
+{
+  "cardId": "slumbering_giant_01",
+  "type": "guy",
+  "displayName": "Slumbering Giant",
+  "energyCost": 7,
+  "goldCost": 460,
+  "description": "Whenever this deals damage, it gains +5 attack.",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": [
+    "Tank"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 1,
+  "baseHealth": 14,
+  "abilities": [
+    {
+      "id": "bloodlust",
+      "x": 5
+    }
+  ],
+  "killRewardGold": 140
+}

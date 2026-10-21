@@ -428,6 +428,30 @@
       "costPerX": 40,
       "costRamp": 10,
       "costNote": "CONTINUOUS aura, floor 0, stacks across copies, ends when the guy dies; cancels Spell Tax. Mirror of spelltax - worth far more in a spell-heavy deck. An estimate."
+    },
+    {
+      "abilityId": "bloodlust",
+      "displayName": "Bloodlust",
+      "description": "Whenever this deals combat damage, it permanently gains +{X} attack.",
+      "trigger": "OnAttack",
+      "effect": "BuffAttack",
+      "target": "Self",
+      "costBase": 15,
+      "costPerX": 15,
+      "costRamp": 5,
+      "costNote": "Attack-only growth that needs a hit to land: weaker than growth (20/15/5) on a bad board, stronger with double tap (once per swing)."
+    },
+    {
+      "abilityId": "shareddraw",
+      "displayName": "Shared Draw",
+      "description": "When played, both players draw {X}.",
+      "trigger": "OnPlay",
+      "effect": "DrawCard",
+      "target": "BothPlayers",
+      "costBase": 5,
+      "costPerX": 5,
+      "costRamp": 0,
+      "costNote": "Symmetric - the enemy draws as many as you, so it is roughly a third of one-sided draw (15/15/0)."
     }
   ]
 }

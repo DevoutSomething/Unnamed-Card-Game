@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: epic
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: epic
-  Frame: {fileID: 21300000, guid: d73f27ce26f7fb84f910a671190e6583, type: 3}
+  Frame: {fileID: 0}
   Unlock: 1
   RarityForDefault: 2
   RequiredArtTags: []

@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: rare
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: rare
-  Frame: {fileID: 21300000, guid: 89949d6c58d6b494e8259c2e718042ca, type: 3}
+  Frame: {fileID: 0}
   Unlock: 1
   RarityForDefault: 1
   RequiredArtTags: []
