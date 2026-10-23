@@ -12,7 +12,7 @@ namespace Game.Client.View
     ///     GAME ROOM · hosted by Sam
     ///     [ (S) Sam        Rename ]  [ (A) Alex                ]
     ///     [     HOST · YOU        ]  [     GUEST               ]
-    ///     [ ‹    Berserker     ›  ]  [       Priest            ]
+    ///     [ ‹    Berserker     ›  ]  [       Blood Mage        ]
     ///     [  Drafts Warrior+Beast ]  [  Drafts Healer + Mage   ]
     ///     [ ● In the room         ]  [ ● In the room    READY  ]
     ///     INVITE A FRIEND — on your network / invite code [Copy] / router status

@@ -668,7 +668,7 @@ namespace Game.Core.Server
             // Starter decks deal "basic commons" only (game_plan) — rarer cards
             // will come from the shop/rewards once those exist. Restricted to
             // the hero's own pool: a random deck used to be dealt from the whole
-            // catalog, which is how a Priest could open the match holding Tank
+            // catalog, which is how a Blood Mage could open the match holding Tank
             // cards it could never be offered anywhere else.
             var guys = new List<CardDefinition>();
             var spells = new List<CardDefinition>();
