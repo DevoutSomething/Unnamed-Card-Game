@@ -7,13 +7,16 @@
   "description": "",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": [
-    "Bruiser"
-  ],
+  "archetypes": ["Bruiser"],
   "tribes": [],
   "tags": [],
   "baseAttack": 2,
   "baseHealth": 2,
-  "abilities": [],
+  "abilities": [
+    {
+      "id": "bloodprice",
+      "x": 3
+    }
+  ],
   "killRewardGold": 15
 }

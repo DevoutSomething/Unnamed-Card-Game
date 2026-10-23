@@ -42,7 +42,7 @@ MonoBehaviour:
   HealAmount: 0
   BuffAttack: 0
   BuffHealth: 0
-  DrawCount: 0
+  DrawCount: 1
   TutorCount: 0
   Destroy: 0
   DestroyStatLimit: 0

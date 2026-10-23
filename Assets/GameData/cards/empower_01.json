@@ -4,15 +4,13 @@
   "displayName": "Empower",
   "energyCost": 2,
   "goldCost": 30,
-  "description": "Give one of your guys +2/+2.",
+  "description": "Give one of your guys +3/+3.",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": [
-    "Bruiser"
-  ],
+  "archetypes": ["Bruiser"],
   "tribes": [],
   "tags": [],
   "spellTarget": "FriendlyGuy",
-  "buffAttack": 2,
-  "buffHealth": 2
+  "buffAttack": 3,
+  "buffHealth": 3
 }

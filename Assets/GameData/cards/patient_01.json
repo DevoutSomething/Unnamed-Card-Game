@@ -2,22 +2,20 @@
   "cardId": "patient_01",
   "type": "guy",
   "displayName": "Patient",
-  "energyCost": 3,
+  "energyCost": 2,
   "goldCost": 45,
-  "description": "When you heal this, it gains +1/+1.",
+  "description": "When you heal this, it gains +2/+2.",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": [
-    "Healer"
-  ],
+  "archetypes": ["Healer"],
   "tribes": [],
   "tags": [],
-  "baseAttack": 2,
+  "baseAttack": 1,
   "baseHealth": 2,
   "abilities": [
     {
       "id": "mending",
-      "x": 1
+      "x": 2
     }
   ],
   "killRewardGold": 20

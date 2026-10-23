@@ -37,7 +37,7 @@ MonoBehaviour:
     CostReduction: 0
     AttackBonus: 0
     HealthBonus: 0
-  BaseAttack: 3
+  BaseAttack: 4
   BaseHealth: 1
   Abilities:
   - Id: precision

@@ -10,12 +10,12 @@
   "archetypes": [],
   "tribes": [],
   "tags": [],
-  "baseAttack": 2,
+  "baseAttack": 1,
   "baseHealth": 1,
   "abilities": [
     {
       "id": "bloodprice",
-      "x": 1
+      "x": 3
     }
   ],
   "killRewardGold": 10

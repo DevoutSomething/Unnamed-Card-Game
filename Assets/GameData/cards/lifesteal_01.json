@@ -12,5 +12,6 @@
   "tags": [],
   "spellTarget": "FriendlyGuy",
   "grantAbilityId": "lifesteal",
-  "grantAbilityX": 1
+  "grantAbilityX": 1,
+  "drawCount": 1
 }

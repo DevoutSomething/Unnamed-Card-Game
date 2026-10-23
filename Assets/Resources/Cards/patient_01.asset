@@ -14,9 +14,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.GuyCardDefinition
   CardId: patient_01
   DisplayName: Patient
-  EnergyCost: 3
+  EnergyCost: 2
   GoldCost: 45
-  Description: When you heal this, it gains +1/+1.
+  Description: When you heal this, it gains +2/+2.
   Rarity: 0
   Archetypes: 05000000
   ArchetypeMatch: 0
@@ -37,9 +37,9 @@ MonoBehaviour:
     CostReduction: 0
     AttackBonus: 0
     HealthBonus: 0
-  BaseAttack: 2
+  BaseAttack: 1
   BaseHealth: 2
   Abilities:
   - Id: mending
-    X: 1
+    X: 2
   KillRewardGold: 20

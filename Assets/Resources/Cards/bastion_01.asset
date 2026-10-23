@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.GuyCardDefinition
   CardId: bastion_01
   DisplayName: Bastion
-  EnergyCost: 3
+  EnergyCost: 2
   GoldCost: 40
   Description: Thorns 1.
   Rarity: 0

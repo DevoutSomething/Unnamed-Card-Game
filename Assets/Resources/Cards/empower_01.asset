@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Empower
   EnergyCost: 2
   GoldCost: 30
-  Description: Give one of your guys +2/+2.
+  Description: Give one of your guys +3/+3.
   Rarity: 0
   Archetypes: 02000000
   ArchetypeMatch: 0
@@ -40,8 +40,8 @@ MonoBehaviour:
   Target: 2
   DamageAmount: 0
   HealAmount: 0
-  BuffAttack: 2
-  BuffHealth: 2
+  BuffAttack: 3
+  BuffHealth: 3
   DrawCount: 0
   TutorCount: 0
   Destroy: 0

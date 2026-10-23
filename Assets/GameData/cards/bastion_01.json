@@ -2,14 +2,12 @@
   "cardId": "bastion_01",
   "type": "guy",
   "displayName": "Bastion",
-  "energyCost": 3,
+  "energyCost": 2,
   "goldCost": 40,
   "description": "Thorns 1.",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": [
-    "Tank"
-  ],
+  "archetypes": ["Tank"],
   "tribes": [],
   "tags": [],
   "baseAttack": 0,

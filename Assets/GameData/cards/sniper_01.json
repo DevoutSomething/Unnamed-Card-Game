@@ -7,12 +7,10 @@
   "description": "Precision.",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": [
-    "Assassin"
-  ],
+  "archetypes": ["Assassin"],
   "tribes": [],
   "tags": [],
-  "baseAttack": 3,
+  "baseAttack": 4,
   "baseHealth": 1,
   "abilities": [
     {

@@ -39,5 +39,7 @@ MonoBehaviour:
     HealthBonus: 0
   BaseAttack: 2
   BaseHealth: 2
-  Abilities: []
+  Abilities:
+  - Id: bloodprice
+    X: 3
   KillRewardGold: 15

@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6ab3ec2384fc3cc48bf12111d8356500, type: 3}
+  m_Name: slumbering_giant_01
+  m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.GuyCardDefinition
+  CardId: slumbering_giant_01
+  DisplayName: Slumbering Giant
+  EnergyCost: 7
+  GoldCost: 460
+  Description: Whenever this deals damage, it gains +5 attack.
+  Rarity: 3
+  Archetypes: 01000000
+  ArchetypeMatch: 0
+  Heroes: []
+  Tribes: []
+  Tags: []
+  Conjure:
+    Count: 0
+    Kind: 0
+    RarityFilter: 0
+    Rarity: 0
+    Archetypes: 
+    RequiredTags: []
+    AnyHero: 0
+    FilterByEnergyCost: 0
+    MinEnergyCost: 0
+    MaxEnergyCost: 0
+    CostReduction: 0
+    AttackBonus: 0
+    HealthBonus: 0
+  BaseAttack: 1
+  BaseHealth: 14
+  Abilities:
+  - Id: bloodlust
+    X: 5
+  KillRewardGold: 140
