@@ -46,6 +46,10 @@ namespace Game.Net
         private const int HttpTimeoutMs = 4000;
         private const int LeaseSeconds = 7200;   // renewed every half lease while open
         private const string PublicAddressService = "https://api.ipify.org";
+        // Same service without TLS: tried only if the HTTPS one fails, because the
+        // game's runtime can fail a TLS handshake (certificates, an old stack) on a
+        // PC whose browser reaches the very same address fine.
+        private const string PublicAddressFallback = "http://api.ipify.org";
 
         private static readonly string[] SearchTargets =
         {
@@ -210,19 +214,25 @@ namespace Game.Net
             {
                 IPAddress found = null;
                 string error = null;
-                try
+                foreach (string service in new[] { PublicAddressService, PublicAddressFallback })
                 {
-                    if (!IPAddress.TryParse(HttpGet(PublicAddressService).Trim(), out found))
-                        error = "the address service gave an odd answer";
+                    try
+                    {
+                        if (IPAddress.TryParse(HttpGet(service).Trim(), out found)) { error = null; break; }
+                        error = "odd answer";
+                    }
+                    catch (Exception e) { error = ShortReason(e); }
+                    found = null;
                 }
-                catch (Exception e) { error = e.Message; }
 
                 lock (_lock)
                 {
                     _status.LookupRunning = false;
                     if (found != null && _status.ExternalAddress == null) _status.ExternalAddress = found;
+                    // The reason stays short: the router line is one best-fit line, and
+                    // a full exception message would shrink it to unreadable.
                     if (error != null)
-                        _status.Detail = "Couldn't find your public address — check your internet connection.";
+                        _status.Detail = $"Couldn't find your public address ({error}) — check your internet connection.";
                     else if (_status.Stage != Stage.Open)
                         _status.Detail = $"Found your address — the code works once TCP port {_port} is forwarded to this PC.";
                     _status.Version++;
@@ -283,6 +293,16 @@ namespace Game.Net
                 }
             }
             return found;
+        }
+
+        /// <summary>A failed lookup in a word or two — "Timeout", "TrustFailure",
+        /// "NameResolutionFailure" — enough to tell a dead connection from a TLS
+        /// problem without a log.</summary>
+        private static string ShortReason(Exception e)
+        {
+            if (e is WebException web) return web.Status.ToString();
+            if (e is SocketException socket) return socket.SocketErrorCode.ToString();
+            return e.GetType().Name;
         }
 
         private static string HttpGet(string url)

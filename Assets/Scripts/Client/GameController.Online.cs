@@ -292,9 +292,12 @@ namespace Game.Client
             if (!welcomed)
             {
                 // Never got in: stay on Play Online and say why.
+                // Name what was actually dialled: when the box held a stray character
+                // or a space for a colon, the address in quotes is what gives it away.
                 string message = deliberate ? reason
                     : _joinTextLooksLikeCode ? "That invite code doesn't look right — check it and try again."
-                    : $"Couldn't connect: {reason}.";
+                    : $"Couldn't connect to \"{UiKit.BreakLongWords($"{client.Address}:{client.Port}")}\": {reason}.";
+                Debug.Log($"join failed: {client.Address}:{client.Port} — {reason}");
                 StartLanBrowser();
                 _lobby.ShowOnline(message);
                 return;
