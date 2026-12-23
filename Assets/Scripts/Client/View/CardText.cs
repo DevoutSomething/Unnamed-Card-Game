@@ -9,15 +9,35 @@ namespace Game.Client.View
     /// <summary>
     /// The words in a card's text box. Abilities write THEMSELVES, from the same
     /// data the rules run on, so a card can never be silent about one or quote a
-    /// number that has since been rebalanced. Only the keyword, though: what it
-    /// means is one click away (CardPreviewLayer). A card's description only holds
-    /// what its abilities can't say (what a spell does, a conjure), and flavor
-    /// text comes last, in italics.
+    /// number that has since been rebalanced. A BASIC ability (<see cref="Keywords"/>)
+    /// is one highlighted word, and what it means is one click away
+    /// (CardPreviewLayer); every other ability is its full sentence, so nobody has
+    /// to look up a made-up word. A card's description only holds what its abilities
+    /// can't say (what a spell does, a conjure), and flavor text comes last, in italics.
     /// </summary>
     public static class CardText
     {
         public const string KeywordHex = "F2C14E";
         const string FlavorHex = "B4BCCB";
+
+        /// <summary>The abilities basic enough to print as one word, by abilityId:
+        /// simple combat rules a player learns once. Everything not listed prints as
+        /// its sentence from abilities.json. Easily changeable.</summary>
+        static readonly HashSet<string> Keywords = new HashSet<string>
+        {
+            "defend", "thorns", "dodge", "overkill", "pierce", "precision",
+            "doubletap", "lifesteal", "instakill",
+        };
+
+        public static bool IsKeyword(string abilityId) => Keywords.Contains(abilityId);
+
+        /// <summary>One ability as the card prints it: the keyword if it is a basic
+        /// one, else its whole sentence. An id the database doesn't know can't be
+        /// put into words, so it shows as itself.</summary>
+        public static string AbilityLine(string abilityId, int x) =>
+            !IsKeyword(abilityId) && AbilityRuntime.Database.TryGet(abilityId, out var ability)
+                ? ability.Describe(x)
+                : Keyword(abilityId, x);
 
         /// <summary>An ability in as few words as it can be told apart: "Pierce",
         /// "Defend 2". The number is left out when it means nothing to the ability,
@@ -40,7 +60,7 @@ namespace Game.Client.View
             var parts = new List<string>();
             var abilities = inst?.Abilities ?? (def as GuyCardDefinition)?.Abilities;
             if (abilities != null)
-                parts.AddRange(abilities.Where(a => a != null).Select(a => Keyword(a.Id, a.X)));
+                parts.AddRange(abilities.Where(a => a != null).Select(a => AbilityLine(a.Id, a.X)));
 
             string rules = skin.RulesFor(def);
             if (!string.IsNullOrWhiteSpace(rules)) parts.Add(rules);

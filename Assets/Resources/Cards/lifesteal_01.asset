@@ -47,6 +47,8 @@ MonoBehaviour:
   Destroy: 0
   DestroyStatLimit: 0
   LifeCost: 0
+  SacrificeGuy: 0
+  SummonEachLaneCardId: 
   EnemyDeckCardId: 
   EnemyDeckCardCount: 0
   GrantAbilityId: lifesteal

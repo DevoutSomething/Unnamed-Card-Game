@@ -43,7 +43,7 @@ namespace Game.Core.State {
         // Shop-visit-scoped state, reset every time a Shop slot begins (see
         // CommandResolver.EnterShop). ShopReady latches once the player has
         // signaled they're done shopping; ShopRemovalsThisVisit drives the
-        // removal cost's scaling (5, 10, 15, ...).
+        // removal cost's scaling (25, 30, 35, ... see CommandResolver.NextRemoveCost).
         //
         // The shop sells PACKS only — there are no individual card offers any
         // more (docs/MAKING_PACKS.md). What is on sale lives in

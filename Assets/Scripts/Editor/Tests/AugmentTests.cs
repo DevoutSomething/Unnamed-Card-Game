@@ -36,7 +36,7 @@ namespace Game.Core.Tests
                 AbilityId = "turndraw", Trigger = AbilityTrigger.DrawStep,
                 Effect = AbilityEffect.DrawCard, Target = AbilityTarget.Owner });
             db.Register(new AbilityDefinition {
-                AbilityId = "goldgen", Trigger = AbilityTrigger.StartOfTurn,
+                AbilityId = "goldgen", Trigger = AbilityTrigger.AfterCombat,
                 Effect = AbilityEffect.GainGold, Target = AbilityTarget.Owner });
             db.Register(new AbilityDefinition {
                 AbilityId = "energyboost", Trigger = AbilityTrigger.Passive,
@@ -463,35 +463,22 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Dividends_PaysGoldEachTurn()
+        public void Dividends_PaysAfterEachCombat_AndOnlyItsOwner()
         {
-            ConfigureAll(Augment("dividends", "goldgen", 30));
+            ConfigureAll(Augment("dividends", "goldgen", 30), Augment("study_habit", "turndraw", 1));
             var state = NewGameAtAugment();
-            var p0 = state.Players[0];
+            int[] start = state.Players.Select(p => p.Gold).ToArray();
 
             Submit(state, new SelectAugmentCommand(0, "dividends"));
+            Submit(state, new SelectAugmentCommand(1, "study_habit"));   // ends the rotation -> P0's turn
+            foreach (int p in new[] { 0, 1, 1 }) Submit(state, new EndPhaseCommand(p));
+            Assert.AreEqual(start[0], state.Players[0].Gold, "nothing until a combat has been fought");
 
-            int before = p0.Gold;
-            Submit(state, new SelectAugmentCommand(1, "dividends"));   // ends the rotation -> P0's turn
+            int income = CommandResolver.RoundIncomeFor(state.RotationIndex);
+            Submit(state, new EndPhaseCommand(0));   // -> combat
 
-            Assert.AreEqual(0, state.ActivePlayerId);
-            Assert.AreEqual(before + 30, p0.Gold, "30 gold at the start of the owner's turn");
-        }
-
-        [Test]
-        public void Augments_OnlyAffectTheirOwner()
-        {
-            ConfigureAll(Augment("dividends", "goldgen", 30));
-            var state = NewGameAtAugment();
-            var p1 = state.Players[1];
-
-            Submit(state, new SelectAugmentCommand(0, "dividends"));
-
-            int p1Before = p1.Gold;
-            Submit(state, new SelectAugmentCommand(1, "dividends"));   // P0's turn begins, not P1's
-
-            Assert.AreEqual(0, state.ActivePlayerId);
-            Assert.AreEqual(p1Before, p1.Gold, "P1's augment doesn't pay on P0's turn");
+            Assert.AreEqual(start[0] + income + 30, state.Players[0].Gold);
+            Assert.AreEqual(start[1] + income, state.Players[1].Gold);
         }
     }
 }

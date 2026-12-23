@@ -30,7 +30,7 @@ namespace Game.Core.Tests
             Add("recoil", AbilityTrigger.OnDamageHero, AbilityEffect.LoseHealth, AbilityTarget.Owner);
             Add("restless", AbilityTrigger.OnEnemyGuyPlayed, AbilityEffect.MoveToRandomSlot, AbilityTarget.Self);
             Add("inspire", AbilityTrigger.Passive, AbilityEffect.BuffAttack, AbilityTarget.OwnedGuys);
-            Add("darkpact", AbilityTrigger.StartOfTurn, AbilityEffect.DrawCardPayLife, AbilityTarget.Owner);
+            Add("darkpact", AbilityTrigger.AfterCombat, AbilityEffect.DrawCardPayLife, AbilityTarget.Owner);
             Add("lifebound", AbilityTrigger.Passive, AbilityEffect.StatsMinusOwnHealth, AbilityTarget.Self);
             Add("bloodprice", AbilityTrigger.OnPlay, AbilityEffect.LoseHealth, AbilityTarget.Owner);
             Add("doubletap", AbilityTrigger.Passive, AbilityEffect.ExtraAttack, AbilityTarget.Self);
@@ -141,8 +141,11 @@ namespace Game.Core.Tests
             Place(state, 1, 0, 0, 2, 20);
 
             Fight(state);
-
             Assert.AreEqual(1, giant.CurrentAttack);
+
+            MutationHelper.DealDirectDamage(giant, 2, -1, new List<GameEvent>());
+            Assert.AreEqual(1, giant.CurrentAttack, "armour absorbs a spell the same way");
+            Assert.AreEqual(14, giant.CurrentHealth);
         }
 
         [Test]
@@ -339,38 +342,33 @@ namespace Game.Core.Tests
 
         // ------------------------------------------------ Shadow Broker (darkpact)
 
-        /// <summary>Ends slots until player 0's next turn starts, and returns that batch.
-        /// NewMatch starts on P0's first slot; the opening stretch is P0 P1 P1 P0.</summary>
-        private static List<GameEvent> EndPhasesUntilTurnOf(GameState state, int playerId)
+        /// <summary>Ends NewMatch's opening stretch (P0 P1 P1 P0), and returns the
+        /// batch that holds the combat and everything after it.</summary>
+        private static List<GameEvent> EndPhasesThroughCombat(GameState state)
         {
-            for (int guard = 0; guard < 20; guard++)
-            {
-                var events = CommandResolver.Resolve(state, new EndPhaseCommand(state.ActivePlayerId));
-                Assert.IsFalse(events.OfType<CommandRejectedEvent>().Any());
-                if (state.IsGameOver) return events;
-                if (state.CurrentSlotType == SlotType.Action && state.IsMainActionSlot &&
-                    state.ActivePlayerId == playerId) return events;
-            }
-            Assert.Fail("never got there");
-            return null;
+            for (int i = 0; i < 3; i++)
+                CommandResolver.Resolve(state, new EndPhaseCommand(state.ActivePlayerId));
+            var events = CommandResolver.Resolve(state, new EndPhaseCommand(state.ActivePlayerId));
+            Assert.IsFalse(events.OfType<CommandRejectedEvent>().Any());
+            return events;
         }
 
         [Test]
-        public void Darkpact_StartOfTurn_DrawsAndPaysTheCardsCost()
+        public void Darkpact_AfterCombat_DrawsAndPaysTheCardsCost([Values(0, 1)] int seat)
         {
             var state = NewMatch();
-            Place(state, 1, 4, 0, 0, 9, ("darkpact", 1));
-            var p1 = state.Players[1];
-            p1.cardsInHand.Clear();
-            p1.Deck.Clear();
-            var drawn = Make(state, 1, 1, 1);
+            Place(state, seat, 4, 0, 0, 9, ("darkpact", 1));
+            var owner = state.Players[seat];
+            owner.cardsInHand.Clear();
+            owner.Deck.Clear();
+            var drawn = Make(state, seat, 1, 1);
             drawn.CurrentCost = 4;
-            p1.Deck.Add(drawn);
+            owner.Deck.Add(drawn);
 
-            EndPhasesUntilTurnOf(state, 1);
+            EndPhasesThroughCombat(state);
 
-            Assert.IsTrue(p1.cardsInHand.Contains(drawn));
-            Assert.AreEqual(26, p1.Health);
+            Assert.IsTrue(owner.cardsInHand.Contains(drawn));
+            Assert.AreEqual(26, owner.Health);
         }
 
         [Test]
@@ -381,7 +379,7 @@ namespace Game.Core.Tests
             var p1 = state.Players[1];
             while (p1.cardsInHand.Count < CommandResolver.MaxHandSize) GiveHand(state, 1, 1, 1);
 
-            EndPhasesUntilTurnOf(state, 1);
+            EndPhasesThroughCombat(state);
 
             Assert.AreEqual(30, p1.Health);
         }
@@ -395,7 +393,7 @@ namespace Game.Core.Tests
             p1.Health = 3;
             p1.Deck[0].CurrentCost = 5;
 
-            var events = EndPhasesUntilTurnOf(state, 1);
+            var events = EndPhasesThroughCombat(state);
 
             Assert.AreEqual(0, p1.Health);
             Assert.AreEqual(0, events.OfType<GameEndedEvent>().Single().WinnerId);

@@ -61,6 +61,21 @@ namespace Game.Core.Tests
             return events;
         }
 
+        /// <summary>A started match on the last slot before its first combat, with
+        /// plain lanes. EndTurn from here fights, then runs everything that happens
+        /// "after each combat".</summary>
+        private static GameState BeforeCombat()
+        {
+            var state = new GameState(seed: 42);
+            CommandResolver.Resolve(state, new StartGameCommand(0));
+            foreach (var lane in state.Lanes) lane.LaneTypeId = null;
+            for (int i = 0; i < 3; i++) EndTurn(state);
+            return state;
+        }
+
+        private static List<GameEvent> EndTurn(GameState state) =>
+            CommandResolver.Resolve(state, new EndPhaseCommand(state.ActivePlayerId));
+
         // ---------- pierce ----------
 
         [Test]
@@ -214,21 +229,33 @@ namespace Game.Core.Tests
             Assert.AreEqual(10, blocker.CurrentHealth, "the blocker is ignored entirely");
         }
 
-        // ---------- growth ----------
+        // ---------- growth (after combat) ----------
 
         [Test]
-        public void Growth_PermanentlyBuffsAtStartOfCombat()
+        public void Growth_BuffsAfterTheCombat_NotBeforeIt()
         {
-            var state = new GameState(seed: 1);
+            var state = BeforeCombat();
             int faceStart = state.Players[1].Health;
             var monk = PlaceGuy(state, 0, 0, 0, attack: 1, health: 3, abilities: ("growth", 1));
 
-            RunCombat(state);
+            EndTurn(state);
 
+            Assert.AreEqual(faceStart - 1, state.Players[1].Health, "it swung with the attack it had going in");
             Assert.AreEqual(2, monk.CurrentAttack, "1 attack + growth 1");
             Assert.AreEqual(4, monk.CurrentHealth, "3 health + growth 1");
             Assert.AreEqual(4, monk.MaxHealth, "growth raises the heal cap too");
-            Assert.AreEqual(faceStart - 2, state.Players[1].Health, "attacks face with the buffed attack");
+        }
+
+        [Test]
+        public void Growth_CannotSaveAGuyTheCombatKills()
+        {
+            var state = BeforeCombat();
+            var monk = PlaceGuy(state, 0, 0, 0, attack: 0, health: 3, abilities: ("growth", 1));
+            PlaceGuy(state, 1, 0, 0, attack: 3, health: 9);
+
+            EndTurn(state);
+
+            Assert.IsNull(state.FindCardInLanes(monk.InstanceId), "3 damage kills a 3-health guy");
         }
 
         // ---------- heal + mending ----------
@@ -310,87 +337,89 @@ namespace Game.Core.Tests
             Assert.AreEqual(0, state.Players[1].Gold);
         }
 
-        // ---------- regen (start of the owner's turn) ----------
+        // ---------- regen (after combat) ----------
 
         [Test]
-        public void Regen_HealsGuyAtStartOfOwnersTurn()
+        public void Regen_HealsGuyAfterEachCombat_CappedAtMax([Values(0, 1)] int seat)
         {
-            var state = new GameState(seed: 42);
-            CommandResolver.Resolve(state, new StartGameCommand(0));
+            var state = BeforeCombat();
+            var guy = PlaceGuy(state, seat, 0, 0, attack: 0, health: 5, abilities: ("regen", 2));
+            guy.CurrentHealth = 1;
 
-            var guy = PlaceGuy(state, 1, 0, 0, attack: 1, health: 5, abilities: ("regen", 2));
-            guy.CurrentHealth = 1;   // damaged: two turns of regen 2 can't overheal past 5
-
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> P1's turn begins
-            Assert.AreEqual(3, guy.CurrentHealth, "regen 2 fired for the owner's turn");
-
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P1's spell slot
-            Assert.AreEqual(3, guy.CurrentHealth, "a spell slot continues the turn — no new start of turn");
-
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P0's spell slot
-            Assert.AreEqual(3, guy.CurrentHealth, "P0's slots heal nothing of P1's");
+            EndTurn(state);   // -> combat
+            Assert.AreEqual(3, guy.CurrentHealth, "regen 2, whichever seat its owner is in");
 
             guy.CurrentHealth = 4;
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> combat -> P1's next turn (slot 5)
-            Assert.AreEqual(5, guy.CurrentHealth, "regen fired for P1's next turn, capped at MaxHealth");
+            for (int i = 0; i < 3; i++) EndTurn(state);
+            Assert.AreEqual(4, guy.CurrentHealth, "nothing between combats");
+
+            EndTurn(state);   // -> the second combat
+            Assert.AreEqual(5, guy.CurrentHealth, "capped at MaxHealth");
         }
 
         [Test]
-        public void HeroRegen_HealsOwnerAtStartOfTurn_CappedAtMax()
+        public void HeroRegen_HealsOwnerAfterEachCombat_CappedAtMax()
         {
-            var state = new GameState(seed: 42);
-            CommandResolver.Resolve(state, new StartGameCommand(0));
+            var state = BeforeCombat();
 
             // Measured against the actual MaxHealth so the test tracks the tunable
             // starting-health value instead of a hardcoded one.
             int max = state.Players[1].MaxHealth;
             int opponentBefore = state.Players[0].Health;
             state.Players[1].Health = max - 5;
-            PlaceGuy(state, 1, 0, 0, attack: 1, health: 5, abilities: ("heroregen", 3));
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 5, abilities: ("heroregen", 3));
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> P1's turn
+            EndTurn(state);   // -> combat
             Assert.AreEqual(max - 2, state.Players[1].Health, "hero regen 3 healed the owner");
             Assert.AreEqual(opponentBefore, state.Players[0].Health, "opponent untouched");
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P1's spell slot: same turn
-            Assert.AreEqual(max - 2, state.Players[1].Health, "no second heal within one turn");
-
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // -> P0's spell slot
-            state.Players[1].Health = max - 1;
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> combat -> P1's next turn
+            for (int i = 0; i < 4; i++) EndTurn(state);   // -> the second combat
             Assert.AreEqual(max, state.Players[1].Health, "capped at MaxHealth");
         }
 
-        // ---------- gold generation / stealing (start of turn) ----------
+        // ---------- gold generation / stealing (after combat) ----------
 
         [Test]
-        public void GoldGen_GainsGoldAtStartOfOwnersTurn()
+        public void GoldGen_GainsGoldAfterCombat_OnTopOfTheIncome()
         {
-            var state = new GameState(seed: 42);
-            CommandResolver.Resolve(state, new StartGameCommand(0));
-            int p1Start = state.Players[1].Gold;
+            var state = BeforeCombat();
+            int income = CommandResolver.RoundIncomeFor(0);
             int p0Start = state.Players[0].Gold;
+            int p1Start = state.Players[1].Gold;
             PlaceGuy(state, 1, 0, 0, attack: 2, health: 2, abilities: ("goldgen", 10));
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> P1's turn
+            EndTurn(state);
 
-            Assert.AreEqual(p1Start + 10, state.Players[1].Gold, "investor income fired");
-            Assert.AreEqual(p0Start, state.Players[0].Gold);
+            Assert.AreEqual(p1Start + income + 10, state.Players[1].Gold);
+            Assert.AreEqual(p0Start + income, state.Players[0].Gold, "only its owner is paid");
         }
 
         [Test]
-        public void GoldSteal_TakesFromOpponentAtStartOfTurn()
+        public void GoldGen_AGuyThatDiedInTheCombatPaysNothing()
         {
-            var state = new GameState(seed: 42);
-            CommandResolver.Resolve(state, new StartGameCommand(0));
+            var state = BeforeCombat();
+            int start = state.Players[1].Gold;
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 2, abilities: ("goldgen", 10));
+            PlaceGuy(state, 0, 0, 0, attack: 2, health: 2);
+
+            EndTurn(state);
+
+            Assert.AreEqual(start + CommandResolver.RoundIncomeFor(0), state.Players[1].Gold);
+        }
+
+        [Test]
+        public void GoldSteal_TakesFromOpponentAfterCombat()
+        {
+            var state = BeforeCombat();
+            int income = CommandResolver.RoundIncomeFor(0);
             int p1Start = state.Players[1].Gold;
             state.Players[0].Gold = 20;
             PlaceGuy(state, 1, 0, 0, attack: 5, health: 4, abilities: ("goldsteal", 15));
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> P1's turn
+            EndTurn(state);
 
-            Assert.AreEqual(p1Start + 15, state.Players[1].Gold, "landlord stole");
-            Assert.AreEqual(5, state.Players[0].Gold, "victim paid, capped by purse");
+            Assert.AreEqual(p1Start + income + 15, state.Players[1].Gold, "landlord stole");
+            Assert.AreEqual(20 + income - 15, state.Players[0].Gold, "and the victim paid it");
         }
 
         // ---------- mutual kill ----------
@@ -459,6 +488,53 @@ namespace Game.Core.Tests
             Assert.IsNull(state.Lanes[3].P2.Slots[0], "victim died to guy damage");
             Assert.AreEqual(p0Start, state.Players[0].Gold, "spell-like kill must award no gold");
             Assert.IsTrue(events.OfType<CardDiedEvent>().Any(e => e.CardInstanceId == victim.InstanceId));
+        }
+
+        // ---------- defend, against damage that isn't an attack ----------
+        // (The Volcanic Vent is in AfterCombatTests.)
+
+        [Test]
+        public void Defend_ReducesGuyDamage()
+        {
+            var state = new GameState(seed: 1);
+            PlaceGuy(state, 0, 0, 0, attack: 0, health: 10, abilities: ("guydamage", 3));
+            var tank = PlaceGuy(state, 1, 3, 0, attack: 0, health: 5, abilities: ("defend", 2));
+
+            RunCombat(state);
+
+            Assert.AreEqual(4, tank.CurrentHealth, "3 - 2 armour");
+        }
+
+        [Test]
+        public void Defend_ReducesThornsDamage()
+        {
+            var state = new GameState(seed: 1);
+            var tank = PlaceGuy(state, 0, 0, 0, attack: 1, health: 5, abilities: ("defend", 2));
+            PlaceGuy(state, 1, 0, 0, attack: 0, health: 9, abilities: ("thorns", 3));
+
+            RunCombat(state);
+
+            Assert.AreEqual(4, tank.CurrentHealth, "3 thorns - 2 armour");
+        }
+
+        [Test]
+        public void Defend_ReducesSpellDamage()
+        {
+            var bolt = ScriptableObject.CreateInstance<SpellCardDefinition>();
+            bolt.CardId = "bolt";
+            bolt.Target = SpellTarget.AnyGuy;
+            bolt.DamageAmount = 4;
+            CardCatalogRuntime.Configure(new CardDefinition[] { bolt });
+            var state = BeforeCombat();   // P0's spell turn
+            var spell = CardFactory.Create(state, bolt, 0);
+            state.Players[0].cardsInHand.Add(spell);
+            var tank = PlaceGuy(state, 1, 0, 0, attack: 0, health: 5, abilities: ("defend", 3));
+
+            var events = CommandResolver.Resolve(state, new PlayCardCommand(
+                0, spell.InstanceId, LaneIndex: -1, TargetCardInstanceId: tank.InstanceId));
+
+            Assert.IsFalse(events.OfType<CommandRejectedEvent>().Any());
+            Assert.AreEqual(4, tank.CurrentHealth, "4 - 3 armour");
         }
 
         // ---------- draw on play ----------
@@ -586,47 +662,55 @@ namespace Game.Core.Tests
                 "blood price is a cost, not damage — no PlayerDamagedEvent");
         }
 
-        // ---------- lifesteal ----------
+        // ---------- lifesteal (heals the hero, never the guy) ----------
 
         [Test]
-        public void Lifesteal_HealsAttackerForCombatDamageDealt()
+        public void Lifesteal_HealsItsOwnersHero_NotTheAttacker([Values(0, 1)] int seat)
         {
             var state = new GameState(seed: 1);
-            var attacker = PlaceGuy(state, 0, 0, 0, attack: 3, health: 10, abilities: ("lifesteal", 1));
-            attacker.CurrentHealth = 5;   // damaged so the heal is visible under the cap
-            var blocker = PlaceGuy(state, 1, 0, 0, attack: 0, health: 10);
+            var owner = state.Players[seat];
+            owner.Health = 10;
+            var attacker = PlaceGuy(state, seat, 0, 0, attack: 3, health: 10, abilities: ("lifesteal", 1));
+            attacker.CurrentHealth = 5;
+            var blocker = PlaceGuy(state, 1 - seat, 0, 0, attack: 0, health: 10);
 
             RunCombat(state);
 
             Assert.AreEqual(7, blocker.CurrentHealth, "blocker took the 3 attack");
-            Assert.AreEqual(8, attacker.CurrentHealth, "healed for damage dealt (3) * X (1): 5 -> 8");
+            Assert.AreEqual(13, owner.Health, "healed for damage dealt (3) * X (1)");
+            Assert.AreEqual(5, attacker.CurrentHealth, "the guy itself heals nothing");
         }
 
         [Test]
-        public void Lifesteal_HealIsCappedAtMaxHealthAndScalesWithX()
+        public void Lifesteal_ScalesWithX_AndIsCappedAtTheHerosMaxHealth()
         {
             var state = new GameState(seed: 1);
-            var attacker = PlaceGuy(state, 0, 0, 0, attack: 3, health: 10, abilities: ("lifesteal", 2));
-            attacker.CurrentHealth = 9;   // wants 3 * X(2) = 6, only 1 fits under MaxHealth
+            var owner = state.Players[0];
+            owner.Health = 10;
+            PlaceGuy(state, 0, 0, 0, attack: 3, health: 10, abilities: ("lifesteal", 2));
             PlaceGuy(state, 1, 0, 0, attack: 0, health: 10);
 
             RunCombat(state);
+            Assert.AreEqual(16, owner.Health, "3 damage * 2");
 
-            Assert.AreEqual(10, attacker.CurrentHealth, "lifesteal heal is capped at MaxHealth");
+            owner.Health = owner.MaxHealth - 1;
+            RunCombat(state);
+            Assert.AreEqual(owner.MaxHealth, owner.Health);
         }
 
         [Test]
-        public void Lifesteal_DoesNotReviveAnAttackerKilledByThorns()
+        public void Lifesteal_AnAttackerKilledByThorns_StillHealsItsHero_AndStaysDead()
         {
             var state = new GameState(seed: 1);
+            state.Players[0].Health = 10;
             // Attacker (2 hp) deals 3 to the blocker but takes 5 thorns back and dies.
-            PlaceGuy(state, 0, 0, 0, attack: 3, health: 2, abilities: ("lifesteal", 5));
+            PlaceGuy(state, 0, 0, 0, attack: 3, health: 2, abilities: ("lifesteal", 1));
             PlaceGuy(state, 1, 0, 0, attack: 0, health: 5, abilities: ("thorns", 5));
 
             RunCombat(state);
 
-            Assert.IsNull(state.Lanes[0].P1.Slots[0],
-                "attacker died to thorns mid-attack; lifesteal must not heal a corpse back to life");
+            Assert.IsNull(state.Lanes[0].P1.Slots[0], "attacker died to thorns mid-attack");
+            Assert.AreEqual(13, state.Players[0].Health, "the hit still landed");
         }
     }
 }

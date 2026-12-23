@@ -639,22 +639,23 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void RemoveCard_CostsScaleByFiveEachTimeThisVisit()
+        public void RemoveCard_Costs25_AndFiveMoreEachTimeThisVisit()
         {
             ConfigureShopCatalog();
             var state = NewGame();
             AdvanceToShop(state);
             var p0 = state.Players[0];
             p0.Gold = 999;
-            Assert.GreaterOrEqual(p0.Deck.Count, 2, "need at least 2 deck cards for this test");
+            Assert.GreaterOrEqual(p0.Deck.Count, 3, "need at least 3 deck cards for this test");
 
-            var first = p0.Deck[0];
-            Submit(state, new RemoveCardFromDeckCommand(0, first.InstanceId));
-            Assert.AreEqual(999 - 5, p0.Gold, "first removal costs 5");
-
-            var second = p0.Deck[0];
-            Submit(state, new RemoveCardFromDeckCommand(0, second.InstanceId));
-            Assert.AreEqual(999 - 5 - 10, p0.Gold, "second removal costs 10");
+            int spent = 0;
+            foreach (int price in new[] { 25, 30, 35 })
+            {
+                Assert.AreEqual(price, CommandResolver.NextRemoveCost(p0), "what the shop shows");
+                Submit(state, new RemoveCardFromDeckCommand(0, p0.Deck[0].InstanceId));
+                spent += price;
+                Assert.AreEqual(999 - spent, p0.Gold, "is what it charges");
+            }
         }
 
         [Test]

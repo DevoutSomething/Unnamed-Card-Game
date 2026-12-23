@@ -51,12 +51,6 @@ namespace Game.Client.View
         static readonly Color OpponentWaitingText = new Color(1f, 0.6f, 0.55f);
         const float LockedCardAlpha = 0.35f;
 
-        // Must match CommandResolver's ShopRemoveBaseCost/ShopRemoveCostIncrement —
-        // duplicated here only for a live cost-preview label; the server is the
-        // sole source of truth and re-validates on every RemoveCardFromDeckCommand.
-        const int RemoveBaseCost = 5;
-        const int RemoveCostIncrement = 5;
-
         GameController _controller;
         CardDatabase _db;
         CardSkinLibrary _skins;
@@ -1399,7 +1393,7 @@ namespace Game.Client.View
 
             // Every removal this visit costs the same scaling price, so the
             // whole list previews one figure — it's the NEXT removal's cost.
-            int cost = RemoveBaseCost + RemoveCostIncrement * player.ShopRemovalsThisVisit;
+            int cost = CommandResolver.NextRemoveCost(player);
             bool affordable = player.Gold >= cost;
 
             foreach (var card in player.Deck)

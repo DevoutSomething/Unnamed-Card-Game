@@ -43,7 +43,7 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
 - **The guest rebuilds state from JSON, so two lists never share a `CardInstance`**: compare
   by `InstanceId`, never by reference or `Contains`.
 - **Fingerprint** (`NetProtocol`): hashes `Version` + all content; a mismatch can't join. **Bump
-  `NetProtocol.Version`** (now **20**) when adding a command/event/message/state field an older
+  `NetProtocol.Version`** (now **21**) when adding a command/event/message/state field an older
   build couldn't follow. Content hashes itself, so both players need the same Import All. A new
   card field must be added to the hash.
 - **Timers** are `DateTime` stamps from the **host's** clock, rebased on the guest. Deadlines are
@@ -72,6 +72,8 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
   `skins.json`.
 - **Nothing is live until the user runs `Cards ▸ Pipeline ▸ Import All` in Unity.** Always say
   when a change needs it. (Packs don't.)
+- **A card does nothing in game but its JSON is right?** Its baked `.asset` is stale (a merge can
+  drop fields). `python tools/carddata.py` lists such cards under DRIFT; Import All fixes them.
 - **Import never deletes**: a removed or renamed card leaves an orphan `.asset` that the game
   still loads. Delete the old `Assets/Resources/Cards/*.asset` + `.meta`.
 - **Abilities have no event bus.** Call sites ask `AbilityRuntime.Sum(card, TRIGGER, EFFECT,
@@ -85,6 +87,7 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
 python tools/card_editor.py       # Card Studio, the GUI (pip install tkinterdnd2)
 python tools/cards.py validate | list | new | set | batch | rename
 python tools/cards.py art         # which cards still need real artwork; --real lists the finished ones
+python tools/carddata.py          # self-check: wired abilities, and baked assets that don't match the JSON
 python tools/cost_check.py        # audit; --over --under --rarity --type --explain <id>
 python tools/cost_check.py --apply-gold | --apply-bounty     # preview; add --write to apply
 python tools/gen_placeholder_art.py    # only fills in missing art; --force redoes placeholders only
@@ -111,12 +114,15 @@ is in `tools/carddata.py`: 2-space, CRLF, canonical key order, defaults omitted.
 - **Heroes** (`heroes.json`): `summary`, `tags` and `skins: [{skinId, name}]` are display only (not in
   the fingerprint). Pictures are `Assets/Resources/UI/heroes/<heroId>__<skinId>.png`, `base` for the
   normal look; a missing one falls back (`HeroPortraits`). `base` is never listed in `skins`.
-- **The text box writes itself** (`CardText.cs`): one KEYWORD per ability ("Defend 2", "Pierce",
-  "Dodge 50%"), then the card's `description`, then the flavor text. A `description` holds ONLY
-  what abilities can't say (spell effects, a conjure, "Aquatic."). `cards.py validate` warns.
-- **What an ability does is written in one place**: the explanation that opens when it's clicked.
-  `CardPreviewLayer`: hover = big copy + stats, text and ability names; click pins it, then each
-  ability is a button. Where a left click already picks the card, a right click pins
+- **The text box writes itself** (`CardText.cs`): one line per ability, then the card's
+  `description`, then the flavor text. A `description` holds ONLY what abilities can't say (spell
+  effects, a conjure, "Aquatic."). `cards.py validate` warns.
+- **Only basic abilities are keywords** ("Defend 2", "Pierce", "Dodge 50%"): the nine in
+  `CardText.Keywords`. Every other ability prints its sentence from `abilities.json`. A new ability
+  is a sentence unless it is a simple combat rule many cards share.
+- **What a keyword does is written in one place**: the explanation that opens when it's clicked.
+  `CardPreviewLayer`: hover = big copy + stats, text and keywords; click pins it, then each keyword
+  or created card is a button. Where a left click already picks the card, a right click pins
   (`Attach(pinOnClick: false)`). An `EffectRow.Label` is a name only, never a sentence.
 - A renamed card always shows its real name too. `hide` (`name`, `cost`, `rules`, `stats`, `frame`)
   never hides the truth: attack/health always show in play (`Spawn(..., inPlay: true)`), and a
@@ -185,18 +191,21 @@ field does anything.**
   a stretch is guys-only, the second spells-only. Interludes cycle Augment → Shop → Event → Shop.
 - **Draw step**: at the top of each stretch both players draw 1 (+ `DrawStep` augments), except
   in the opening stretch.
-- **Start of turn** = a player's first slot of a stretch, after the draw step (twice per
-  rotation). `StartOfTurn` effects fire only there.
-- **After each combat**: owed hand choices → `StartNewEnergyBlock` (refill, max energy +1, income)
-  → next slot. The 2 s pause before the next turn is client-side only.
+- **After each combat**: owed hand choices → `StartNewEnergyBlock`: refill, max energy +1, income →
+  `AfterCombat` effects → lane upkeep (mining, then Volcanic Vent) → next slot. The 2 s pause before
+  the next turn is client-side only.
+- **`AfterCombat` effects** (growth, regen, hero regen, gold gen/steal, Dark Pact, bleed, Dividends;
+  `ApplyAfterCombatEffects`) fire for **both** players, twice per rotation. **There is no start-of-turn
+  trigger**: a card that says "start of turn" means this. Both dying here is a draw.
 - **Numbers** (mostly consts in `CommandResolver`): hero health 30, opening hand 4, hand cap 9
   (when full, draws stay in the deck and conjures are lost), deck 10, random starter decks max 3
   spells. 100 starting gold (dealt in `HandleStartGame`, not the `Player` ctor), income 50 + 20 per
   rotation after each combat. Timers: shop 60 s, draft 60 s, augment 30 s, hand choice 15 s.
 - **Draft**: 8 offers, keep 4, cut 4. Odds Rare 75 / Epic 15 / Mythic 10. Simultaneous online,
   sequential hot-seat.
-- **Shop**: packs only, plus deck thinning. 5 slots: the free pack + 4 random different ones. A
-  pack still open at the timeout is submitted with the current selection.
+- **Shop**: packs only, plus deck thinning (25 gold, +5 per removal, reset each visit; ask
+  `CommandResolver.NextRemoveCost`). 5 slots: the free pack + 4 random different ones. A pack still
+  open at the timeout is submitted with the current selection.
 
 **Who can be offered a card** (`CardPoolRoller.ClassifyForPlayer`; used by draft, `hero_pool`
 pack slots, starter decks, conjures, empty-deck draws), in this order:
@@ -211,8 +220,13 @@ Conjures use the pool unless `conjure.anyHero`. An empty deck conjures a Common 
 **Combat** (`CombatResolver`) is simultaneous per lane: every guy swings, then the dead are removed.
 - A guy killed this round still swings, but double tap's extra swing needs it to survive round 0.
   Thorns land after all swings.
-- Dodge: X is in **tens of percent**, rolled after armour; a dodged hit gives no thorns or overkill.
+- Defend reduces **all** damage to a guy (attacks, spells, thorns, lanes), not just combat. Damage it
+  fully absorbs is no hit at all: no event, no Enrage.
+- Dodge: X is in **tens of percent**, combat hits only, rolled after armour; a dodged hit gives no
+  thorns or overkill.
 - Overkill carries to the guys behind, then the hero. Pierce never overkills.
+- Lifesteal heals the attacker's **hero**, even if the attacker died in the exchange. It never
+  revives a dead hero.
 - Bloodlust (`OnAttack`) counts once per swing that dealt damage, after the round.
 - Enrage (`OnDamaged` / `BuffAttack`) counts every hit survived, from any source.
 
@@ -224,8 +238,8 @@ Conjures use the pool unless `conjure.anyHero`. An empty deck conjures a Common 
   it does count as losing health: `Player.HealthLosses` goes up once per loss, which feeds Frenzy.
 - `destroy` and `sacrifice` set health to 0: not damage, no kill gold. A sacrifice is chosen with
   the cast (`PlayCardCommand.SacrificeCardInstanceId`) and can't be the spell's own target.
-- `summonEachLaneCardId` guys are put into play, not played: no `OnPlay`, no Restless. A full
-  lane gets nothing.
+- `summonEachLaneCardId` guys are put into play, not played: no `OnPlay`, no Restless. Front slot
+  first, then back; a full lane gets nothing.
 - Continuous effects (`bulk`, `spite`, spell-cost auras) are recomputed after every command in
   `ApplyContinuousEffects`. `ContinuousStats.Sync` does the same for Inspire, Lifebound and
   Frenzy, and also runs before each lane fights. Spell auras are set **from scratch**, never by
@@ -242,7 +256,8 @@ it first when a card looks off-class (an unpicked seat defaults to the first her
 ## Verifying changes (Unity is usually open and locks the project)
 
 1. **Full suite**: copy `Assets`, `Packages`, `ProjectSettings` to the scratchpad and run
-   `Unity.exe -batchmode -nographics -projectPath <copy> -runTests -testPlatform EditMode`.
+   `Unity.exe -batchmode -nographics -projectPath <copy> -runTests -testPlatform EditMode`. After a
+   content change, import there first: `-quit -executeMethod Game.Cards.EditorTools.CardPipeline.ImportAll`.
 2. **Compile check**: build csc response files from `Assembly-CSharp.csproj` /
    `Assembly-CSharp-Editor.csproj` (resolve HintPaths, drop `$(…)` defines,
    `-nostdlib+ -noconfig -langversion:9.0`), **plus any `.cs` not yet in the csproj**, and run the

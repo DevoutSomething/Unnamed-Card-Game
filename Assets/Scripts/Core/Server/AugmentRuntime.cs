@@ -30,9 +30,8 @@ namespace Game.Core.Server
     ///
     /// WHICH TRIGGERS ACTUALLY FIRE for an augment (each is a hook in
     /// CommandResolver, not something this class schedules):
-    ///   StartOfTurn — read in ApplyStartOfTurn, once per turn (the owner's first
-    ///                 action slot of a stretch), the same beat a guy's
-    ///                 regen/goldgen keywords use.
+    ///   AfterCombat — read in ApplyAfterCombatEffects, once after each combat, the
+    ///                 same beat a guy's growth/regen/goldgen use.
     ///   DrawStep    — read in the draw step (CommandResolver.DrawStep, top of
     ///                 each stretch): DrawCard adds X cards to the regular draw
     ///                 (Study Habit).

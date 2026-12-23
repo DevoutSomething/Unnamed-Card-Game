@@ -11,7 +11,7 @@
     {
       "augmentId": "dividends",
       "displayName": "Dividends",
-      "description": "At the start of your turn, gain 30 gold.",
+      "description": "After each combat, gain 30 gold.",
       "rarity": "Rare",
       "tags": [],
       "abilities": [{ "id": "goldgen", "x": 30 }]

@@ -7,13 +7,13 @@ namespace Game.Core.Abilities
     {
         Passive,        // always on (checked when relevant, e.g. damage reduction)
         OnPlay,         // when the card enters a lane
-        OnDamaged,      // when this card takes combat damage (enrage: ANY damage)
+        OnDamaged,      // when this card takes damage. Defend and enrage: ANY damage; thorns and dodge: combat hits only
         OnAttack,       // when this card deals combat damage
         OnKill,         // when this card kills another card
         OnDeath,        // when this card dies
         OnHealed,       // when this card actually recovers health
         StartOfCombat,  // when combat phase beings, prior to attacks
-        StartOfTurn,    // the start of the owner's turn: their first action slot of a stretch, right after the draw (regen keywords)
+        AfterCombat,    // right after each combat, for BOTH players at once (CommandResolver.ApplyAfterCombatEffects): gold, growth, regen, bleed...
         EndOfTurn, // when the owner's action slot ends
         OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
         DrawStep,       // the regular draw in the draw step at the top of each stretch (CommandResolver.DrawStep) — e.g. Study Habit's extra card
@@ -25,10 +25,10 @@ namespace Game.Core.Abilities
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>
     public enum AbilityEffect
     {
-        ReduceDamage,   // take X less damage
+        ReduceDamage,   // take X less damage, whatever deals it (defend)
         DealDamage,     // deal X damage to the target
         Heal,          // restore X health to the target
-        LifeSteal,      // attacker heals for X per point of combat damage it deals (lifesteal)
+        LifeSteal,      // the attacker's OWNER heals for X per point of combat damage it deals (lifesteal)
         LoseHealth,    // lose X player health (blood price)
         BuffAttack,    //increase targets attack by X
         BuffHealth,    //increase targets health by X

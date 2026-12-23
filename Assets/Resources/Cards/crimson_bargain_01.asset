@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Crimson Bargain
   EnergyCost: 3
   GoldCost: 10
-  Description: 'Blood Price 3: lose 3 health to cast this. Draw 3 cards.'
+  Description: As an additional cost, lose 3 health. Draw 3 cards.
   Rarity: 2
   Archetypes: 03000000
   ArchetypeMatch: 0
@@ -47,6 +47,8 @@ MonoBehaviour:
   Destroy: 0
   DestroyStatLimit: 0
   LifeCost: 3
+  SacrificeGuy: 0
+  SummonEachLaneCardId: 
   EnemyDeckCardId: 
   EnemyDeckCardCount: 0
   GrantAbilityId: 

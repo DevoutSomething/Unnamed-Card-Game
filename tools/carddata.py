@@ -528,10 +528,10 @@ TRIGGER_TEXT = {
     "OnDeath": "when this dies",
     "OnHealed": "when this is healed",
     "StartOfCombat": "at the start of combat",
-    "StartOfTurn": "at the start of your turn",
+    "AfterCombat": "after each combat",
     "EndOfTurn": "at the end of your turn",
     "OnDamageHero": "when this damages the enemy hero",
-    "DrawStep": "when you draw at the start of your turn",
+    "DrawStep": "when you draw in the draw step",
     "OnEnemyGuyPlayed": "whenever your opponent plays a guy",
     "OnOwnerLoseHealth": "whenever you lose health",
 }
@@ -540,7 +540,7 @@ EFFECT_TEXT = {
     "ReduceDamage": "take X less damage",
     "DealDamage": "deal X damage",
     "Heal": "restore X health",
-    "LifeSteal": "heal for X per point of damage dealt",
+    "LifeSteal": "heal your hero for X per point of damage dealt",
     "LoseHealth": "lose X health",
     "BuffAttack": "give +X attack",
     "BuffHealth": "give +X health",
@@ -788,6 +788,35 @@ def ability_users() -> dict[str, list[str]]:
 
 
 # ------------------------------------------------------------ staleness check
+# What a spell does, by JSON key -> the field Import All bakes it into on the
+# .asset (SpellCardDefinition). One of these going missing is the quiet kind of
+# broken: the card loads, costs energy, and does nothing.
+BAKED_SPELL_FIELDS = {
+    "damageAmount": "DamageAmount", "healAmount": "HealAmount",
+    "buffAttack": "BuffAttack", "buffHealth": "BuffHealth",
+    "drawCount": "DrawCount", "tutorCount": "TutorCount", "lifeCost": "LifeCost",
+    "destroy": "Destroy", "destroyStatLimit": "DestroyStatLimit",
+    "sacrifice": "SacrificeGuy", "summonEachLaneCardId": "SummonEachLaneCardId",
+    "enemyDeckCardId": "EnemyDeckCardId", "enemyDeckCardCount": "EnemyDeckCardCount",
+    "grantAbilityId": "GrantAbilityId",
+}
+
+
+def _spell_drift(card_id: str) -> list[str]:
+    """Spell effects the JSON has but the baked .asset doesn't, or has differently."""
+    baked = dict(re.findall(r"^  (\w+): ?(.*?)\r?$",
+                            (RES_CARDS_DIR / f"{card_id}.asset").read_text(encoding="utf-8"), re.M))
+    card = load_card(card_id)
+    problems = []
+    for key, field in BAKED_SPELL_FIELDS.items():
+        want = card.get(key)
+        if want and str(int(want) if isinstance(want, bool) else want) != baked.get(field, ""):
+            problems.append(
+                f"spell '{card_id}' has {key} = {want}, but the game's copy says "
+                f"{baked.get(field) or 'nothing'} — that effect won't work until Import All.")
+    return problems
+
+
 def resources_drift() -> list[str]:
     """Differences between the sources of truth and the copies the GAME loads.
 
@@ -796,6 +825,10 @@ def resources_drift() -> list[str]:
     ships. So a difference here means the game is playing by older rules, and an
     ability missing from the SOURCE but present in the copy is a live time bomb:
     it keeps working until the next Import All deletes it.
+
+    Spell effects are compared field by field, because a git merge can lose one
+    from an .asset without a conflict: Night of Knives once shipped summoning
+    nothing, and Ritual Dagger sacrificing nobody, that way.
     """
     problems = []
 
@@ -820,6 +853,8 @@ def resources_drift() -> list[str]:
                 f"it still loads as a ghost card. Delete the .asset and .meta.")
         for fresh in sorted(on_disk - baked_cards):
             problems.append(f"card '{fresh}' has never been imported.")
+        for card_id in sorted(on_disk & baked_cards):
+            problems += _spell_drift(card_id)
 
     return problems
 

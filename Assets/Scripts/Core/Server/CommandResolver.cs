@@ -45,7 +45,10 @@ namespace Game.Core.Server
         public static int RoundIncomeFor(int rotationIndex) =>
             GoldIncomeBase + GoldIncomeRampPerRotation * rotationIndex;
 
-        private const int ShopRemoveBaseCost = 5;
+        /// <summary>What removing a card in the shop costs: 25, then 30, 35... for
+        /// each further one the same visit; the next visit starts at 25 again. Both
+        /// easily changeable.</summary>
+        private const int ShopRemoveBaseCost = 25;
         private const int ShopRemoveCostIncrement = 5;
         /// <summary>How long a shop visit lasts, from when the screen actually
         /// opens (after the reveal pause). Public so tests and UI read the real
@@ -127,7 +130,7 @@ namespace Game.Core.Server
                 FinishCombatStep(state, events);
                 ApplyContinuousEffects(state, events);
             }
-            // Life paid outside a fight (Blood Price, a start-of-turn payment) can
+            // Life paid outside a fight (Blood Price, an after-combat payment) can
             // end the match too, and nothing on that path announces it.
             if (state.IsGameOver && !events.Exists(e => e is GameEndedEvent))
                 CombatResolver.CheckGameEnd(state, events);
@@ -147,12 +150,14 @@ namespace Game.Core.Server
 
         /// <summary>The end of a combat step, once every combat ability and the
         /// choices it caused have resolved: the new energy block (refill, cap
-        /// growth), then on to the next slot — whose turn start draws — and if
-        /// that's a turn, hold it back for the short "next turn" beat.</summary>
+        /// growth, income, every "after each combat" effect), then on to the next
+        /// slot — whose stretch opens with a draw — and if that's a turn, hold it
+        /// back for the short "next turn" beat.</summary>
         private static void FinishCombatStep(GameState state, List<GameEvent> events)
         {
             state.AwaitingChoicesAfterCombat = false;
             StartNewEnergyBlock(state, events); // combat ends a block: refill + grow cap
+            if (state.IsGameOver) return;       // an after-combat payment (bleed, darkpact) was lethal
             AdvanceSlot(state, events);
             // Landed straight on a turn (not a shop/augment, which have their own
             // pause): hold it back for a beat.
@@ -512,8 +517,7 @@ namespace Game.Core.Server
                 AssignRandomLaneTypes(state, events);
                 state.SlotIndex = 0;
                 state.RotationIndex = 0;
-                EmitSlotChanged(state, events);
-                ApplyStartOfTurn(state, events);   // P0's first turn begins here
+                EmitSlotChanged(state, events);   // P0's first turn begins here
                 return;
             }
 
@@ -571,8 +575,7 @@ namespace Game.Core.Server
             AssignRandomLaneTypes(state, events);
             // SlotIndex/RotationIndex were set to 0 before the draft; InDraft is now
             // false, so CurrentSlotType reads the opening Action slot again.
-            EmitSlotChanged(state, events);
-            ApplyStartOfTurn(state, events);   // P0's first turn begins here
+            EmitSlotChanged(state, events);   // P0's first turn begins here
         }
 
         /// <summary>
@@ -953,7 +956,7 @@ namespace Game.Core.Server
                 {
                     // Direct, not combat, damage: a spell kill pays no bounty
                     // (game_plan: gold is for a guy killing a guy) and provokes
-                    // no thorns.
+                    // no thorns. The guy's armour still takes its share.
                     MutationHelper.DealDirectDamage(targetCard, def.DamageAmount, card.InstanceId, events);
                 }
                 else if (targetPlayer != null)
@@ -1139,7 +1142,9 @@ namespace Game.Core.Server
             return true;
         }
 
-        private static int NextRemoveCost(Player player) =>
+        /// <summary>What this player's next card removal costs. Public so the shop's
+        /// Remove buttons show the price that will really be charged.</summary>
+        public static int NextRemoveCost(Player player) =>
             ShopRemoveBaseCost + ShopRemoveCostIncrement * player.ShopRemovalsThisVisit;
 
         /// <summary>
@@ -1339,9 +1344,9 @@ namespace Game.Core.Server
 
         /// <summary>
         /// The one-shot half of an augment, applied the moment it's taken. The
-        /// ongoing half (per-turn draws and gold) is read live by the hooks in
-        /// ApplyStartOfTurn, and the guy buff is re-applied to each guy played
-        /// later — see AugmentRuntime's summary.
+        /// ongoing half (extra draws and gold) is read live by the hooks in
+        /// DrawStep and ApplyAfterCombatEffects, and the guy buff is re-applied to
+        /// each guy played later — see AugmentRuntime's summary.
         /// </summary>
         private static void ApplyAugmentOnTake(
             GameState state, Player player, AugmentDefinition def, List<GameEvent> events)
@@ -1931,6 +1936,7 @@ namespace Game.Core.Server
                 // Parked on a combat's choices: still give that combat its energy block.
                 state.AwaitingChoicesAfterCombat = false;
                 StartNewEnergyBlock(state, events);
+                if (state.IsGameOver) return;   // that block's payments can be lethal
             }
             if (state.CurrentSlotType == SlotType.Shop) LeaveShop(state, events);
             if (state.CurrentSlotType == SlotType.Augment) LeaveAugmentPhase(state);
@@ -1969,7 +1975,7 @@ namespace Game.Core.Server
                 default:   // Action: P1's main turn, start of this rotation (with its draw)
                     state.SlotIndex = 0;
                     EmitSlotChanged(state, events);
-                    ApplyStartOfTurn(state, events);
+                    BeginActionSlot(state, events);
                     break;
             }
         }
@@ -2309,9 +2315,9 @@ namespace Game.Core.Server
                     if (state.IsGameOver) return;       //stop end game
                     // Order: every combat ability resolves (inside CombatResolver),
                     // then the choices it caused (the Trasher's trash...) are made,
-                    // and only then the block's draws (FinishCombatStep) — so a card
-                    // put back on top is drawn again right away. Park here until
-                    // the choices are done.
+                    // and only then the after-combat effects and the next stretch's
+                    // draws (FinishCombatStep) — so a card put back on top is drawn
+                    // again right away. Park here until the choices are done.
                     ApplyContinuousEffects(state, events);   // trim anything the hand can't pay
                     if (AnyHandChoiceOwed(state))
                     {
@@ -2333,103 +2339,31 @@ namespace Game.Core.Server
                     break; // awaits a SelectAugmentCommand from both players
 
                 case SlotType.Action:
-                    // A new slot begins: settle here; on a player's first slot of
-                    // the stretch that's the start of their turn (draw + keywords).
-                    ApplyStartOfTurn(state, events);
+                    // A new slot begins: settle here; the first one of a stretch
+                    // opens with the draw step.
+                    BeginActionSlot(state, events);
                     break;
             }
         }
 
         /// <summary>
-        /// Settles a new action slot. Two things can happen, in order:
-        ///   1. the DRAW STEP — on the first slot of a stretch (Rotation.IsDrawStepSlot),
-        ///      BOTH players draw CardsDrawnPerTurn plus any DrawStep augment (Study
-        ///      Habit), before anyone acts: like Magic's draw step, but shared, so
-        ///      P0 P1 P1 P0 | Combat | P1 P0 P0 P1 reads "draw, P0 P1 P1 P0, combat,
-        ///      draw, P1 P0 P0 P1". The player about to act draws first. Skipped in
-        ///      the match's opening stretch: the opening hand is that stretch's draw.
-        ///   2. the START OF A PLAYER'S TURN — on their FIRST slot of a stretch (their
-        ///      guy slot, Rotation.IsMainActionSlot): StartOfTurn augments (Dividends)
-        ///      and the board's keywords — regen (guy heals itself), heroregen (heals
-        ///      its owner), goldgen (owner gains gold), goldsteal (taken from the
-        ///      opponent) and darkpact (draw, pay life equal to the card's cost).
-        ///      Their later spell slot continues that turn, so each
-        ///      player's turn starts twice per rotation.
-        /// Energy is NOT here: it refills for both players when a combat ends
-        /// a block (StartNewEnergyBlock).
+        /// Settles a new action slot. On the first slot of a stretch
+        /// (Rotation.IsDrawStepSlot) that means the DRAW STEP: BOTH players draw
+        /// CardsDrawnPerTurn plus any DrawStep augment (Study Habit), before anyone
+        /// acts: like Magic's draw step, but shared, so P0 P1 P1 P0 | Combat |
+        /// P1 P0 P0 P1 reads "draw, P0 P1 P1 P0, combat, draw, P1 P0 P0 P1". The
+        /// player about to act draws first. Skipped in the match's opening stretch:
+        /// the opening hand is that stretch's draw.
+        ///
+        /// Nothing else happens when a turn starts: energy, gold and every repeating
+        /// card effect belong to the end of a combat (StartNewEnergyBlock).
         /// </summary>
-        private static void ApplyStartOfTurn(GameState state, List<GameEvent> events)
+        private static void BeginActionSlot(GameState state, List<GameEvent> events)
         {
             if (state.CurrentSlotType != SlotType.Action) return;
 
             if (state.IsDrawStepSlot && !IsOpeningStretch(state))
                 DrawStep(state, events);
-
-            if (!state.IsMainActionSlot) return;   // a spell slot continues the turn
-
-            var player = state.Players[state.ActivePlayerId];
-            var opponent = state.Players[1 - player.Id];
-
-            // Augments fire on the same beat a guy's StartOfTurn keywords do.
-            int augmentGold = AugmentRuntime.Sum(
-                player, AbilityTrigger.StartOfTurn, AbilityEffect.GainGold, AbilityTarget.Owner);
-            if (augmentGold > 0)
-            {
-                MutationHelper.GiveGold(player, augmentGold, events);
-            }
-
-            foreach (var lane in state.Lanes)
-            {
-                foreach (var card in lane.SublaneOf(player.Id).Cards)
-                {
-                    if (card.CurrentHealth <= 0) continue;
-
-                    int selfHeal = AbilityRuntime.Sum(
-                        card, AbilityTrigger.StartOfTurn, AbilityEffect.Heal, AbilityTarget.Self);
-                    if (selfHeal > 0)
-                    {
-                        MutationHelper.HealCard(card, selfHeal, events);
-                    }
-
-                    int heroHeal = AbilityRuntime.Sum(
-                        card, AbilityTrigger.StartOfTurn, AbilityEffect.Heal, AbilityTarget.Owner);
-                    if (heroHeal > 0)
-                    {
-                        MutationHelper.HealPlayer(player, heroHeal, events);
-                    }
-
-                    int gold = AbilityRuntime.Sum(
-                        card, AbilityTrigger.StartOfTurn, AbilityEffect.GainGold, AbilityTarget.Owner);
-                    if (gold > 0)
-                    {
-                        MutationHelper.GiveGold(player, gold, events, card.InstanceId);
-                    }
-
-                    int steal = AbilityRuntime.Sum(
-                        card, AbilityTrigger.StartOfTurn, AbilityEffect.StealGold, AbilityTarget.Owner);
-                    if (steal > 0)
-                    {
-                        MutationHelper.StealGold(player, opponent, steal, events, card.InstanceId);
-                    }
-
-                    int paidDraws = AbilityRuntime.Sum(
-                        card, AbilityTrigger.StartOfTurn, AbilityEffect.DrawCardPayLife, AbilityTarget.Owner);
-                    if (paidDraws > 0)
-                    {
-                        DrawAndPayLife(state, player, paidDraws, events);
-                        if (player.Health <= 0) return;   // the payment was lethal
-                    }
-
-                    // Reckless Duelist: a plain life drain on its owner.
-                    int bleed = AbilityRuntime.Sum(
-                        card, AbilityTrigger.StartOfTurn, AbilityEffect.LoseHealth, AbilityTarget.Owner);
-                    if (bleed > 0)
-                    {
-                        MutationHelper.LosePlayerHealth(player, bleed, events);
-                        if (player.Health <= 0) return;   // it bled out
-                    }
-                }
-            }
         }
 
         /// <summary>The shared draw step at the top of a stretch: each player draws
@@ -2456,13 +2390,15 @@ namespace Game.Core.Server
             state.SlotIndex < Array.FindIndex(Rotation.Slots, s => s.Type == SlotType.Combat);
 
         /// <summary>
-        /// Combat ends a block: both players' energy caps grow and refill, both
-        /// collect their round income, and the lanes' upkeep runs. Cards are NOT
-        /// drawn here — both draw in the draw step that opens the next stretch
-        /// (ApplyStartOfTurn → DrawStep).
+        /// Combat ends a block, in this order: both players' energy caps grow and
+        /// refill and both collect their round income, then every "after each
+        /// combat" card effect fires (ApplyAfterCombatEffects), then the lanes'
+        /// upkeep runs. Cards are NOT drawn here — both draw in the draw step that
+        /// opens the next stretch (BeginActionSlot → DrawStep).
         ///
         /// Note this runs after EACH of the rotation's two Combat slots, so the
         /// energy cap really grows +2 per rotation and income pays out twice.
+        /// An after-combat payment can kill a player: callers check IsGameOver.
         /// </summary>
         private static void StartNewEnergyBlock(GameState state, List<GameEvent> events)
         {
@@ -2477,7 +2413,74 @@ namespace Game.Core.Server
                 MutationHelper.GiveGold(player, income, events);
             }
 
+            // Before the lanes, for the reason mining pays before a hazard burns: a
+            // guy the Volcanic Vent is about to kill still earns for the fight it won.
+            ApplyAfterCombatEffects(state, events);
+            if (state.IsGameOver) return;
+
             ApplyLaneEnergyResetEffects(state, events);
+        }
+
+        /// <summary>
+        /// Everything that says "after each combat", for BOTH players, once per
+        /// combat: the gold augments (Dividends) and the board's growth (+X/+X),
+        /// regen (guy heals itself), heroregen (heals its owner), goldgen (owner
+        /// gains gold), goldsteal (taken from the opponent), darkpact (draw, pay
+        /// life equal to the card's cost) and bleed (owner loses life).
+        ///
+        /// Life payments can be lethal. That stops the dead player's remaining
+        /// effects but not the other player's, so if both would die here it's a
+        /// draw rather than a win for whoever sits second.
+        /// </summary>
+        private static void ApplyAfterCombatEffects(GameState state, List<GameEvent> events)
+        {
+            foreach (var player in state.Players)
+            {
+                int augmentGold = AugmentRuntime.Sum(
+                    player, AbilityTrigger.AfterCombat, AbilityEffect.GainGold, AbilityTarget.Owner);
+                MutationHelper.GiveGold(player, augmentGold, events);
+
+                foreach (var lane in state.Lanes)
+                    foreach (var card in lane.SublaneOf(player.Id).Cards)
+                        if (card.CurrentHealth > 0 && player.Health > 0)
+                            ApplyAfterCombatAbilities(state, player, card, events);
+            }
+        }
+
+        /// <summary>One guy's share of ApplyAfterCombatEffects. The gains come before
+        /// the payments, so a hero heal can save its owner from the bleed beside it.</summary>
+        private static void ApplyAfterCombatAbilities(
+            GameState state, Player player, CardInstance card, List<GameEvent> events)
+        {
+            int growth = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.BuffStats, AbilityTarget.Self);
+            MutationHelper.BuffStats(card, growth, events);
+
+            int selfHeal = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.Heal, AbilityTarget.Self);
+            MutationHelper.HealCard(card, selfHeal, events);
+
+            int heroHeal = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.Heal, AbilityTarget.Owner);
+            MutationHelper.HealPlayer(player, heroHeal, events);
+
+            int gold = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.GainGold, AbilityTarget.Owner);
+            MutationHelper.GiveGold(player, gold, events, card.InstanceId);
+
+            int steal = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.StealGold, AbilityTarget.Owner);
+            MutationHelper.StealGold(player, state.Players[1 - player.Id], steal, events, card.InstanceId);
+
+            int paidDraws = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.DrawCardPayLife, AbilityTarget.Owner);
+            DrawAndPayLife(state, player, paidDraws, events);
+            if (player.Health <= 0) return;   // the payment was lethal
+
+            // Reckless Duelist: a plain life drain on its owner.
+            int bleed = AbilityRuntime.Sum(
+                card, AbilityTrigger.AfterCombat, AbilityEffect.LoseHealth, AbilityTarget.Owner);
+            MutationHelper.LosePlayerHealth(player, bleed, events);
         }
 
         /// <summary>
@@ -2490,7 +2493,8 @@ namespace Game.Core.Server
         ///   - hazards: damage to every guy in the lane, both sides
         ///
         /// Hazard damage is DIRECT damage, so it provokes no thorns and pays out
-        /// no kill gold — the lane isn't a guy attacking.
+        /// no kill gold — the lane isn't a guy attacking. A guy's armour does
+        /// reduce it.
         /// </summary>
         private static void ApplyLaneEnergyResetEffects(GameState state, List<GameEvent> events)
         {

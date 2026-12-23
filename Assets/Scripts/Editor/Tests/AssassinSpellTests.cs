@@ -31,7 +31,7 @@ namespace Game.Core.Tests
             void Add(string id, AbilityTrigger trigger, AbilityEffect effect, AbilityTarget target) =>
                 db.Register(new AbilityDefinition { AbilityId = id, Trigger = trigger, Effect = effect, Target = target });
 
-            Add("bleed", AbilityTrigger.StartOfTurn, AbilityEffect.LoseHealth, AbilityTarget.Owner);
+            Add("bleed", AbilityTrigger.AfterCombat, AbilityEffect.LoseHealth, AbilityTarget.Owner);
             Add("frenzy", AbilityTrigger.OnOwnerLoseHealth, AbilityEffect.FrenzyUntilCombatEnd, AbilityTarget.Self);
             Add("bloodprice", AbilityTrigger.OnPlay, AbilityEffect.LoseHealth, AbilityTarget.Owner);
             Add("draw", AbilityTrigger.OnPlay, AbilityEffect.DrawCard, AbilityTarget.Owner);
@@ -185,12 +185,13 @@ namespace Game.Core.Tests
         // ------------------------------------------------ Night of Knives
 
         [Test]
-        public void Knives_FillsOneSlotPerLane_AndSkipsFullLanes()
+        public void Knives_FrontSlotFirst_ThenBack_ThenNothing()
         {
             var state = OnSpellTurn(Knives(), out var spell);
-            Place(state, 0, 0, 0, 1, 1);
+            Place(state, 0, 0, 0, 1, 1);   // lane 0: front taken
             Place(state, 0, 1, 0, 1, 1);
-            Place(state, 0, 1, 1, 1, 1);   // lane 1 is full
+            Place(state, 0, 1, 1, 1, 1);   // lane 1: full
+            Place(state, 0, 2, 1, 1, 1);   // lane 2: only the back taken
 
             var events = CommandResolver.Resolve(state, new PlayCardCommand(0, spell.InstanceId, -1));
 
@@ -203,6 +204,8 @@ namespace Game.Core.Tests
                 Assert.IsFalse(state.Lanes[i].P2.Cards.Any(), "never on the enemy's side");
             }
             Assert.AreEqual("blade", state.Lanes[0].P1.Slots[1].DefinitionId, "behind the guy already there");
+            Assert.AreEqual("blade", state.Lanes[2].P1.Slots[0].DefinitionId, "in front of the guy already there");
+            Assert.AreEqual("blade", state.Lanes[3].P1.Slots[0].DefinitionId, "an empty lane: the front");
         }
 
         [Test]
@@ -216,6 +219,22 @@ namespace Game.Core.Tests
 
             Assert.IsFalse(state.Lanes[0].P1.Cards.Any(), "a 3/1 dies in a -1/-1 lane");
             Assert.AreEqual(3, state.Lanes[1].P1.Slots[0].CurrentHealth);
+        }
+
+        /// <summary>The rule above always worked, and the card still did nothing: its
+        /// imported asset had lost the field. So check the assets the game loads.</summary>
+        [Test]
+        public void ImportedSpells_StillHaveTheirEffects()
+        {
+            const string why = "run Cards ▸ Pipeline ▸ Import All";
+            var knives = Resources.Load<SpellCardDefinition>("Cards/night_of_knives_01");
+            var blade = Resources.Load<GuyCardDefinition>("Cards/hired_blade_01");
+            var dagger = Resources.Load<SpellCardDefinition>("Cards/ritual_dagger_01");
+
+            Assert.AreEqual("hired_blade_01", knives.SummonEachLaneCardId, why);
+            Assert.AreEqual((3, 1), (blade.BaseAttack, blade.BaseHealth), why);
+            CollectionAssert.Contains(blade.Tags, "token", why);
+            Assert.IsTrue(dagger.SacrificeGuy, why);
         }
 
         // ------------------------------------------------ Crimson Bargain
@@ -238,17 +257,18 @@ namespace Game.Core.Tests
         // ------------------------------------------------ Reckless Duelist (bleed)
 
         [Test]
-        public void Bleed_OncePerTurn_OnTheOwnersFirstSlotOnly()
+        public void Bleed_AfterTheCombat_OnItsOwnerOnly()
         {
             ConfigureAbilities();
             var state = new GameState(7);
             CommandResolver.Resolve(state, new StartGameCommand(7));
             foreach (var lane in state.Lanes) lane.LaneTypeId = null;
-            Place(state, 1, 2, 0, 6, 2, ("bleed", 3));
+            Place(state, 1, 2, 0, 0, 2, ("bleed", 3));
 
-            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // P1's turn starts
-            Assert.AreEqual(27, state.Players[1].Health);
-            CommandResolver.Resolve(state, new EndPhaseCommand(1));   // P1's spell slot
+            foreach (int p in new[] { 0, 1, 1 }) CommandResolver.Resolve(state, new EndPhaseCommand(p));
+            Assert.AreEqual(30, state.Players[1].Health, "not on any turn before the combat");
+
+            CommandResolver.Resolve(state, new EndPhaseCommand(0));   // -> combat
             Assert.AreEqual(27, state.Players[1].Health);
             Assert.AreEqual(30, state.Players[0].Health);
         }

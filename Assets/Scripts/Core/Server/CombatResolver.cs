@@ -17,8 +17,8 @@ namespace Game.Core.Server
                 // lost health) counts from here on.
                 ContinuousStats.Sync(state, events);
 
-                // Start-of-combat abilities (growth, heals, guy/hero damage)
-                // fire before anyone swings, then their casualties are cleared.
+                // Start-of-combat abilities (heals, guy/hero damage) fire before
+                // anyone swings, then their casualties are cleared.
                 StartOfCombatPhase(state, lane, events);
                 ProcessDeaths(state, lane, events);
                 if (CheckGameEnd(state, events)) return;
@@ -40,19 +40,13 @@ namespace Game.Core.Server
 
         /// <summary>
         /// Fires StartOfCombat abilities for every living card in the lane, in
-        /// deterministic order (P1 side then P2 side, front to back) and in three
-        /// waves: permanent buffs, then heals, then damage — so a lane's healer
-        /// always patches allies before enemy mages burn them down.
+        /// deterministic order (P1 side then P2 side, front to back) and in two
+        /// waves: heals, then damage — so a lane's healer always patches allies
+        /// before enemy mages burn them down. (Growth is not one of them: it lands
+        /// after the combat, in CommandResolver.ApplyAfterCombatEffects.)
         /// </summary>
         private static void StartOfCombatPhase(GameState state, Lane lane, List<GameEvent> events)
         {
-            foreach (var card in LivingLaneCards(lane))
-            {
-                int growth = AbilityRuntime.Sum(
-                    card, AbilityTrigger.StartOfCombat, AbilityEffect.BuffStats, AbilityTarget.Self);
-                MutationHelper.BuffStats(card, growth, events);
-            }
-
             foreach (var card in LivingLaneCards(lane))
             {
                 int heal = AbilityRuntime.Sum(
@@ -135,7 +129,8 @@ namespace Game.Core.Server
         ///   3. thorns bounce back, all at once, after every swing has landed;
         ///   4. attack gained from the round (enrage, bloodlust) is added.
         /// A guy killed in round 0 still gets its round-0 swing; extra swings need it
-        /// alive. Lifesteal pays out once at the end; the caller then clears the dead.
+        /// alive. Lifesteal heals the heroes once, at the end; the caller then clears
+        /// the dead.
         /// </summary>
         private static void ResolveLaneFight(GameState state, Lane lane, List<GameEvent> events)
         {
@@ -194,9 +189,8 @@ namespace Game.Core.Server
         /// at the enemy player; pierce swings hit every living enemy guy in the lane;
         /// otherwise the front-most guy takes it, with overkill overflow spilling into
         /// the guys behind it and then the player. Rob steals gold scaled by any damage this attack deals to the
-        /// player. Lifesteal heals the attacker for X per point of combat damage it
-        /// dealt (guys + player), applied once in Finish so a surviving attacker is
-        /// topped up but a corpse is not resurrected.
+        /// player. Lifesteal heals the attacker's OWNER for X per point of combat
+        /// damage it dealt (guys + player), applied once in Finish.
         /// </summary>
         private sealed class Attack
         {
@@ -249,7 +243,7 @@ namespace Game.Core.Server
                 _overkill = attacker.FrenzyBonus > 0 || AbilityRuntime.Sum(
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.Overkill, AbilityTarget.EnemyPlayer) > 0;
                 _lifestealPerX = AbilityRuntime.Sum(
-                    attacker, AbilityTrigger.OnAttack, AbilityEffect.LifeSteal, AbilityTarget.Self);
+                    attacker, AbilityTrigger.OnAttack, AbilityEffect.LifeSteal, AbilityTarget.Owner);
                 _bloodlustPerHit = AbilityRuntime.Sum(
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.BuffAttack, AbilityTarget.Self);
             }
@@ -345,11 +339,15 @@ namespace Game.Core.Server
                     CommandResolver.ApplyOwnerHeroHitEffects(_state, _attacker, _events);
             }
 
-            /// <summary>Lifesteal, once, after every round — and never onto a corpse.</summary>
+            /// <summary>
+            /// Lifesteal, once, after every round: it heals the attacker's hero, never
+            /// the guy itself. It pays even if the guy died swinging — it did deal the
+            /// damage — but a hero this lane already brought to 0 stays dead.
+            /// </summary>
             public void Finish()
             {
-                if (_lifestealPerX > 0 && _lifestealDamage > 0 && _attacker.CurrentHealth > 0)
-                    MutationHelper.HealCard(_attacker, _lifestealDamage * _lifestealPerX, _events);
+                if (_lifestealPerX > 0 && _lifestealDamage > 0 && _owner.Health > 0)
+                    MutationHelper.HealPlayer(_owner, _lifestealDamage * _lifestealPerX, _events);
             }
 
             // The swing itself, for the client's lunge (Wave = round: a round's swings

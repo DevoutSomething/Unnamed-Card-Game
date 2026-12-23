@@ -4,7 +4,7 @@
   "displayName": "Crimson Bargain",
   "energyCost": 3,
   "goldCost": 10,
-  "description": "Blood Price 3: lose 3 health to cast this. Draw 3 cards.",
+  "description": "As an additional cost, lose 3 health. Draw 3 cards.",
   "rarity": "Epic",
   "heroes": [],
   "archetypes": [

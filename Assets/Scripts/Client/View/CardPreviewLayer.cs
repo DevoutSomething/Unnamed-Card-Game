@@ -13,11 +13,12 @@ namespace Game.Client.View
 {
     /// <summary>
     /// Reading a card. HOVER any card and an enlarged copy floats over it with its
-    /// stats, text and ability names beside it — so a card whose art leaves the
-    /// text off can still be read. CLICK it and the same picture stays put: each
-    /// ability becomes a button, and what the ability does is written out only once
-    /// it's pressed. The board underneath stays visible and usable. Clicking the
-    /// card again, or anywhere else, closes it.
+    /// stats, text and keywords beside it — so a card whose art leaves the text off
+    /// can still be read. CLICK it and the same picture stays put: each keyword
+    /// becomes a button, and what the keyword does is written out only once it's
+    /// pressed. (An ability that isn't a keyword is already a sentence in the text.)
+    /// The board underneath stays visible and usable. Clicking the card again, or
+    /// anywhere else, closes it.
     ///
     /// Build() it near-last under a screen's canvas so it draws above that
     /// screen's content, then Attach() it to each card cell. Shared by the board,
@@ -374,7 +375,8 @@ namespace Game.Client.View
         }
 
         /// <summary>Name (and the card's real one, if a skin renames it), type
-        /// line, live stats and rules text.</summary>
+        /// line, live stats and rules text: the sentence of every ability that isn't
+        /// a keyword, then the card's own description.</summary>
         static string DescribeHeader(CardInstance card, CardDefinition def, CardSkin skin)
         {
             var sb = new StringBuilder();
@@ -396,8 +398,13 @@ namespace Game.Client.View
                 sb.Append("    <b>Attack</b> ").Append(card.CurrentAttack)
                   .Append("    <b>Health</b> ").Append(card.CurrentHealth).Append('/').Append(card.MaxHealth);
 
-            string rules = skin.RulesFor(def);
-            if (!string.IsNullOrWhiteSpace(rules)) sb.Append("\n\n").Append(rules);
+            var rules = card.Abilities.Where(a => a != null && !IsRow(a.Id))
+                                      .Select(a => CardText.AbilityLine(a.Id, a.X)).ToList();
+            if (def is SpellCardDefinition spell && spell.GrantsAbility && !IsRow(spell.GrantAbilityId))
+                rules.Add("Grants: " + CardText.AbilityLine(spell.GrantAbilityId, spell.GrantAbilityX));
+            string description = skin.RulesFor(def);
+            if (!string.IsNullOrWhiteSpace(description)) rules.Add(description);
+            if (rules.Count > 0) sb.Append("\n\n").Append(string.Join("\n", rules));
             return sb.ToString();
         }
 
@@ -435,17 +442,27 @@ namespace Game.Client.View
         /// <summary>Is there anything on this card to look up?</summary>
         public bool HasAbilities(CardInstance card, CardDefinition def) => EffectRows(card, def).Count > 0;
 
+        /// <summary>Whether an ability is a clickable row of its own rather than a
+        /// sentence in the text: the keywords, and an id nobody can put into words.</summary>
+        static bool IsRow(string abilityId) =>
+            CardText.IsKeyword(abilityId) || !AbilityRuntime.Database.TryGet(abilityId, out _);
+
         /// <summary>Everything the card does that deserves an explanation: each
-        /// ability keyword, a conjure, and an ability a spell grants.</summary>
+        /// keyword (its own or one a spell grants), a conjure, and every card it
+        /// creates.</summary>
         List<EffectRow> EffectRows(CardInstance card, CardDefinition def)
         {
             var rows = new List<EffectRow>();
 
             foreach (var ability in card.Abilities)
-                if (ability != null) rows.Add(AbilityRow(ability.Id, ability.X, granted: false));
+            {
+                if (ability == null) continue;
+                if (IsRow(ability.Id)) rows.Add(KeywordRow(ability.Id, ability.X, granted: false));
+                else if (CreatedCardRow(ability.Id, ability.X) is EffectRow created) rows.Add(created);
+            }
 
-            if (def is SpellCardDefinition spell && spell.GrantsAbility)
-                rows.Add(AbilityRow(spell.GrantAbilityId, spell.GrantAbilityX, granted: true));
+            if (def is SpellCardDefinition spell && spell.GrantsAbility && IsRow(spell.GrantAbilityId))
+                rows.Add(KeywordRow(spell.GrantAbilityId, spell.GrantAbilityX, granted: true));
 
             if (def is SpellCardDefinition summonSpell && !string.IsNullOrWhiteSpace(summonSpell.SummonEachLaneCardId))
                 rows.Add(SummonEachLaneRow(summonSpell));
@@ -459,12 +476,10 @@ namespace Game.Client.View
             return rows;
         }
 
-        EffectRow AbilityRow(string abilityId, int x, bool granted)
+        static EffectRow KeywordRow(string abilityId, int x, bool granted)
         {
             if (!AbilityRuntime.Database.TryGet(abilityId, out var ability))
                 return new EffectRow { Label = CardText.Keyword(abilityId, x), Detail = "Unknown ability." };
-
-            var row = new EffectRow { Label = (granted ? "Grants " : "") + CardText.Keyword(abilityId, x) };
 
             var sb = new StringBuilder();
             sb.Append("<size=24><b><color=#").Append(KeywordHex).Append('>').Append(ability.DisplayName)
@@ -473,26 +488,45 @@ namespace Game.Client.View
             sb.Append(ability.Describe(x)).Append("\n\n");
             sb.Append("<color=#").Append(DimHex).Append(">When: </color>").Append(TriggerText(ability.Trigger));
 
-            if (ability.Effect == AbilityEffect.AddCardToDeck)
+            return new EffectRow
             {
-                var created = _db?.Get(ability.CardId);
-                row.CreatesCard = created;
-                string where = ability.Target == AbilityTarget.EnemyPlayer ? "the enemy's deck" : "your deck";
-                sb.Append("\n<color=#").Append(DimHex).Append(">Creates: </color>")
-                  .Append(x).Append("× ").Append(created != null ? Summarize(created) : ability.CardId)
-                  .Append(", shuffled into ").Append(where).Append('.');
-            }
-            else if (ability.Effect == AbilityEffect.PlaceCardOnEnemyBoard)
-            {
-                var created = _db?.Get(ability.CardId);
-                row.CreatesCard = created;
-                sb.Append("\n<color=#").Append(DimHex).Append(">Creates: </color>")
-                  .Append(x).Append("× ").Append(created != null ? Summarize(created) : ability.CardId)
-                  .Append(", put into an empty slot of your choice on the enemy's side. It fights for them.");
-            }
+                Label = (granted ? "Grants " : "") + CardText.Keyword(abilityId, x),
+                Detail = sb.ToString(),
+            };
+        }
 
-            row.Detail = sb.ToString();
-            return row;
+        /// <summary>The card an ability creates (Clutterer, Rubble Master), named
+        /// after that card and showing its picture. What the ability does is already
+        /// a sentence in the text. Null for an ability that creates nothing.</summary>
+        EffectRow CreatedCardRow(string abilityId, int x)
+        {
+            if (!AbilityRuntime.Database.TryGet(abilityId, out var ability)) return null;
+
+            string where;
+            if (ability.Effect == AbilityEffect.AddCardToDeck)
+                where = ability.Target == AbilityTarget.EnemyPlayer
+                    ? "shuffled into the enemy's deck." : "shuffled into your deck.";
+            else if (ability.Effect == AbilityEffect.PlaceCardOnEnemyBoard)
+                where = "put into an empty slot of your choice on the enemy's side. It fights for them.";
+            else return null;
+
+            var created = _db?.Get(ability.CardId);
+            string name = created != null ? created.DisplayName : ability.CardId;
+
+            var sb = new StringBuilder();
+            sb.Append("<size=24><b><color=#").Append(KeywordHex).Append('>').Append(name)
+              .Append("</color></b></size>\n");
+            sb.Append(ability.Describe(x)).Append("\n\n");
+            sb.Append("<color=#").Append(DimHex).Append(">Creates: </color>")
+              .Append(x).Append("× ").Append(created != null ? Summarize(created) : name)
+              .Append(", ").Append(where);
+
+            return new EffectRow
+            {
+                Label = CardText.Highlight(name),
+                Detail = sb.ToString(),
+                CreatesCard = created,
+            };
         }
 
         /// <summary>A spell that puts a guy into each of your lanes: same
@@ -505,7 +539,8 @@ namespace Game.Client.View
             var sb = new StringBuilder();
             sb.Append("<size=24><b><color=#").Append(KeywordHex).Append('>').Append(name)
               .Append("</color></b></size>\n");
-            sb.Append("Puts one ").Append(name).Append(" into each of your lanes. A lane with no empty slot gets nothing.\n\n");
+            sb.Append("Puts one ").Append(name).Append(" into each of your lanes: the front slot if it's empty, ")
+              .Append("otherwise the back one. A full lane gets nothing.\n\n");
             sb.Append("<color=#").Append(DimHex).Append(">Creates: </color>")
               .Append(created != null ? Summarize(created) : spell.SummonEachLaneCardId)
               .Append(", one per lane.");
@@ -582,13 +617,13 @@ namespace Game.Client.View
         {
             AbilityTrigger.Passive => "always active",
             AbilityTrigger.OnPlay => "when this is played",
-            AbilityTrigger.OnDamaged => "when this takes damage",   // combat-only keywords (Defend, Thorns, Dodge) say so themselves
+            AbilityTrigger.OnDamaged => "when this takes damage",   // combat-only keywords (Thorns, Dodge) say so themselves
             AbilityTrigger.OnAttack => "when this deals combat damage",
             AbilityTrigger.OnKill => "when this kills a guy",
             AbilityTrigger.OnDeath => "when this dies",
             AbilityTrigger.OnHealed => "when this is healed",
             AbilityTrigger.StartOfCombat => "at the start of each combat",
-            AbilityTrigger.StartOfTurn => "at the start of your turn",
+            AbilityTrigger.AfterCombat => "after each combat",
             AbilityTrigger.DrawStep => "when you draw in the draw step",
             AbilityTrigger.EndOfTurn => "at the end of your turn",
             AbilityTrigger.OnDamageHero => "whenever this deals damage to the enemy hero",

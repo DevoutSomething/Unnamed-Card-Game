@@ -16,6 +16,16 @@ namespace Game.Core.Server
         public const int DodgePercentPerX = 10;
 
         /// <summary>
+        /// What's left of some damage once the guy's armour (the defend keyword,
+        /// which stacks by X) has eaten its share; never below 0. Every point of
+        /// damage a guy can take goes through here, whether an attack, a spell, a
+        /// lane hazard or thorns deals it, so armour can't miss a source.
+        /// </summary>
+        private static int AfterArmour(CardInstance card, int damage) =>
+            Math.Max(0, damage - AbilityRuntime.Sum(
+                card, AbilityTrigger.OnDamaged, AbilityEffect.ReduceDamage, AbilityTarget.Self));
+
+        /// <summary>
         /// An attacker hits a card. Applies defend/armor reduction and thorns
         /// retaliation. Returns the overkill overflow — damage beyond what the
         /// target's remaining health absorbed (0 unless the hit was lethal);
@@ -36,12 +46,7 @@ namespace Game.Core.Server
             List<(CardInstance target, int amount, int sourceId)> deferredThorns = null,
             int? amount = null)
         {
-            int incomingDamage = amount ?? attackingCard.CurrentAttack;
-
-            // Armor: the defend keyword, stacks by X.
-            incomingDamage -= AbilityRuntime.Sum(
-                damagedCard, AbilityTrigger.OnDamaged, AbilityEffect.ReduceDamage, AbilityTarget.Self);
-            incomingDamage = Math.Max(0, incomingDamage);
+            int incomingDamage = AfterArmour(damagedCard, amount ?? attackingCard.CurrentAttack);
 
             if (incomingDamage == 0)
             {
@@ -136,9 +141,10 @@ namespace Game.Core.Server
         }
 
         /// <summary>
-        /// Non-combat damage from a card source (thorns, spells, burns). Does not
-        /// count as combat damage, so it never awards kill gold or triggers
-        /// OnDamaged combat abilities — except enrage, which counts any damage.
+        /// Non-combat damage (thorns, spells, lane hazards). Armour takes its share
+        /// here exactly as it does in a fight, and a hit it eats whole never
+        /// happened: no event, no enrage. It does not count as combat damage, so it
+        /// never awards kill gold, can't be dodged and sets off no thorns.
         /// </summary>
         public static void DealDirectDamage(
             CardInstance target,
@@ -146,12 +152,13 @@ namespace Game.Core.Server
             int sourceInstanceId,
             List<GameEvent> events)
         {
-            if (amount <= 0) return;
-
             // A corpse's death attribution is frozen: a card killed in the
             // simultaneous swing still counterattacks, and the thorns it takes
             // back must not overwrite who combat-killed it (kill gold + bounty).
             if (target.CurrentHealth <= 0) return;
+
+            amount = AfterArmour(target, amount);
+            if (amount <= 0) return;
 
             target.CurrentHealth = Math.Max(0, target.CurrentHealth - amount);
             target.LastDamageWasCombatDamage = false;

@@ -485,6 +485,40 @@ namespace Game.Core.Tests
         }
 
         [Test]
+        public void Card_OnlyBasicAbilitiesAreKeywords_TheRestAreSentences()
+        {
+            var def = Guy();
+            def.Abilities.Add(new AbilityRef { Id = "overkill", X = 1 });
+            def.Abilities.Add(new AbilityRef { Id = "spoils", X = 1 });
+
+            Assert.AreEqual("Overkill\nWhenever this deals damage to the enemy hero, draw 1 card.",
+                            Plain(Bind(def, null, Art("base")).DescriptionText));
+        }
+
+        /// <summary>Every shipped ability prints as one or the other, never as nothing
+        /// or with a hole where its number goes.</summary>
+        [Test]
+        public void AbilityLine_CoversEveryShippedAbility()
+        {
+            var ids = System.Text.RegularExpressions.Regex.Matches(
+                    System.IO.File.ReadAllText("Assets/GameData/abilities.json"), "\"abilityId\": \"(\\w+)\"")
+                .Cast<System.Text.RegularExpressions.Match>().Select(m => m.Groups[1].Value).ToList();
+            Assert.IsNotEmpty(ids);
+
+            foreach (string id in ids)
+            {
+                string line = CardText.AbilityLine(id, 2);
+                string expected = CardText.IsKeyword(id)
+                    ? CardText.Keyword(id, 2)
+                    : AbilityRuntime.Database.Get(id).Describe(2);
+                Assert.AreEqual(expected, line, id);
+                StringAssert.DoesNotContain("{", line, id);
+                Assert.IsNotEmpty(line, id);
+            }
+            Assert.AreEqual(9, ids.Count(CardText.IsKeyword), "every keyword is a real ability");
+        }
+
+        [Test]
         public void Card_FlavorTextAloneStillPrints()
         {
             var art = Art("base");
@@ -509,7 +543,7 @@ namespace Game.Core.Tests
         [TestCase("dodge", 5, "Dodge 50%", Description = "it counts in tens of percent")]
         public void AbilityKeyword_IsItsNameAndNumber_NeverItsRules(string id, int x, string expected)
         {
-            Assert.AreEqual(CardText.Highlight(expected), CardText.Keyword(id, x));
+            Assert.AreEqual(CardText.Highlight(expected), CardText.AbilityLine(id, x));
         }
 
         [Test]

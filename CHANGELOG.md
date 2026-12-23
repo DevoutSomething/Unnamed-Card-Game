@@ -123,3 +123,17 @@ Oldest first. For how things work today, see `CLAUDE.md`.
 - **Energy** is a large orb beside your hand.
 - `heroes.json` has `summary`, `tags` and `skins`; hero pictures go in `Assets/Resources/UI/heroes/`.
 - Needs **Import All**, and both players need this build: `NetProtocol.Version` is now 20.
+
+## Unreleased — after-combat effects, real armour, fewer keywords
+
+- Gold, growth, healing, Dark Pact, bleed and Dividends all happen right after each combat, for
+  both players at once. Growth used to come before the fight, the rest at the start of a turn.
+- **Defend** reduces all damage to that guy: spells, Volcanic Vent, thorns and Guy Damage too.
+- **Lifesteal** heals your hero, not the guy.
+- Removing a card in the shop costs 25, then 30, 35... It was 5, 10, 15. It resets each visit.
+- Only basic abilities are keywords on a card: Defend, Thorns, Dodge, Overkill, Pierce, Precision,
+  Double Tap, Lifesteal and Instakill. Every other ability is written out as a sentence.
+- **Night of Knives** is now called **Blades from the Dark** (its id is still `night_of_knives_01`).
+- Fixed Blades from the Dark doing nothing, and **Ritual Dagger** not asking for a sacrifice. Their
+  imported assets had lost the setting in a merge; Import All puts it back.
+- Needs **Import All**. `NetProtocol.Version` 21: both players need this build.
