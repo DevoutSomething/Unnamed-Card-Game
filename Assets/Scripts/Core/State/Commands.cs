@@ -28,7 +28,11 @@ public record PlayCardCommand(
     int TargetPlayerId = -1
 ) : Command(PlayerId);
 
-public record EndPhaseCommand(int PlayerId) : Command(PlayerId);
+/// <summary>Ends the player's current action slot. SlotIndex / RotationIndex say
+/// WHICH one was on screen when they clicked: a player can have two slots in a
+/// row, so online a double click would otherwise end both and skip their spells.
+/// -1 = "whatever slot it is now" (tests, headless tools).</summary>
+public record EndPhaseCommand(int PlayerId, int SlotIndex = -1, int RotationIndex = -1) : Command(PlayerId);
 
 public record RemoveCardFromDeckCommand(int PlayerId, int DeckCardInstanceId) : Command(PlayerId);
 public record EndShopCommand(int PlayerId) : Command(PlayerId);

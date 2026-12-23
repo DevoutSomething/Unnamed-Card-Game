@@ -19,7 +19,6 @@ ever mentioned in a chat message.
 | 12 | **Transmute reveal** | rolls correctly, emits nothing | `PackTransmutedEvent` + the morph animation | 8 |
 | 13 | **Animations** | `idle_anim`, `hover_anim`, `open_anim`, `transmute_anim` | Named-effect registry; only the existing rip plays. (The shop tile's hover lift / shadow / glow IS built — that is not these.) | 8 |
 | 14 | **Pack art fallback** | `art=` | A missing `pack_<art>.png` should fall back to a generated default, not a flat teal tile | 8 |
-| 15 | **Fingerprint hashes packs** | — | `NetProtocol.Fingerprint` must cover the pack catalog AND the shop lineup, or two builds with different packs look compatible | 10 |
 | 17 | **Pack Studio edits the shop** | `set_shop(...)` round-trips through `writer.py` | The GUI preserves the lineup across a save but can't edit it; the lineup is hand-edited in `catalog.py` | GUI |
 
 ## Done, don't re-litigate
@@ -52,4 +51,5 @@ ever mentioned in a chat message.
   on the pack in the slot. Locked slots are skipped by all of them.
 - Unreachable rarity weights renormalize and are reported **once per pack**, not per slot.
 - Affordability is checked **before** rolling, so a rejected buy doesn't consume RNG.
-- `NetProtocol.Version` is **15**.
+- **The fingerprint hashes packs** and the shop lineup (`NetProtocol.Fingerprint`), so two
+  builds with different packs can't join each other.

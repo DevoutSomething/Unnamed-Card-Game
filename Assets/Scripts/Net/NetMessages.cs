@@ -19,7 +19,13 @@ namespace Game.Net
     /// <summary>"Still here." Sent every few seconds by a background timer once
     /// the handshake is done, so a peer that vanished without hanging up (crash,
     /// sleep, Wi-Fi gone) is noticed by the silence. Never surfaced to the game.</summary>
-    public class HeartbeatMessage : NetMessage { }
+    public class HeartbeatMessage : NetMessage
+    {
+        /// <summary>The sender's own clock; the receiver sends it straight back as
+        /// Pong, which is how NetChannel.PingMs is measured. 0 = not set.</summary>
+        public long Ping;
+        public long Pong;
+    }
 
     /// <summary>A deliberate goodbye ("left the match", "closed the room"), sent
     /// just before hanging up — so the other side shows why, and a guest doesn't
@@ -54,6 +60,10 @@ namespace Game.Net
     /// <summary>A local player action, forwarded to the host for resolution.</summary>
     public class SubmitCommandMessage : NetMessage
     {
+        /// <summary>1, 2, 3... per connection. The host ignores one it has already
+        /// handled and reports the last it did (StateUpdateMessage.AckSeq), so the
+        /// guest knows when its click has been answered.</summary>
+        public int Seq;
         public Command Command;
     }
 
@@ -130,5 +140,9 @@ namespace Game.Net
         /// them onto its own clock (ClockSync), so a PC whose clock is off by a
         /// minute still counts down — and opens the shop — on time.</summary>
         public long HostUtcTicks;
+
+        /// <summary>The last of the guest's commands (SubmitCommandMessage.Seq) that
+        /// is already reflected in this state — accepted or rejected.</summary>
+        public int AckSeq;
     }
 }

@@ -364,16 +364,14 @@ namespace Game.Client.View
         public bool TryKeep()
         {
             if (_current == null || !_canKeep) return false;
-            _controller.KeepDraftCard(_current);
-            return true;
+            return _controller.KeepDraftCard(_current);
         }
 
         /// <summary>Cut the centered card — button, swipe left, ← / A.</summary>
         public bool TryCut()
         {
             if (_current == null || !_canCut) return false;
-            _controller.CutDraftCard(_current);
-            return true;
+            return _controller.CutDraftCard(_current);
         }
 
         // ------------------------------------------------------------------

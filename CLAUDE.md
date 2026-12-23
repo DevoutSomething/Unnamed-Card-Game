@@ -27,7 +27,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
 
 ## Networking
 
-**Model: host-authoritative, full-state replication, 2 players, plain TCP.**
+**Model: host-authoritative, full-state replication, 2 players, over the LAN (TCP) or Unity Relay.**
 - `GameController` picks the `IGameServer`: `LocalGameServer` (hot-seat),
   `NetworkHostServer` (host = **player 0**, runs the real `CommandResolver`), or
   `NetworkClientServer` (guest = **player 1**, never resolves anything).
@@ -37,27 +37,43 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   guest replaces its state wholesale and raises the same events. No prediction, no
   deltas — the guest sees its own action after one round trip. Desync is impossible by
   construction (verified: guest state byte-identical after every step of a 6-rotation match).
-- Guest flow: clicks become `SubmitCommandMessage`. The host **drops any guest command
-  whose `PlayerId != 1`** — so a guest can't act for the host, and guest-sent
-  system commands (`ForceEnd*`, `PlayerId -1`) are ignored; only the host's polls count.
-- Wire: `NetChannel` = length-prefixed (4-byte LE) UTF-8 JSON frames, max 16 MB, a read
-  thread → queue → `Pump()` on the main thread (call every frame; `GameController.Update`
-  does). `NetJson` uses Newtonsoft with `TypeNameHandling.Auto` and a **short-name binder**
+- Guest flow: clicks become `SubmitCommandMessage { Seq, Command }`. The host accepts only
+  what `NetworkHostServer.IsAllowedFromGuest` allows: `PlayerId == 1`, and never
+  `StartGame` / `Dev` / `ForceEnd*` whatever id they claim (a forged StartGame used to restart
+  the match in test mode). A guest command that makes the resolver THROW costs the guest
+  its seat; the host keeps running. **A new system-only command must be added to that list.**
+- **One move at a time (guest)**: `StateUpdateMessage.AckSeq` answers `Seq`; until then
+  `NetworkClientServer.AwaitingHost` is true and `GameController.Act` (every player action
+  goes through it) refuses another. End Phase shows "SENDING...", the played card fades.
+  `SelectPackCardsCommand` is exempt (sent on every click). `EndPhaseCommand` also names
+  the slot + rotation it was clicked in, so it can never end the NEXT slot.
+- **Transport** (`Net/INetLink.cs`): a link carries whole messages, in order, and `Send`
+  never blocks (the host's main thread runs both players' match). `TcpLink` = LAN or a
+  typed address (length-prefixed frames, a reader and a writer thread). `RelayLink` =
+  internet (below). `NetworkHostServer` takes several `INetListener`s at once, so one room
+  is on the LAN and the relay together; `NetworkClientServer` is given an already
+  dialling `Task<INetLink>`. Adding Steam or a dedicated server = another link + listener.
+- **`NetChannel`** (on any link) = UTF-8 JSON messages, gzipped above 1 KB (told apart by the
+  first byte), inbox → `Pump()` on the main thread every frame. Limits: 16 MB, but only
+  64 KB from a guest, measured after unpacking.
+- `NetJson` uses Newtonsoft with `TypeNameHandling.Auto` and a **short-name binder**
   covering every concrete `Command`/`GameEvent`/`NetMessage` type — new records are
   wire-ready with no registration. `GameState` deserializes via its `[JsonConstructor]`;
   any public settable property / public field on `GameState`/`Player`/`CardInstance`
   rides along automatically (computed get-only properties are written but ignored;
   use methods like `IsNewTurnPending()` for time-dependent checks).
-  `Player.CardBack` is `[JsonIgnore]` (asset references can't cross the wire).
+  `Player.CardBack` is `[JsonIgnore]` (asset references can't cross the wire). The random
+  **seed is stripped** here (`SeedlessResolver`): the guest sees 0.
 - Handshake: guest sends `JoinRequestMessage { PlayerName, HeroId, Fingerprint, RejoinToken }`
   → host replies `WelcomeMessage { YourPlayerId = 1, SessionToken, Rejoined }` or
   `JoinRejectedMessage { Reason }` (game full, match in progress, **build mismatch**),
   sent with `NetChannel.SendAndClose` so the reason arrives (no connection reset). A new
-  connection can do NOTHING until it has joined (pending list) and is dropped if silent
-  for `NetChannel.SilenceTimeoutMs` (10 s) — a stray connection can't lock the room.
+  connection can do NOTHING until it has joined (pending list, at most 4) and is dropped if
+  silent for `NetChannel.SilenceTimeoutMs` (10 s) — a stray connection can't lock the room.
 - **Liveness**: after the handshake both sides send `HeartbeatMessage` from a background
-  timer (every timeout/5); every read has the silence timeout, so a vanished peer (crash,
-  sleep, Wi-Fi) is noticed in ≤10 s. Heartbeats never reach the game. `Application.runInBackground
+  timer (every timeout/5); a link silent for the timeout is dead, so a vanished peer (crash,
+  sleep, Wi-Fi) is noticed in ≤10 s. They also measure `PingMs` (shown beside MENU) and never
+  reach the game. `Application.runInBackground
   = true` (GameController.Start): the host's Update resolves BOTH players' moves.
 - **Room** (`Net/RoomState.cs`, owned by the host, broadcast as `RoomStateMessage` on every
   change): two seats (name, hero, guest `Ready`, `InRoom`, `Connected`), `MatchRunning`,
@@ -68,23 +84,28 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   A match starts on the guest at the first `StateUpdateMessage` after the room says
   `MatchRunning` (stray states outside a match are ignored).
 - **Rejoin**: a guest dropping mid-match keeps the seat (`Connected = false`); only the
-  holder of its `SessionToken` may retake it, and gets the current state immediately.
+  holder of its `SessionToken` may retake it, and gets the current state immediately — even
+  while the host still thinks the old connection is alive (the guest usually notices first).
   The guest's GameController retries every 2 s (~2 min) behind a blocking "reconnecting"
   banner; the host sees "waiting for them to rejoin" + End Match. A deliberate leave sends
   `ByeMessage { Reason }` (the text the OTHER player sees) — never mistaken for a drop.
   `OnDestroy`/Menu ▸ Leave/Main Menu all say goodbye.
-- **Getting in** (no servers): `LanDiscovery` — the host's `LanBeacon` broadcasts a JSON beacon
-  (UDP 47777, every 1 s, all adapters' subnet broadcasts + loopback); `LanBrowser` lists
+- **Getting in**: on the same network, `LanDiscovery` — the host's `LanBeacon` broadcasts a JSON
+  beacon (UDP 47777, every 1 s, all adapters' subnet broadcasts + loopback); `LanBrowser` lists
   them (expire 3.5 s; status open/full/playing/rejoin; flags a different fingerprint).
-  `InviteCode` — IPv4+port+CRC-8 as Crockford base-32 `XXXX-XXXX-XXXX` (every 1-symbol
-  typo caught; O/I/L forgiven). `PortMapper` — UPnP (SSDP → device XML → SOAP AddPortMapping,
-  lease 2 h renewed, removed on close; 718/725 handled; CGNAT detected); the code is built
-  from the router's public address. "Find my public address" (api.ipify.org) only on click.
+  Over the internet, **Unity Relay** (`Net/RelayRoom.cs`): anonymous sign-in → allocation →
+  a short join code; both players dial out, so no open ports and no shared addresses, and the
+  line is encrypted (DTLS). `RelayDriver` owns the Unity Transport driver and moves bytes
+  (1100-byte chunks over the reliable pipeline); `RelayTicker` steps it each frame and
+  outlives the room long enough to deliver the goodbye. Needs the project linked to Unity
+  Cloud with Relay + Authentication on. If it fails the room is LAN-only, says why, and
+  offers Try Again. The code dies if the host is out of contact with the relay too long:
+  that match can't be rejoined over the internet. A host crash ends the match.
 - **Build fingerprint** (`NetProtocol`): a hash of `NetProtocol.Version` + every card's
   id/type/cost/gold/stats/rarity/archetypes/tags/abilities + every ability's rules +
-  hero archetypes + augment rarity/abilities. Needed because the guest renders
+  hero archetypes + augment rarity/abilities + the pack catalog and shop lineup. Needed because the guest renders
   cards/tooltips from **its own local assets** while the host plays by its own. **Bump
-  `NetProtocol.Version`** (now **16**) when adding a command/event/message/state field an
+  `NetProtocol.Version`** (now **18**) when adding a command/event/message/state field an
   older build couldn't follow; content changes are hashed automatically (so both players
   must have run Import All on the same data).
 - Timers (shop/augment/draft deadlines, interlude pause, post-combat turn pause, hand-choice
@@ -99,13 +120,13 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   (`IsHotSeat`) follows the active player and adds P1/P2 toggles in shop/augment.
 - Online is **never** `TestMode`: no dev tools, no Test Pack (resolver-enforced).
 - Not hidden-info safe: the guest receives both hands/decks (the UI only shows card
-  backs). Fine for friends; a redacted per-player view would be the fix (user chose to
-  leave it for a later pass).
+  backs). Fine for friends; the fix goes in `NetworkHostServer.BuildViewFor`, the only way
+  match state leaves the host (user chose to leave it for a later pass).
 - UI: main menu (`LobbyView`: name field, Play Online, Local Match, "Select Hero · X") ▸
-  **Play Online** (two cards: HOST A GAME | JOIN A GAME = LAN list with avatars + invite
+  **Play Online** (two cards: HOST A GAME | JOIN A GAME = LAN list with avatars + room
   code / IP box; "Playing as" name chip top-right; Back top-left) → **RoomView** (canvas
   30: seat cards = avatar, name + **Rename** on your own seat, HOST/GUEST · YOU, hero ‹ ›,
-  status dot + READY chip; invite panel with code/Copy/router status; chat; Start/Ready +
+  status dot + READY chip; invite panel with code/Copy/internet status; chat; Start/Ready +
   Close/Leave) → match. Hero select = 3×2 tile grid with a Player 1/2 switch.
 - **Your name** lives in `GameController.PlayerName` (PlayerPrefs `ucg.playerName`; first
   run = "Player NN"). Every name field (menu, Play Online chip, room Rename) calls
@@ -114,7 +135,7 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
 - **No-overlap layout rule** for these screens: cards are `UiKit.Card` flow layouts — every
   label is a `FlowLabel` as tall as its wrapped text (never a fixed height for wrapping
   text); single-line names in fixed slots go through `UiKit.SetFitted` (shortened with
-  "…"); long lines elsewhere use best-fit (router status, connection banner); chat runs
+  "…"); long lines elsewhere use best-fit (internet status, connection banner); chat runs
   `UiKit.BreakLongWords`. Mocked with wrapping simulated (`lobby_mock.py` pattern): 0 overlaps
   with 20-char names and long errors. `MatchOverlayView` (canvas 45, over
   board/shop/draft) = connection banner + Leave confirm; the board's **MENU** button
@@ -122,21 +143,17 @@ or spells. Heroes have two archetypes that decide which cards they can draft/sho
   is 60 (always above a match left behind). `UiKit` = the shared look (palette, rounded
   buttons, inputs). Online flow lives in `GameController.Online.cs` (partial);
   `UseServer()` swaps servers so rematches/rejoins never double-subscribe events.
-- Over the internet: works when UPnP opens the port (automatic), or with a manual TCP 7777
-  forward / a VPN like Tailscale (then "Find my public address" gives a code). CGNAT
-  connections can't host directly — the room says so.
+- A typed address still works for a manual TCP 7777 forward or a VPN like Tailscale.
 
 **Adding an online-safe feature checklist:** put the rule in `CommandResolver` behind a
 `Command` (never in a view); keep any new state in public fields/settable properties;
 use the acting player's id (`ShopViewerId`/`ActingPlayerId`), never "player 0"; any
 client-side-only gating (like the turn pause) must be safe if skipped; time-based client
 polls go through the `authority` check in Update; bump `NetProtocol.Version` if old builds
-can't follow; verify with a headless host+guest over localhost (both servers are in
-Assembly-CSharp and run outside Unity — pump both in a loop and compare
-`NetJson.Serialize(host.State)` with the guest's, ignoring `*Utc` stamps, which the guest
-rebases). The `nettest` harness pattern (scratchpad) covered: room, lockstep, forged and
-pre-join commands, full/mismatch rejections, drop → rejoin, game over → rematch, Bye,
-silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
+can't follow; cover it in `Editor/Tests/NetworkTests.cs` — a real host and guest in one
+process over TCP, an in-memory link that can be slowed or stalled, and the relay driver
+on local UDP. The guest's state must equal `NetJson.Serialize(host.State)` apart from the
+`*Utc` stamps, which the guest rebases.
 
 ## Content pipeline (JSON is the source of truth)
 
@@ -566,7 +583,7 @@ assuming a pack field does anything.**
 - **Combat events**: each swing emits `CardAttackedEvent(AttackerId, LaneIndex,
   TargetCardId, TargetPlayerId, Wave)` right before its damage (target both -1 = pierce;
   Wave = round; 0-attack guys emit nothing). `GoldGainedEvent.SourceCardId` = the guy whose
-  goldgen/goldsteal paid it. (`NetProtocol.Version` is now **16** — see Networking.)
+  goldgen/goldsteal paid it. (`NetProtocol.Version`: see Networking.)
 - **Overkill chains through the lane** (`CombatResolver.Attack.CarryOverkill`): the excess
   goes into each living guy BEHIND the one just killed, front to back, then whatever is left
   hits the hero. Each guy it reaches takes it as the attacker's combat hit — its own armour,
@@ -649,7 +666,10 @@ assuming a pack field does anything.**
 
 ## Verifying changes (Unity is usually open and locks the project)
 
-You normally **cannot** run Unity batch mode or the Test Runner. Instead:
+You normally **cannot** run Unity batch mode or the Test Runner on the open project — but the
+lock is per project, so **copy `Assets`, `Packages` and `ProjectSettings` to the scratchpad and run
+`Unity.exe -batchmode -nographics -projectPath <copy> -runTests -testPlatform EditMode` there**: that
+is the whole suite, for real. The quicker, partial ways:
 1. **Compile check**: build csc response files from `Assembly-CSharp.csproj` /
    `Assembly-CSharp-Editor.csproj` (resolve HintPaths, drop `$(…)` defines,
    `-nostdlib+ -noconfig -langversion:9.0`), **plus every `.cs` under `Assets/Scripts`

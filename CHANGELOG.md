@@ -283,3 +283,24 @@ only express one kind of two-class card.
   a card looks off-class.
 - The build fingerprint hashes the match mode, so two builds can't disagree about pools.
   `NetProtocol.Version` is unchanged — no new state crosses the wire.
+
+## Unreleased — online play over Unity Relay, and hardening
+
+The host still decides everything; what changed is how players reach each other, and
+what happens when something goes wrong.
+
+- **Friends on other networks join with a short code.** The room gets one from Unity Relay:
+  no router setup, no open ports, addresses stay private, traffic is encrypted. Replaces
+  UPnP port opening, the public-address lookup and the old address-based invite codes.
+  Games on your own network still appear in the list, and typing an address still works.
+  **Needs the project linked to Unity Cloud with Relay and Authentication on**; without
+  that, rooms are network-only and say so.
+- **Double-clicking End Phase as the guest no longer skips your spell phase.**
+- **Reconnecting works straight away**, even before the host has noticed you dropped.
+- **Your click shows immediately** (End Phase says "SENDING...", the played card fades), and
+  the round trip in ms sits next to MENU.
+- A stuck connection can't freeze the host, a modified guest can't restart the match or
+  switch dev tools on, the random seed is no longer sent, and builds with different packs
+  can't join each other.
+- `NetworkTests` plays real host-vs-guest matches. `NetProtocol.Version` **18**: both
+  players need this build.

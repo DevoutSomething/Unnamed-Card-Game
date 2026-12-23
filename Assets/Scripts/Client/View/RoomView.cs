@@ -15,7 +15,7 @@ namespace Game.Client.View
     ///     [ ‹    Berserker     ›  ]  [       Blood Mage        ]
     ///     [  Drafts Warrior+Beast ]  [  Drafts Healer + Mage   ]
     ///     [ ● In the room         ]  [ ● In the room    READY  ]
-    ///     INVITE A FRIEND — on your network / invite code [Copy] / router status
+    ///     INVITE A FRIEND — on your network / room code [Copy] / internet status
     ///     CHAT ...
     ///     [ Close Room ]          Alex is ready!         [ START MATCH ]
     ///
@@ -25,7 +25,7 @@ namespace Game.Client.View
     /// After a match both come back here for a rematch.
     ///
     /// No text can overlap: names are shortened with "…" to their slot
-    /// (UiKit.SetFitted), status lines are short, the router line shrinks to fit,
+    /// (UiKit.SetFitted), status lines are short, the internet line shrinks to fit,
     /// and chat breaks over-long words.
     ///
     /// Pure view: Redraw renders a RoomState (the host's own, or the copy the
@@ -36,13 +36,13 @@ namespace Game.Client.View
         /// <summary>What the host's invite panel shows.</summary>
         public struct Invite
         {
-            public string Code;            // null = no public address known (yet)
+            public string Code;            // the internet code; null = none (yet)
             public string LanAddress;      // "192.168.1.5:7777"
-            public string RouterText;
-            public PortMapper.Stage RouterStage;
-            public bool CanLookUp;         // offer "Find my public address"
-            public bool LookupRunning;
+            public InternetStage Stage;
+            public string Status;          // one line about the internet side
         }
+
+        public enum InternetStage { None, Working, Open, Failed }
 
         // Layout (easily changeable)
         const float SeatW = 440f, SeatH = 250f;
@@ -71,9 +71,9 @@ namespace Game.Client.View
         bool _renaming;
 
         GameObject _invitePanel;
-        Text _codeText, _lanText, _routerText;
-        Image _routerDot;
-        Button _copyButton, _lookupButton;
+        Text _codeText, _lanText, _internetText;
+        Image _internetDot;
+        Button _copyButton, _retryButton;
         GameObject _infoPanel;
         Text _infoText;
 
@@ -217,21 +217,21 @@ namespace Game.Client.View
             _codeText = UiKit.Label(codeBox, "", 20, UiKit.Ink, TextAnchor.MiddleCenter, FontStyle.Bold);
             _copyButton = UiKit.Button(panel, "Copy", "Copy", UiKit.Primary, new Vector2(0f, 1f), new Vector2(446f, -78f),
                                        new Vector2(110f, 36f), () => _controller.OnCopyInviteClicked(_inviteCode), 16, 10f);
-            _lookupButton = UiKit.Button(panel, "Lookup", "Find my public address", UiKit.Quiet, new Vector2(0f, 1f),
-                                         new Vector2(566f, -78f), new Vector2(240f, 36f),
-                                         () => _controller.OnFindPublicAddressClicked(), 15, 10f);
+            _retryButton = UiKit.Button(panel, "Retry", "Try Again", UiKit.Quiet, new Vector2(0f, 1f),
+                                        new Vector2(566f, -78f), new Vector2(140f, 36f),
+                                        () => _controller.OpenToInternet(), 15, 10f);
 
-            var dot = UiKit.Rect(panel, "RouterDot", new Vector2(0f, 1f), new Vector2(29f, -137f), new Vector2(9f, 9f),
+            var dot = UiKit.Rect(panel, "InternetDot", new Vector2(0f, 1f), new Vector2(29f, -137f), new Vector2(9f, 9f),
                                  new Vector2(0.5f, 0.5f));
-            _routerDot = UiKit.Rounded(dot, UiKit.Warn, 4.5f);
-            _routerText = UiKit.Label(panel, "Router", "", 14, UiKit.InkDim, new Vector2(0f, 1f), new Vector2(42f, -124f),
+            _internetDot = UiKit.Rounded(dot, UiKit.Warn, 4.5f);
+            _internetText = UiKit.Label(panel, "InternetStatus", "", 14, UiKit.InkDim, new Vector2(0f, 1f), new Vector2(42f, -124f),
                                       new Vector2(WideW - 66f, 26f), TextAnchor.MiddleLeft);
             // One line normally; a longer message shrinks to fit rather than spill out of the panel.
-            _routerText.horizontalOverflow = HorizontalWrapMode.Wrap;
-            _routerText.verticalOverflow = VerticalWrapMode.Truncate;
-            _routerText.resizeTextForBestFit = true;
-            _routerText.resizeTextMinSize = 11;
-            _routerText.resizeTextMaxSize = 14;
+            _internetText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _internetText.verticalOverflow = VerticalWrapMode.Truncate;
+            _internetText.resizeTextForBestFit = true;
+            _internetText.resizeTextMinSize = 11;
+            _internetText.resizeTextMaxSize = 14;
         }
 
         void BuildInfoPanel()
@@ -487,21 +487,19 @@ namespace Game.Client.View
             label.supportRichText = true;
         }
 
-        /// <summary>The host's invite panel: code, LAN address, router status.</summary>
+        /// <summary>The host's invite panel: code, LAN address, internet status.</summary>
         public void SetInvite(Invite invite)
         {
             _inviteCode = invite.Code;
             bool copied = Time.unscaledTime < _copiedUntil;
-            _codeText.text = invite.Code ?? (invite.LookupRunning ? "looking..." : "—");
+            _codeText.text = invite.Code ?? (invite.Stage == InternetStage.Working ? "one moment..." : "—");
             _codeText.color = invite.Code != null ? UiKit.Ink : UiKit.InkDim;
             UiKit.SetButton(_copyButton, invite.Code != null, null, copied ? "Copied!" : "Copy");
-            _lookupButton.gameObject.SetActive(invite.CanLookUp || invite.LookupRunning);
-            UiKit.SetButton(_lookupButton, invite.CanLookUp && !invite.LookupRunning, null,
-                            invite.LookupRunning ? "Looking it up..." : "Find my public address");
+            _retryButton.gameObject.SetActive(invite.Stage == InternetStage.Failed);
             _lanText.text = string.IsNullOrEmpty(invite.LanAddress) ? "" : $"LAN ADDRESS   {invite.LanAddress}";
-            _routerText.text = invite.RouterText ?? "";
-            _routerDot.color = invite.RouterStage == PortMapper.Stage.Open ? UiKit.Good
-                             : invite.RouterStage == PortMapper.Stage.Failed ? UiKit.Warn
+            _internetText.text = invite.Status ?? "";
+            _internetDot.color = invite.Stage == InternetStage.Open ? UiKit.Good
+                             : invite.Stage == InternetStage.Failed ? UiKit.Warn
                              : UiKit.InkDim;
         }
 

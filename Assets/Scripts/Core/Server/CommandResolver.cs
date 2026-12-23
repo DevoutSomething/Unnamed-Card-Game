@@ -1062,6 +1062,12 @@ namespace Game.Core.Server
                 events.Add(new CommandRejectedEvent(cmd, "not your action slot"));
                 return;
             }
+            if ((cmd.SlotIndex >= 0 && cmd.SlotIndex != state.SlotIndex) ||
+                (cmd.RotationIndex >= 0 && cmd.RotationIndex != state.RotationIndex))
+            {
+                events.Add(new CommandRejectedEvent(cmd, "that phase is already over"));
+                return;
+            }
             if (RejectIfChoiceOwed(state.Players[cmd.PlayerId], cmd, events)) return;
 
             AdvanceSlot(state, events);

@@ -14,7 +14,7 @@ namespace Game.Client.View
     ///                  Select Hero (shows your current pick).
     ///   PLAY ONLINE  — two columns: HOST A GAME, and JOIN A GAME (the games on
     ///                  your network, found automatically — see LanBrowser — or
-    ///                  an invite code / IP). "Playing as" chip top-right renames you.
+    ///                  a room code / IP). "Playing as" chip top-right renames you.
     ///   SELECT HERO  — a grid of hero tiles with the classes each drafts, for
     ///                  Player 1 or Player 2 (hot-seat).
     /// The online room itself is RoomView.
@@ -274,7 +274,7 @@ namespace Game.Client.View
             SectionLabel(card, "HOST A GAME");
             UiKit.FlowLabel(card, "Headline", "Open a room", 26, UiKit.Ink, FontStyle.Bold);
             UiKit.FlowLabel(card, "Body",
-                "Friends on your network see your room automatically. Anyone else joins with the invite code it shows.",
+                "Friends on your network see your room automatically. Anyone else joins with the code it shows, wherever they are.",
                 16, UiKit.InkDim);
             UiKit.FlowLabel(card, "Body2", "The room stays open between matches, so rematches are one click.", 16, UiKit.InkDim);
             UiKit.FlowGap(card, 8f);
@@ -300,9 +300,9 @@ namespace Game.Client.View
             _lanProblem = UiKit.FlowLabel(card, "LanProblem", "", 13, UiKit.Warn);
 
             UiKit.FlowGap(card, 10f);
-            SectionLabel(card, "JOIN WITH AN INVITE CODE");
+            SectionLabel(card, "JOIN WITH A CODE");
             var codeRow = UiKit.FlowRow(card, "CodeRow", 52f);
-            _codeInput = UiKit.Input(codeRow, "Code", "Paste an invite code", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, 20);
+            _codeInput = UiKit.Input(codeRow, "Code", "Paste the room code", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, 20);
             UiKit.Stretch((RectTransform)_codeInput.transform, 0f, 132f);
             _codeInput.text = PlayerPrefs.GetString(PrefJoin, "");
             _codeInput.onEndEdit.AddListener(_ => { if (UiKit.EnterPressed()) JoinWithCode(); });

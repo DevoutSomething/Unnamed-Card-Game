@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Game.Client.View;
+using Game.Core.Commands;
 using Game.Core.Heroes;
 using Game.Net;
 using UnityEngine;
@@ -12,7 +14,8 @@ namespace Game.Client
     /// keeping them there.
     ///
     ///   Play Online screen  → Host a Game (opens a room, shouted to the LAN and
-    ///                         opened on the router), or join one: from the list
+    ///                         opened to the internet through Unity Relay), or
+    ///                         join one: from the list
     ///                         of games on your network, or with an invite code
     ///                         / IP address.
     ///   Room (RoomView)     → both players, their heroes, the guest's Ready, chat;
@@ -35,18 +38,26 @@ namespace Game.Client
         private LanBrowser _lanBrowser;
         private RoomView _room;
         private MatchOverlayView _overlay;
-        private int _routerVersionShown = -1;
 
         // Guest: how to get back in after a dropped connection.
-        private string _rejoinAddress;
-        private int _rejoinPort;
+        private Func<Task<INetLink>> _rejoinDial;   // dials the same host the same way again
         private string _rejoinToken;
         private bool _rejoining;
         private int _rejoinAttempt;
         private float _nextRejoinAt;
 
-        /// <summary>What the player typed to join looked like an invite code (for a clearer error).</summary>
-        private bool _joinTextLooksLikeCode;
+        private const int LanConnectTimeoutMs = 6000;   // the OS default is ~20 s: far too long to stare at "Connecting..."
+
+        // Host: the internet side of the room (Unity Relay). The LAN side is always there.
+        private RelayListener _relay;
+        private string _relayCode;
+        private RoomView.InternetStage _relayStage;
+        private string _relayText;
+
+        // A move sent to the host and not answered yet (guest).
+        private const float SendingBannerAfterSeconds = 0.6f;
+        private bool _sendingShown, _sendingBanner;
+        private float _sendingSince;
 
         /// <summary>An online game is going on (hosting, joined, or reconnecting).</summary>
         public bool IsOnline => _hostServer != null || _clientServer != null || _rejoining;
@@ -114,13 +125,50 @@ namespace Game.Client
             _overlay?.Tick();
             _room?.Tick();
 
-            // The router helper reports in the background: refresh the invite panel when it does.
-            var router = _hostServer?.Router;
-            if (router != null && _room.Visible)
+            TickSending();
+
+            if (_relay != null && _relay.Lost) OnRelayLost();
+        }
+
+        /// <summary>
+        /// Sends a player's action to whoever resolves it. As the guest, one at a
+        /// time: until the host answers, the screen still shows the moment before,
+        /// so another click would be aimed at something that may have changed.
+        /// False = not sent (still waiting for the last one).
+        /// </summary>
+        private bool Act(Command cmd)
+        {
+            if (_clientServer != null && ReferenceEquals(_server, _clientServer) &&
+                _clientServer.AwaitingHost && !(cmd is SelectPackCardsCommand)) return false;
+            _server.Submit(cmd);
+            return true;
+        }
+
+        /// <summary>Shows a guest that the click landed, before the host's answer:
+        /// End Phase says so at once; if the line is slow, a banner does too.</summary>
+        private void TickSending()
+        {
+            bool awaiting = _clientServer != null && ReferenceEquals(_server, _clientServer) && _clientServer.AwaitingHost;
+            if (awaiting != _sendingShown)
             {
-                int version = router.Snapshot().Version;
-                if (version != _routerVersionShown) RedrawRoom();
+                _sendingShown = awaiting;
+                _sendingSince = Time.unscaledTime;
+                _board?.SetSending(awaiting);
+                if (!awaiting) Redraw();   // End Phase and the played card come back to life
             }
+            if (awaiting && !_sendingBanner && !_overlay.BannerVisible &&
+                Time.unscaledTime - _sendingSince > SendingBannerAfterSeconds)
+            {
+                _sendingBanner = true;
+                _overlay.ShowBanner("Slow connection — sending your move...", UiKit.Warn, pulse: true);
+            }
+            else if (!awaiting && _sendingBanner)
+            {
+                _sendingBanner = false;
+                if (!_rejoining) _overlay.HideBanner();
+            }
+
+            _board?.SetPing(_hostServer != null ? _hostServer.PingMs : _clientServer?.PingMs ?? -1);
         }
 
         // ------------------------------------------------------------------
@@ -163,31 +211,30 @@ namespace Game.Client
         public void OnJoinLanClicked(LanGame game)
         {
             if (game == null || !game.Joinable) return;
-            _joinTextLooksLikeCode = false;
-            Connect(game.Address, game.Port, $"{game.HostName}'s game", rejoinToken: null);
+            Connect(DialLan(game.Address, game.Port), $"{game.HostName}'s game", rejoinToken: null);
         }
 
-        /// <summary>Join from the code box: an invite code, or an address
-        /// ("192.168.1.12", "192.168.1.12:7777", "my-pc").</summary>
+        /// <summary>Join from the code box: the code from a friend's room, or an
+        /// address ("192.168.1.12", "192.168.1.12:7777", "my-pc:7777").</summary>
         public void OnJoinCodeClicked(string text)
         {
             text = (text ?? "").Trim();
-            if (InviteCode.TryDecode(text, out var codeAddress, out int codePort))
+            string code = RelayRoom.CleanCode(text);
+            if (code != null)
             {
-                _joinTextLooksLikeCode = false;
-                Connect(codeAddress.ToString(), codePort, "the game", rejoinToken: null);
+                Connect(() => RelayRoom.JoinAsync(code), "the game", rejoinToken: null);
                 return;
             }
             if (!TryParseAddress(text, out string host, out int joinPort))
             {
-                _lobby.ShowOnline("Paste an invite code (like 7K2Q-M9XA-4TFC) or an address like 192.168.1.12:7777.");
+                _lobby.ShowOnline("Paste the code from your friend's room, or an address like 192.168.1.12:7777.");
                 return;
             }
-            // Not a valid code — but "my-pc" is a fine computer name, so try it as one;
-            // if that fails too, the error suggests checking the code.
-            _joinTextLooksLikeCode = InviteCode.LooksLikeCode(text);
-            Connect(host, joinPort, text, rejoinToken: null);
+            Connect(DialLan(host, joinPort), $"{host}:{joinPort}", rejoinToken: null);
         }
+
+        private static Func<Task<INetLink>> DialLan(string host, int joinPort) =>
+            () => TcpLink.ConnectAsync(host, joinPort, LanConnectTimeoutMs);
 
         private static bool TryParseAddress(string text, out string host, out int port)
         {
@@ -210,25 +257,24 @@ namespace Game.Client
 
         /// <summary>Opens a connection as the guest — a fresh join, or (with a
         /// token) one attempt to get back into a match after a drop.</summary>
-        private void Connect(string host, int joinPort, string label, string rejoinToken)
+        private void Connect(Func<Task<INetLink>> dial, string label, string rejoinToken)
         {
             TeardownNetworking();
             EnsureHeroesPicked();
-            var client = new NetworkClientServer(host, joinPort, PlayerName, _selectedHeroIds[0],
+            var client = new NetworkClientServer(dial(), PlayerName, _selectedHeroIds[0],
                                                  Fingerprint, rejoinToken);
             _clientServer = client;
-            client.OnWelcomed += _ => OnJoinedRoom(client, host, joinPort);
+            client.OnWelcomed += _ => OnJoinedRoom(client, dial);
             client.OnRoomChanged += _ => { if (client == _clientServer) RedrawRoom(); };
             client.OnMatchStarted += () => OnGuestMatchStarted(client);
-            client.OnDisconnected += (reason, deliberate) => OnGuestConnectionEnded(client, reason, deliberate);
+            client.OnDisconnected += (reason, deliberate) => OnGuestConnectionEnded(client, label, reason, deliberate);
             if (rejoinToken == null) _lobby.SetConnecting($"Connecting to {label}...");
         }
 
-        private void OnJoinedRoom(NetworkClientServer client, string host, int joinPort)
+        private void OnJoinedRoom(NetworkClientServer client, Func<Task<INetLink>> dial)
         {
             if (client != _clientServer) return;
-            _rejoinAddress = host;
-            _rejoinPort = joinPort;
+            _rejoinDial = dial;
             _rejoinToken = client.SessionToken;
             if (client.Rejoined) return;   // straight back into the match: its state follows at once
 
@@ -254,7 +300,7 @@ namespace Game.Client
         /// <summary>The guest's connection ended — refused, dropped, or the host
         /// said goodbye. Mid-match and unexpected: try to get back in. Otherwise
         /// back out, saying why.</summary>
-        private void OnGuestConnectionEnded(NetworkClientServer client, string reason, bool deliberate)
+        private void OnGuestConnectionEnded(NetworkClientServer client, string label, string reason, bool deliberate)
         {
             if (client != _clientServer) return;
             bool welcomed = client.LocalPlayerId >= 0;
@@ -270,7 +316,7 @@ namespace Game.Client
                 if (deliberate)
                 {
                     _rejoining = false;
-                    _overlay.ShowBanner($"Couldn't get back into the match: {reason}", UiKit.Bad, blockInput: true,
+                    _overlay.ShowBanner($"The match has ended — couldn't get back in. {reason}", UiKit.Bad, blockInput: true,
                                         buttons: Buttons(("Main Menu", () => ExitToMenu(null))));
                 }
                 return;
@@ -293,11 +339,10 @@ namespace Game.Client
             {
                 // Never got in: stay on Play Online and say why.
                 // Name what was actually dialled: when the box held a stray character
-                // or a space for a colon, the address in quotes is what gives it away.
+                // or a space for a colon, seeing the address is what gives it away.
                 string message = deliberate ? reason
-                    : _joinTextLooksLikeCode ? "That invite code doesn't look right — check it and try again."
-                    : $"Couldn't connect to \"{UiKit.BreakLongWords($"{client.Address}:{client.Port}")}\": {reason}.";
-                Debug.Log($"join failed: {client.Address}:{client.Port} — {reason}");
+                    : $"Couldn't connect to {UiKit.BreakLongWords(label)}: {reason}.";
+                Debug.Log($"join failed: {label} — {reason}");
                 StartLanBrowser();
                 _lobby.ShowOnline(message);
                 return;
@@ -334,14 +379,14 @@ namespace Game.Client
             if (_rejoinAttempt >= RejoinAttempts)
             {
                 _rejoining = false;
-                _overlay.ShowBanner("Couldn't reconnect to the host.", UiKit.Bad, blockInput: true,
+                _overlay.ShowBanner("The match has ended — the host can't be reached.", UiKit.Bad, blockInput: true,
                                     buttons: Buttons(("Main Menu", () => ExitToMenu(null))));
                 return;
             }
             _rejoinAttempt++;
             _nextRejoinAt = Time.unscaledTime + RejoinIntervalSeconds;
             ShowRejoinBanner();
-            Connect(_rejoinAddress, _rejoinPort, null, _rejoinToken);
+            Connect(_rejoinDial, null, _rejoinToken);
         }
 
         // ------------------------------------------------------------------
@@ -358,7 +403,7 @@ namespace Game.Client
             {
                 // The fingerprint turns away a guest on a different build (see NetProtocol).
                 host = new NetworkHostServer(port, PlayerName, Fingerprint, _selectedHeroIds[0],
-                                             advertiseOnLan: true, openRouterPort: true);
+                                             advertiseOnLan: true);
             }
             catch (Exception e)
             {
@@ -380,9 +425,52 @@ namespace Game.Client
                 if (host == _hostServer) OnHostGuestLeft(deliberate ? reason : "Your opponent disconnected.");
             };
 
-            _routerVersionShown = -1;
+            host.OnProblem += problem => Debug.LogError(problem);
+
             _lobby.Hide();
             ShowRoom();
+            OpenToInternet();
+        }
+
+        /// <summary>Gets the room its internet code. Failing leaves a perfectly
+        /// good LAN room, with the reason and a Try Again button.</summary>
+        public async void OpenToInternet()
+        {
+            var host = _hostServer;
+            if (host == null || _relayStage == RoomView.InternetStage.Working) return;
+            SetRelay(RoomView.InternetStage.Working, null, "Getting a code for friends on other networks...");
+            try
+            {
+                var (listener, code) = await RelayRoom.HostAsync(NetworkHostServer.MaxGuestMessageBytes);
+                if (host != _hostServer) { listener.Dispose(); return; }   // the room closed meanwhile
+                host.AddListener(listener);
+                _relay = listener;
+                SetRelay(RoomView.InternetStage.Open, code, "Ready. Your friend types this code on the Play Online screen.");
+            }
+            catch (Exception e)
+            {
+                if (host == _hostServer)
+                    SetRelay(RoomView.InternetStage.Failed, null, $"Network play only: {e.Message}.");
+            }
+        }
+
+        private void SetRelay(RoomView.InternetStage stage, string code, string text)
+        {
+            _relayStage = stage;
+            _relayCode = code;
+            _relayText = text;
+            RedrawRoom();
+        }
+
+        /// <summary>The relay gave up on us (asleep, or offline too long). Its code
+        /// can't be revived, so an internet guest has no way back into the match.</summary>
+        private void OnRelayLost()
+        {
+            _relay = null;
+            SetRelay(RoomView.InternetStage.Failed, null, "The code stopped working because the connection was lost.");
+            if (_board != null && _board.Visible && _hostServer.Room.MatchRunning && !_hostServer.GuestConnected)
+                _overlay.ShowBanner("Your internet connection dropped — your opponent can't rejoin this match.", UiKit.Bad,
+                                    buttons: Buttons(("End Match", OnBackToRoomClicked)));
         }
 
         private void OnHostGuestDropped()
@@ -443,26 +531,13 @@ namespace Game.Client
             if (_hostServer != null) _room.SetInvite(BuildInvite());
         }
 
-        private RoomView.Invite BuildInvite()
+        private RoomView.Invite BuildInvite() => new RoomView.Invite
         {
-            var host = _hostServer;
-            var invite = new RoomView.Invite
-            {
-                LanAddress = $"{NetworkHostServer.PrimaryLocalAddress()}:{host.Port}",
-                RouterStage = PortMapper.Stage.Working,
-            };
-            if (host.Router == null) return invite;
-
-            var status = host.Router.Snapshot();
-            _routerVersionShown = status.Version;
-            invite.RouterStage = status.Stage;
-            invite.RouterText = status.Detail;
-            invite.LookupRunning = status.LookupRunning;
-            invite.CanLookUp = status.ExternalAddress == null && status.Stage != PortMapper.Stage.Working;
-            if (status.ExternalAddress != null)
-                invite.Code = InviteCode.Encode(status.ExternalAddress, host.Port);
-            return invite;
-        }
+            Code = _relayCode,
+            Stage = _relayStage,
+            Status = _relayText,
+            LanAddress = $"{NetworkHostServer.PrimaryLocalAddress()}:{_hostServer.Port}",
+        };
 
         public void OnRoomHeroCycle(int direction)
         {
@@ -512,8 +587,6 @@ namespace Game.Client
             GUIUtility.systemCopyBuffer = code;
             _room.FlashCopied();
         }
-
-        public void OnFindPublicAddressClicked() => _hostServer?.Router?.LookUpPublicAddress();
 
         /// <summary>The game-over screen's Back to Room (and the host's End Match):
         /// both players meet in the room again for a rematch.</summary>
@@ -578,6 +651,9 @@ namespace Game.Client
             {
                 _hostServer.Close(goodbye ?? "The host closed the game.");
                 _hostServer = null;
+                _relay = null;
+                _relayCode = _relayText = null;
+                _relayStage = RoomView.InternetStage.None;
             }
             if (_clientServer != null)
             {
