@@ -95,6 +95,7 @@ PACK_MAP = {
     "requires_tags_all": "RequiresTagsAll",
     "requires_tags_any": "RequiresTagsAny",
     "test_only": "TestOnly",
+    "one_tribe": "OneTribe",
     "roll_left_to_right": "RollLeftToRight",
     "allow_duplicates": "AllowDuplicates",
     "shuffle_order": "ShuffleOrder",

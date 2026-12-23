@@ -15,7 +15,7 @@ namespace Game.Core.Tests
     /// code rather than going through PackCatalog, so they test the machinery
     /// itself and stay valid when the authored packs change.
     ///
-    /// Design rules being pinned here (docs/PACKS_DESIGN.md):
+    /// Design rules being pinned here (docs/MAKING_PACKS.md):
     ///   - no fallback chains; an unreachable rarity weight is dropped and
     ///     reported, and a slot matching nothing comes back empty and reported
     ///   - no duplicates within a pack unless asked

@@ -1,55 +1,22 @@
-# Packs v2 — the wiring backlog
+# Packs — not wired yet
 
-Everything the authoring model accepts that the **game does not act on yet**. Authoring any
-of it today is safe; it simply does nothing until the line below is done.
+The authoring model accepts these, but the game doesn't act on them. Using them is safe; they do
+nothing until wired. How packs work: [MAKING_PACKS.md](MAKING_PACKS.md). Numbers are kept because
+code comments refer to them.
 
-Kept separate from `PACKS_DESIGN.md` (the decisions) and `MAKING_PACKS.md` (the manual)
-so there is one list to burn down, and so nothing quietly stays inert because it was only
-ever mentioned in a chat message.
+| # | Thing | What exists | What's missing |
+|---|---|---|---|
+| 3 | **Player tags** | `requires_tags_all`, `requires_tags_any` | `Player.Tags`, tags derived each shop (behind, win streak, low health, `hero_<id>`), a registry of what each tag does, `grantsTags` on augments. `ShopRoller.IsOfferable` skips the check until then |
+| 4 | **Effect granters** | `ShopSlotEffects`, `Player.PackStockBonus`, `Player.ShopRerollBonus` | No spell, ability or augment calls them; only F1 ▸ SHOP SLOTS |
+| 7b | **Per-slot discount** | `MakeFree` | A price modifier on `PackStockEntry` and a `PackPricing` hook |
+| 8b | **Rerolling a card in an open pack** | `rerollable` on a pack `Slot` | Never read. (Shop slot rerolls work.) |
+| 9 | **Keep modes in the UI** | All roll and price correctly | Everything shows as plain ticking |
+| 10 | **Non-card slots** | `gold=`, `augment=`, `max_energy=`, `pack=` | The resolver hands nothing out |
+| 11 | **Granting packs outside the shop** | `Amount`, `PackFilter` | `GrantPack(selector, mode, destination)`: next shop (`Player.PendingPacks`) or open now (pauses the turn, with a force-resolve timer) |
+| 12 | **Transmute reveal** | Rolls correctly | `PackTransmutedEvent` + animation |
+| 13 | **Animations** | `idle_anim`, `hover_anim`, `open_anim`, `transmute_anim` | A registry of named effects; only the rip plays |
+| 14 | **Pack art** | `art=` | The shop loads art by pack id, and a missing picture shows a flat tile |
+| 17 | **Pack Studio edits the shop** | A save preserves `set_shop(...)` | The lineup is edited by hand in `catalog.py` |
 
-| # | Thing | Where it lives now | What wiring it means | Phase |
-|---|---|---|---|---|
-| 3 | **Player tags** | `requires_tags_all`, `requires_tags_any`; `PackDefinition.RequiresTags*` | `Player.Tags`, derived tags each shop, the tag-effect registry, `grantsTags` on augments. `ShopRoller.IsOfferable` has the hook and deliberately skips the check until then | 4 |
-| 4 | **Effect granters** | `Player.PackStockBonus`, `Player.ShopRerollBonus` and `PackStockEntry.RerollsLeft` all work; `ShopSlotEffects` does the acting | Nothing in the game raises any of them. A spell/ability/augment/tag has to call `ShopSlotEffects.*` or set the bonuses. F1 ▸ SHOP SLOTS does it by hand today | 4 |
-| 7b | **Per-slot discount** | — | `MakeFree` exists; "packs cost 20% less" has nowhere to live. Needs a price modifier on `PackStockEntry` and a `PackPricing` hook | 4 |
-| 8b | **Rerolling a card inside an open pack** | `slot.rerollable` on a PACK slot | Recorded and unread. Different thing from a SHOP slot reroll, which is done | 6 |
-| 9 | **Keep modes in the UI** | all five roll correctly | `AUTO` / `PICK_1_OF(k)` / `AT_MOST(k)` / `EXACTLY(k)` still display as plain ticking | 6 |
-| 10 | **Non-card slots** | `gold=`, `augment=`, `max_energy=`, `pack=` | The roller marks them; the resolver hands out nothing | 6 |
-| 11 | **Grants** | `Amount` + `PackFilter` ready | `GrantPack(selector, mode, destination)`, `Player.PendingPacks`, `OPEN_NOW` turn pause + force-resolve timer | 7 |
-| 12 | **Transmute reveal** | rolls correctly, emits nothing | `PackTransmutedEvent` + the morph animation | 8 |
-| 13 | **Animations** | `idle_anim`, `hover_anim`, `open_anim`, `transmute_anim` | Named-effect registry; only the existing rip plays. (The shop tile's hover lift / shadow / glow IS built — that is not these.) | 8 |
-| 14 | **Pack art fallback** | `art=` | A missing `pack_<art>.png` should fall back to a generated default, not a flat teal tile | 8 |
-| 17 | **Pack Studio edits the shop** | `set_shop(...)` round-trips through `writer.py` | The GUI preserves the lineup across a save but can't edit it; the lineup is hand-edited in `catalog.py` | GUI |
-
-## Done, don't re-litigate
-
-- **Packs are model-priced.** `price = SUM(slotEV x realization(keep) x mult) x markup`,
-  rounded to 25, where slotEV is the average `goldCost` of the cards a slot can actually
-  roll. A slot with `hero_pool` prices **per hero**, so the same pack costs different
-  heroes different amounts — intended. Only the free and test packs pin a price.
-- **F1 dev panel simulates a pack 1000x** (`PackSimulator`): rarity spread, price vs
-  worth, and every dead filter.
-- **The shop sells packs only.** Card offers, `BuyCardCommand`, `CardBoughtEvent`,
-  `CardZone.Shop` and `Player.ShopOffers` are gone. Deck thinning stays.
-- **The lineup is authored and rolled**, not a constant: `set_shop(...)` →
-  `PackCatalogGenerated.ShopSlots` → `ShopRoller.Roll` on shop entry. A slot naming a pack
-  takes it or nothing; a pool slot rolls weighted by `shop_weight`, with unreachable tier
-  weights dropped and reported. A slot that matches nothing is left out, never substituted.
-- Shop lineup is **state** (`Player.PackStock`), and the view renders it. The view no longer
-  decides which packs exist, so the two lists can't drift.
-- Stock is **per slot**, with `PackStockBonus` on top. `stock=1` is now the rule for every
-  pack; only the Test Pack is unlimited, and deliberately so.
-- **Buying names the slot.** `BuyPackCommand.SlotIndex`; a stale click is refused, not
-  redirected. `-1` = any slot with stock, for dev commands and tests.
-- **Shop rerolls are per SLOT** (`PackStockEntry.RerollsLeft`, seeded from
-  `ShopSlot.Rerolls` + `Player.ShopRerollBonus`), not one pool per player — that is what
-  lets an effect target all slots, N random slots, or only the slots holding a certain
-  kind of pack. Refused without spending a charge or any randomness when the slot has
-  none left or no alternative pack; a successful reroll does not refill its own charge.
-- **`ShopSlotEffects`** is the one place a lineup changes: AddStock / AddRerolls /
-  MakeFree / Reroll / BumpTier, each driven by an `Amount` plus an optional `PackFilter`
-  on the pack in the slot. Locked slots are skipped by all of them.
-- Unreachable rarity weights renormalize and are reported **once per pack**, not per slot.
-- Affordability is checked **before** rolling, so a rejected buy doesn't consume RNG.
-- **The fingerprint hashes packs** and the shop lineup (`NetProtocol.Fingerprint`), so two
-  builds with different packs can't join each other.
+**Put off on purpose:** pity systems (use a guaranteed-rarity slot), lane-reroll slots,
+instant-speed play, subclasses, and an economy retune now that card offers are gone.

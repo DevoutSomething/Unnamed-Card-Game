@@ -17,8 +17,8 @@ namespace Game.Core.Packs
     ///
     /// Authored in Python (tools/packs/catalog.py) and emitted into
     /// PackCatalog.Generated.cs; a pack needing hand-written C# goes in
-    /// PackCatalog.Manual.cs. See docs/MAKING_PACKS.md to author one and
-    /// docs/PACKS_DESIGN.md for why it works this way.
+    /// PackCatalog.Manual.cs. See docs/MAKING_PACKS.md for how to author one
+    /// and why it works this way.
     /// </summary>
     public class PackDefinition
     {
@@ -71,6 +71,14 @@ namespace Game.Core.Packs
         public bool TestOnly;
 
         public List<PackTransmute> Transmutes = new List<PackTransmute>();
+
+        /// <summary>
+        /// Every card in the pack shares ONE tribe, picked at random as the pack
+        /// is bought. The tribes come from the cards themselves (see
+        /// PackRoller.TribesFor), so a new tribe joins without touching the pack.
+        /// On top of each slot's own filter, not instead of it.
+        /// </summary>
+        public bool OneTribe;
 
         /// <summary>Slots roll in order. False = roll them in a random order,
         /// which matters only when duplicates are forbidden (whoever rolls

@@ -149,7 +149,12 @@ PACK_DIR = ROOT / "Assets" / "Resources" / "UI" / "packs"
 # pack id -> (body top color, body bottom color, emblem color, sparkles?)
 PACK_THEMES = {
     "free": ((60, 200, 140), (18, 105, 75), (255, 255, 255), False),
+    "cheap": ((205, 140, 90), (100, 58, 30), (255, 235, 205), False),       # bronze
     "rare": ((150, 70, 220), (55, 18, 105), (255, 205, 60), True),
+    "all_rare": ((70, 145, 245), (16, 45, 120), (255, 255, 255), False),    # the Rare blue
+    "spell": ((235, 85, 175), (95, 15, 75), (255, 230, 250), True),         # magenta
+    "tribal": ((165, 195, 60), (65, 88, 18), (255, 245, 185), False),       # moss
+    "big": ((225, 70, 55), (95, 18, 15), (255, 220, 185), False),           # red
     "legendary": ((250, 190, 60), (70, 40, 8), (255, 250, 225), True),
     "test": ((120, 128, 140), (45, 50, 60), (80, 230, 255), False),
 }

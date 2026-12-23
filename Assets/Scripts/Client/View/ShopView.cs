@@ -680,7 +680,11 @@ namespace Game.Client.View
 
             string odds = PackOddsText(pack);
             if (!string.IsNullOrEmpty(odds)) body.Append("ODDS   ").Append(odds).Append('\n');
-            body.Append(PackPoolText(pack)).Append('\n');
+            body.Append(PackPoolText(pack));
+            if (pack.OneTribe)
+                body.Append("   TRIBES   ").Append(string.Join(", ", PackRoller.TribesFor(pack,
+                    new Game.Core.Packs.PackContext(_lastState, _lastPlayer))));
+            body.Append('\n');
             body.Append("STOCK   ").Append(StockText(entry));
             if (pack.Tags != null && pack.Tags.Count > 0)
                 body.Append("        TAGS   ").Append(string.Join(", ", pack.Tags));
@@ -750,7 +754,7 @@ namespace Game.Client.View
                 string hex = ColorUtility.ToHtmlStringRGB(RarityColor(rarity));
                 parts.Add($"<color=#{hex}>{rarity}</color> {shown}");
             }
-            if (anyUnweighted) parts.Add("plus unweighted slots");
+            if (anyUnweighted) parts.Add(parts.Count == 0 ? "any rarity" : "plus unweighted slots");
             string cards = cardSlots == 1 ? "1 card" : $"{cardSlots} cards";
             return parts.Count == 0 ? cards : cards + "  -  " + string.Join("  ", parts);
         }
@@ -863,10 +867,20 @@ namespace Game.Client.View
                 StartRip(pack?.Id ?? "free");
             }
 
-            _packName = (pack?.DisplayName ?? "Pack").ToUpperInvariant();
+            string tribe = pack != null && pack.OneTribe ? SharedTribe(player) : null;
+            _packName = ((pack?.DisplayName ?? "Pack") + (tribe == null ? "" : $" - {tribe}")).ToUpperInvariant();
             RefreshPackTitle();
 
             UpdatePackVisuals();
+        }
+
+        /// <summary>The tribe a one-tribe pack came out as, read off its cards:
+        /// the first tribe all of them share.</summary>
+        string SharedTribe(Player player)
+        {
+            var defs = player.OpenPack.ConvertAll(c => _db?.Get(c.DefinitionId));
+            if (defs.Contains(null)) return null;
+            return defs[0].Tribes.Find(t => defs.TrueForAll(d => d.HasTribe(t)));
         }
 
         void RefreshPackTitle()

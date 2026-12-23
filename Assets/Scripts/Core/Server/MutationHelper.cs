@@ -23,7 +23,7 @@ namespace Game.Core.Server
         /// <paramref name="deferredThorns"/>: when given, thorns is queued there
         /// instead of dealt now — combat collects a round's reflections and deals
         /// them after every swing has landed, so the order swings are applied in
-        /// never matters.
+        /// never matters. Enrage is left to that caller too, for the same reason.
         /// <paramref name="amount"/>: the damage before armour; null = the
         /// attacker's attack. Overkill passes the excess it carries onto the next
         /// guy — still the attacker's combat hit (armour, dodge, thorns, kill gold).
@@ -90,6 +90,8 @@ namespace Game.Core.Server
                 healthBefore - healthAfter,
                 damagedCard.CurrentHealth));
 
+            if (deferredThorns == null) ApplyEnrage(damagedCard, 1, events);
+
             // Thorns: reflect damage at the attacker. Dealt as direct (non-combat)
             // damage so it can't trigger thorns back and loop forever, and so a
             // thorns kill grants no kill-reward gold (gold is for combat kills).
@@ -102,6 +104,21 @@ namespace Game.Core.Server
             }
 
             return Math.Max(0, incomingDamage - healthBefore);
+        }
+
+        /// <summary>
+        /// Enrage (Slumbering Giant): +X attack, permanently, for each hit that got
+        /// through — combat or not. Never onto a corpse. A combat round calls this
+        /// once its swings have all landed (CombatResolver.ResolveLaneFight), so a
+        /// guy can't hit harder in the same round it was hurt in.
+        /// </summary>
+        public static void ApplyEnrage(CardInstance card, int hits, List<GameEvent> events)
+        {
+            if (card == null || hits <= 0 || card.CurrentHealth <= 0) return;
+
+            int enrage = AbilityRuntime.Sum(
+                card, AbilityTrigger.OnDamaged, AbilityEffect.BuffAttack, AbilityTarget.Self);
+            if (enrage > 0) ApplyStatModifier(card, enrage * hits, 0, events);
         }
 
         /// <summary>
@@ -121,7 +138,7 @@ namespace Game.Core.Server
         /// <summary>
         /// Non-combat damage from a card source (thorns, spells, burns). Does not
         /// count as combat damage, so it never awards kill gold or triggers
-        /// OnDamaged combat abilities.
+        /// OnDamaged combat abilities — except enrage, which counts any damage.
         /// </summary>
         public static void DealDirectDamage(
             CardInstance target,
@@ -141,6 +158,8 @@ namespace Game.Core.Server
             target.LastDamagerCardId = sourceInstanceId;
 
             events.Add(new CardDamagedEvent(target.InstanceId, amount, target.CurrentHealth));
+
+            ApplyEnrage(target, 1, events);
         }
 
         /// <summary>
@@ -354,6 +373,7 @@ namespace Game.Core.Server
         {
             if (amount <= 0) return;
 
+            target.HealthLosses++;
             target.Health -= amount;
             if (target.Health < 0)
             {
@@ -367,13 +387,15 @@ namespace Game.Core.Server
         /// Drains player health as a cost (e.g. Blood Price), clamped at 0.
         /// Deliberately NOT routed through DealCombatDamageToPlayer: this is a
         /// life PAYMENT, not damage, so it emits PlayerLostHealthEvent and must
-        /// never trip a "when the player takes damage" reaction. A lethal cost is
+        /// never trip a "when the player takes damage" reaction (frenzy is "loses
+        /// health", so it counts both). A lethal cost is
         /// allowed — Health can reach 0, which ends the game like any other.
         /// </summary>
         public static void LosePlayerHealth(Player target, int amount, List<GameEvent> events)
         {
             if (amount <= 0) return;
 
+            target.HealthLosses++;
             target.Health -= amount;
             if (target.Health < 0)
             {

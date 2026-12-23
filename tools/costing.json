@@ -108,6 +108,18 @@
       "ramp": 5,
       "note": "DRAWBACK - subtracted. Same idea as bloodprice."
     },
+    "sacrifice": {
+      "base": 25,
+      "per": 0,
+      "ramp": 0,
+      "note": "DRAWBACK - subtracted. A flat price (sacrifice is 1 or 0): about a 1-energy guy, since you feed it your worst one."
+    },
+    "summonEachLane": {
+      "base": 175,
+      "per": 0,
+      "ramp": 0,
+      "note": "Flat, charged when summonEachLaneCardId is set: five 3/1 bodies at 35 each. The summoned card's own stats aren't read, so retune this if a spell ever summons something else."
+    },
     "destroy": {
       "base": 95,
       "per": 0,
@@ -125,7 +137,11 @@
     "_comment": "Ability ids and field names whose cost is SUBTRACTED from the card rather than added. The dial IS the estimate of what the downside is worth - there is no separate refund rate or cap, so if a drawback is mispriced, change its dial.",
     "ids": [
       "bloodprice",
-      "lifeCost"
+      "lifeCost",
+      "sacrifice",
+      "recoil",
+      "lifebound",
+      "bleed"
     ]
   },
   "grantedAbilityNote": "A spell's grantAbilityId is priced with that ability's own dials, at face value.",

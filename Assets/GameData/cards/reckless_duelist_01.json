@@ -1,0 +1,24 @@
+{
+  "cardId": "reckless_duelist_01",
+  "type": "guy",
+  "displayName": "Reckless Duelist",
+  "energyCost": 3,
+  "goldCost": 70,
+  "description": "At the start of your turn, you lose 3 health.",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 6,
+  "baseHealth": 2,
+  "abilities": [
+    {
+      "id": "bleed",
+      "x": 3
+    }
+  ],
+  "killRewardGold": 30
+}

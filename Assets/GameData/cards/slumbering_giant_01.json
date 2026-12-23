@@ -4,7 +4,7 @@
   "displayName": "Slumbering Giant",
   "energyCost": 7,
   "goldCost": 460,
-  "description": "Whenever this deals damage, it gains +5 attack.",
+  "description": "Whenever this takes damage, it gains +5 attack.",
   "rarity": "Mythic",
   "heroes": [],
   "archetypes": [
@@ -16,7 +16,7 @@
   "baseHealth": 14,
   "abilities": [
     {
-      "id": "bloodlust",
+      "id": "enrage",
       "x": 5
     }
   ],

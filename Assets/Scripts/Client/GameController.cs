@@ -283,6 +283,12 @@ namespace Game.Client
                 _board.Animator.SetRedraw(RedrawNow);
             }
             _board.Animator.Cancel();   // nothing from a previous match plays into this one
+            if (_sacrifice == null)
+            {
+                _sacrifice = new SacrificePicker();
+                _sacrifice.Build(_board, _db, _skins, OnSacrificePicked, CancelSacrifice);
+            }
+            _sacrifice.Close();
             if (_shop == null)
             {
                 _shop = new ShopView();
@@ -346,19 +352,18 @@ namespace Game.Client
         /// Casts a spell at whatever it was dropped on. Both target ids may be
         /// -1 (an untargeted spell like Research); the resolver is the referee
         /// on whether this spell was allowed to point at that, and its rejection
-        /// is what the player sees.
+        /// is what the player sees. A spell that costs a guy isn't sent yet: the
+        /// player picks the guy first (GameController.Sacrifice.cs).
         /// </summary>
         public void CastSpell(CardInstance card, int targetCardInstanceId, int targetPlayerId)
         {
             if (_server.State.IsGameOver) return;
+            if (PickingSacrifice) return;   // one cast at a time (keyboard; the picker blocks clicks)
             if (RejectDuringNewTurnPause()) return;
 
             _board.ShowMessage("");
-            if (Act(new PlayCardCommand(
-                ActingPlayerId, card.InstanceId,
-                LaneIndex: -1, SlotIndex: -1,
-                TargetCardInstanceId: targetCardInstanceId,
-                TargetPlayerId: targetPlayerId))) _board.MarkSending(card.InstanceId);
+            if (!TryBeginSacrifice(card, targetCardInstanceId, targetPlayerId))
+                SendSpell(ActingPlayerId, card.InstanceId, targetCardInstanceId, targetPlayerId);
 
             Redraw();
         }
@@ -432,6 +437,7 @@ namespace Game.Client
         public void EndPhase()
         {
             if (_server.State.IsGameOver) return;
+            if (PickingSacrifice) return;   // Space mid-pick must not end the turn under it
             if (RejectDuringNewTurnPause()) return;
             _board.ShowMessage("");
             Act(new EndPhaseCommand(ActingPlayerId, _server.State.SlotIndex, _server.State.RotationIndex));
@@ -566,6 +572,7 @@ namespace Game.Client
         /// panel, overlay) — leaving for the room or the menu.</summary>
         private void HideMatchViews()
         {
+            _sacrifice?.Close();
             _board?.SetVisible(false);
             _shop?.SetVisible(false);
             _augment?.SetVisible(false);
@@ -589,6 +596,7 @@ namespace Game.Client
             _board?.TickEventBanner();
             _board?.TickTurnPopup();
             _board?.TickAmbient();
+            TickSacrifice();   // the "choose a guy to sacrifice" prompt (GameController.Sacrifice.cs)
 
 #if ENABLE_INPUT_SYSTEM
             bool devTogglePressed = UnityEngine.InputSystem.Keyboard.current?.f1Key.wasPressedThisFrame ?? false;
@@ -858,6 +866,7 @@ namespace Game.Client
         {
             if (_server?.State == null) return;
             _board.Redraw(_server.State, ActingPlayerId);
+            _sacrifice?.MarkStale();   // its copies of the cards just went out of date
 
             // The shop/augment screens wait out GameState.InterludeOpensUtc, so the
             // board (and the combat that just resolved) stays up for a moment.

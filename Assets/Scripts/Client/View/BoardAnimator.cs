@@ -18,8 +18,9 @@ namespace Game.Client.View
     ///   2. Redraw to the new state.
     ///   3. On the NEW board: cards put back on top / the bottom of a deck or
     ///      discarded fly off, drawn cards fly in from the deck, played guys pop
-    ///      into their slot (the opponent's fly in from their hand), cards shuffled
-    ///      into a deck fly onto the pile.
+    ///      into their slot (the opponent's fly in from their hand), guys that
+    ///      moved slide over from their old slot, cards shuffled into a deck fly
+    ///      onto the pile.
     ///
     /// The rules never wait for any of this — the state is already final. While a
     /// batch plays the board ignores clicks, and every Redraw anyone asks for is
@@ -44,6 +45,7 @@ namespace Game.Client.View
         const float DeathTime = 0.38f;
         const float FloatTextTime = 0.85f;
         const float FloatTextRise = 46f;
+        const float BuffTextLift = 36f;          // px: a "+5/+0" starts this far above a "-3" landing with it
         const float SpellFlyTime = 0.22f;        // every spell: out of the caster's hand to the side of the board...
         const float SpellAimTime = 0.18f;        // ...a line shoots to its target...
         const float SpellHoldTime = 0.8f;        // ...held this long, then its effects land as it fades
@@ -55,6 +57,8 @@ namespace Game.Client.View
         const float DiscardTime = 0.45f;
         const float PlayPopTime = 0.22f;
         const float OpponentPlayFlyTime = 0.3f;
+        const float PlacedStagger = 0.08f;       // several guys put on the board at once: the next sets off this soon after
+        const float MoveSlideTime = 0.35f;       // a guy already on the board changing slots
         const float GoldPulseTime = 0.16f;       // the goldgen guy bumps...
         const float CoinFlyTime = 0.45f;         // ...and a coin arcs to its hero
         const float GoldStagger = 0.18f;
@@ -113,6 +117,7 @@ namespace Game.Client.View
                     case PlayerLostHealthEvent _:
                     case SpellCastEvent _:
                     case CardPlayedEvent _:
+                    case CardMovedEvent _:
                     case CardDrawnEvent _:
                     case CardConjuredEvent _:
                     case CardTutoredEvent _:
@@ -188,8 +193,10 @@ namespace Game.Client.View
             _batchSpeed = Mathf.Clamp((float)swings / RelaxedSwingCount, 1f, MaxCombatSpeedUp);
 
             // Cards leaving a hand are lifted onto the fx layer now, while their
-            // views still exist — the redraw below would destroy them.
+            // views still exist — the redraw below would destroy them. A guy that
+            // moves keeps its view, so only where it stood has to be remembered.
             var leaving = new Dictionary<int, RectTransform>();
+            var movedFrom = new Dictionary<int, Vector3>();
             foreach (var e in events)
             {
                 switch (e)
@@ -197,6 +204,11 @@ namespace Game.Client.View
                     case CardPutOnTopOfDeckEvent t: leaving[t.CardInstanceId] = Lift(t.PlayerId, t.CardInstanceId); break;
                     case CardPutOnBottomOfDeckEvent b: leaving[b.CardInstanceId] = Lift(b.PlayerId, b.CardInstanceId); break;
                     case CardDiscardedEvent d: leaving[d.CardInstanceId] = Lift(d.PlayerId, d.CardInstanceId); break;
+                    case CardMovedEvent m:
+                        var standing = _board.FindCardView(m.CardInstanceId);
+                        if (standing != null && !_board.IsInHandView(m.CardInstanceId))
+                            movedFrom[m.CardInstanceId] = standing.position;
+                        break;
                 }
             }
 
@@ -208,7 +220,7 @@ namespace Game.Client.View
             _redraw?.Invoke();
             _board.SettleLayout();
 
-            yield return PlayOnNewBoard(events, leaving);
+            yield return PlayOnNewBoard(events, leaving, movedFrom);
             yield return WaitForParallel();
 
             foreach (var ghost in leaving.Values)
@@ -303,7 +315,9 @@ namespace Game.Client.View
                     break;
                 case CardBuffedEvent b when b.AttackChange != 0 || b.HealthChange != 0:
                     bool up = b.AttackChange + b.HealthChange > 0;
-                    FloatOnCard(b.CardInstanceId, $"{Signed(b.AttackChange)}/{Signed(b.HealthChange)}", up ? HealColor : DamageColor);
+                    // Lifted: attack gained from being hit lands on the same beat as the hit's number.
+                    FloatOnCard(b.CardInstanceId, $"{Signed(b.AttackChange)}/{Signed(b.HealthChange)}", up ? HealColor : DamageColor,
+                                BuffTextLift);
                     break;
                 case PlayerDamagedEvent pd when pd.Amount > 0:
                     _board.ShakeHero(pd.PlayerId);
@@ -589,7 +603,8 @@ namespace Game.Client.View
         // Phase 3: the new board
         // ------------------------------------------------------------------
 
-        IEnumerator PlayOnNewBoard(List<GameEvent> events, Dictionary<int, RectTransform> leaving)
+        IEnumerator PlayOnNewBoard(List<GameEvent> events, Dictionary<int, RectTransform> leaving,
+                                   Dictionary<int, Vector3> movedFrom)
         {
             int viewer = _board.ViewerId;
 
@@ -617,6 +632,19 @@ namespace Game.Client.View
                     case CardPlacedOnBoardEvent pl: Hide(pl.CardInstanceId); break;
                 }
             }
+
+            // Guys that moved wait where they stood (in plain sight) until their turn
+            // to slide. One that died on arrival has no view here, so it's skipped: it
+            // already faded out on the old board, where it was last seen.
+            var moving = new Dictionary<int, (RectTransform view, Vector3 home)>();
+            foreach (var from in movedFrom)
+            {
+                var view = _board.FindCardView(from.Key);
+                if (view == null || hidden.ContainsKey(from.Key)) continue;
+                moving[from.Key] = (view, view.localPosition);
+                view.position = from.Value;
+            }
+
             // The opponent's newest cards are the right-most backs.
             var backs = _board.OpponentHandBacks();
             var arrivingBacks = new Queue<RectTransform>();
@@ -649,6 +677,15 @@ namespace Game.Client.View
                         }
                         break;
 
+                    case CardMovedEvent m:
+                        if (moving.TryGetValue(m.CardInstanceId, out var mover))
+                        {
+                            moving.Remove(m.CardInstanceId);
+                            yield return WaitForParallel();   // the played guy it reacts to lands first
+                            yield return Slide(mover.view, mover.home);
+                        }
+                        break;
+
                     case CardDrawnEvent d:
                         yield return Arrive(d.PlayerId, d.CardInstanceId, _board.DeckPoint(d.PlayerId), hidden, arrivingBacks);
                         break;
@@ -667,12 +704,15 @@ namespace Game.Client.View
                         break;
 
                     case CardPlacedOnBoardEvent pl:
-                        // Rubble Master's Clutter: dropped onto the slot from mid-board.
+                        // Dropped onto the slot from mid-board: Rubble Master's Clutter, or a
+                        // summon filling several lanes, whose guys fan out overlapping.
                         if (hidden.TryGetValue(pl.CardInstanceId, out var placed))
                         {
                             hidden.Remove(pl.CardInstanceId);
-                            yield return FlyIn(placed.group, placed.alpha, _board.ScreenPoint(new Vector2(0.5f, 0.5f)),
-                                               OpponentPlayFlyTime, 0.5f);
+                            StartCoroutine(FlyIn(placed.group, placed.alpha, _board.ScreenPoint(new Vector2(0.5f, 0.5f)),
+                                                 OpponentPlayFlyTime, 0.5f));
+                            _parallelUntil = Mathf.Max(_parallelUntil, Time.unscaledTime + OpponentPlayFlyTime / Speed);
+                            yield return Wait(PlacedStagger);
                         }
                         break;
                 }
@@ -736,6 +776,17 @@ namespace Game.Client.View
                 float k = EaseOut(t);
                 rect.localPosition = Vector3.Lerp(start, home, k);
                 rect.localScale = baseScale * Mathf.Lerp(startScale, 1f, k);
+            });
+        }
+
+        /// <summary>A guy that changed slots, waiting where it used to stand, slides to its new one.</summary>
+        IEnumerator Slide(RectTransform view, Vector3 home)
+        {
+            if (view == null) yield break;
+            Vector3 start = view.localPosition;
+            yield return Tween(MoveSlideTime, t =>
+            {
+                if (view != null) view.localPosition = Vector3.Lerp(start, home, EaseInOut(t));
             });
         }
 
@@ -862,10 +913,10 @@ namespace Game.Client.View
             if (image != null) image.enabled = visible;
         }
 
-        void FloatOnCard(int instanceId, string text, Color color)
+        void FloatOnCard(int instanceId, string text, Color color, float lift = 0f)
         {
             var view = _board.FindCardView(instanceId);
-            if (view != null) FloatAt(view.position, text, color, 30);
+            if (view != null) FloatAt(view.position + Vector3.up * lift, text, color, 30);
         }
 
         /// <summary>A number/word that rises and fades by itself.</summary>

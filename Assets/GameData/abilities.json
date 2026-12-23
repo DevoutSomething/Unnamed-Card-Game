@@ -174,7 +174,7 @@
       "costBase": 15,
       "costPerX": 10,
       "costRamp": 0,
-      "costNote": "StartOfTurn fires on all FOUR of a player's action slots per rotation."
+      "costNote": "StartOfTurn fires once after each combat, so TWICE per rotation - not on every phase."
     },
     {
       "abilityId": "heroregen",
@@ -198,7 +198,7 @@
       "costBase": 10,
       "costPerX": 2,
       "costRamp": 0,
-      "costNote": "X is GOLD. StartOfTurn, so goldgen:10 returns 40 a rotation, not 10."
+      "costNote": "X is GOLD. StartOfTurn fires after each combat, so goldgen:10 returns 20 a rotation."
     },
     {
       "abilityId": "goldsteal",
@@ -452,6 +452,114 @@
       "costPerX": 5,
       "costRamp": 0,
       "costNote": "Symmetric - the enemy draws as many as you, so it is roughly a third of one-sided draw (15/15/0)."
+    },
+    {
+      "abilityId": "enrage",
+      "displayName": "Enrage",
+      "description": "Whenever this takes damage, it permanently gains +{X} attack.",
+      "trigger": "OnDamaged",
+      "effect": "BuffAttack",
+      "target": "Self",
+      "costBase": 15,
+      "costPerX": 15,
+      "costRamp": 5,
+      "costNote": "Any damage counts, once per hit it survives. Priced like bloodlust: it needs a big body, which the stats already pay for."
+    },
+    {
+      "abilityId": "spoils",
+      "displayName": "Spoils",
+      "description": "Whenever this deals damage to the enemy hero, draw {X} card(s).",
+      "trigger": "OnDamageHero",
+      "effect": "DrawCard",
+      "target": "Owner",
+      "costBase": 35,
+      "costPerX": 25,
+      "costRamp": 0,
+      "costNote": "Repeats every combat it isn't blocked, so well above a one-shot draw (15/15/0). An estimate."
+    },
+    {
+      "abilityId": "recoil",
+      "displayName": "Recoil",
+      "description": "Whenever this deals damage to the enemy hero, you lose {X} health.",
+      "trigger": "OnDamageHero",
+      "effect": "LoseHealth",
+      "target": "Owner",
+      "costBase": 5,
+      "costPerX": 5,
+      "costRamp": 0,
+      "costNote": "DRAWBACK - subtracted. Only paid when the hit lands, so cheaper per point than bloodprice."
+    },
+    {
+      "abilityId": "restless",
+      "displayName": "Restless",
+      "description": "Whenever your opponent plays a guy, this moves to a random empty slot on your side.",
+      "trigger": "OnEnemyGuyPlayed",
+      "effect": "MoveToRandomSlot",
+      "target": "Self",
+      "costBase": 5,
+      "costPerX": 0,
+      "costRamp": 0,
+      "costNote": "X is unused. Dodges a blocker as often as it runs into one, so nearly free."
+    },
+    {
+      "abilityId": "inspire",
+      "displayName": "Inspire",
+      "description": "Your other guys get +{X} attack while this is on the board.",
+      "trigger": "Passive",
+      "effect": "BuffAttack",
+      "target": "OwnedGuys",
+      "costBase": 40,
+      "costPerX": 30,
+      "costRamp": 10,
+      "costNote": "CONTINUOUS aura, stacks across copies, ends when the guy dies. Worth grows with how many guys you have out - an estimate."
+    },
+    {
+      "abilityId": "darkpact",
+      "displayName": "Dark Pact",
+      "description": "At the start of your turn, draw {X} card(s) and lose health equal to the cost.",
+      "trigger": "StartOfTurn",
+      "effect": "DrawCardPayLife",
+      "target": "Owner",
+      "costBase": 60,
+      "costPerX": 40,
+      "costRamp": 10,
+      "costNote": "Twice a rotation for as long as it lives, with the health already netted off. An estimate."
+    },
+    {
+      "abilityId": "lifebound",
+      "displayName": "Lifebound",
+      "description": "Gets -{X}/-{X} for each health you have.",
+      "trigger": "Passive",
+      "effect": "StatsMinusOwnHealth",
+      "target": "Self",
+      "costBase": 3200,
+      "costPerX": 0,
+      "costRamp": 0,
+      "costNote": "DRAWBACK - subtracted. Tuned by hand to cancel a 20/20 body's stat surcharge (3450) down to a 4-energy Legendary's budget; retune it if it ever goes on another body."
+    },
+    {
+      "abilityId": "bleed",
+      "displayName": "Bleed",
+      "description": "At the start of your turn, you lose {X} health.",
+      "trigger": "StartOfTurn",
+      "effect": "LoseHealth",
+      "target": "Owner",
+      "costBase": 10,
+      "costPerX": 10,
+      "costRamp": 0,
+      "costNote": "DRAWBACK - subtracted. Twice a rotation while it lives, but a fragile guy rarely lives long."
+    },
+    {
+      "abilityId": "frenzy",
+      "displayName": "Frenzy",
+      "description": "Whenever you lose health, this gets +{X} attack and Overkill until the next combat ends.",
+      "trigger": "OnOwnerLoseHealth",
+      "effect": "FrenzyUntilCombatEnd",
+      "target": "Self",
+      "costBase": 30,
+      "costPerX": 20,
+      "costRamp": 5,
+      "costNote": "Once per separate loss, whatever its size. Temporary, so worth mostly its overkill plus a point or two of attack - an estimate."
     }
   ]
 }

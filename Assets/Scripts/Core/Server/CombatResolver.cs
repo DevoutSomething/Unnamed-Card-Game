@@ -13,11 +13,16 @@ namespace Game.Core.Server
             {
                 Lane lane = state.Lanes[laneIndex];
 
+                // What the lanes before this one changed (a Guildmaster died, a hero
+                // lost health) counts from here on.
+                ContinuousStats.Sync(state, events);
+
                 // Start-of-combat abilities (growth, heals, guy/hero damage)
                 // fire before anyone swings, then their casualties are cleared.
                 StartOfCombatPhase(state, lane, events);
                 ProcessDeaths(state, lane, events);
                 if (CheckGameEnd(state, events)) return;
+                ContinuousStats.Sync(state, events);
 
                 // The whole lane fights at once: every guy swings, THEN the dead
                 // are cleared — nobody is gone before everyone has hit.
@@ -25,6 +30,8 @@ namespace Game.Core.Server
                 ProcessDeaths(state, lane, events);
                 if (CheckGameEnd(state, events)) return;
             }
+
+            ContinuousStats.EndCombat(state, events);   // "until the next combat is over"
         }
 
         // ------------------------------------------------------------------
@@ -82,7 +89,10 @@ namespace Game.Core.Server
                     int before = victim.Health;
                     MutationHelper.DealCombatDamageToPlayer(victim, heroDamage, events);
                     if (victim.Health < before)
+                    {
                         MutationHelper.QueueHandChoices(state, card, AbilityTrigger.OnDamageHero, events);
+                        CommandResolver.ApplyOwnerHeroHitEffects(state, card, events);
+                    }
                 }
             }
         }
@@ -122,7 +132,8 @@ namespace Game.Core.Server
         ///      lane for pierce, the hero if nothing's in the way / precision);
         ///   2. every swing lands (a guy already dropped to 0 this round still takes
         ///      the hit — it was standing when the round began);
-        ///   3. thorns bounce back, all at once, after every swing has landed.
+        ///   3. thorns bounce back, all at once, after every swing has landed;
+        ///   4. attack gained from the round (enrage, bloodlust) is added.
         /// A guy killed in round 0 still gets its round-0 swing; extra swings need it
         /// alive. Lifesteal pays out once at the end; the caller then clears the dead.
         /// </summary>
@@ -149,19 +160,33 @@ namespace Game.Core.Server
                     targets.Add(attack.PickTargets());   // all picked before any swing lands
                 }
 
+                int swingsFrom = events.Count;
                 for (int i = 0; i < swinging.Count; i++)
                     swinging[i].Swing(targets[i], round, thorns);
+                int swingsTo = events.Count;
 
                 foreach (var (target, amount, sourceId) in thorns)
                     MutationHelper.DealDirectDamage(target, amount, sourceId, events);
                 thorns.Clear();
 
-                // Bloodlust lands after the whole round, so a guy that grows from
-                // its hit can't hit harder in the same round it grew in.
+                // Attack gained from this round lands after all of it, so a guy that
+                // grows from a hit can't hit harder in the same round it grew in.
+                foreach (var card in LivingLaneCards(lane))
+                    MutationHelper.ApplyEnrage(card, CountHits(card, events, swingsFrom, swingsTo), events);
                 foreach (var attack in swinging) attack.EndRound();
             }
 
             foreach (var attack in attacks) attack.Finish();
+        }
+
+        /// <summary>How many of a round's swings hurt this card, read off the events
+        /// they emitted (a dodge or full armour emits no CardDamagedEvent).</summary>
+        private static int CountHits(CardInstance card, List<GameEvent> events, int from, int to)
+        {
+            int hits = 0;
+            for (int i = from; i < to; i++)
+                if (events[i] is CardDamagedEvent hit && hit.CardInstanceId == card.InstanceId) hits++;
+            return hits;
         }
 
         /// <summary>
@@ -197,6 +222,9 @@ namespace Game.Core.Server
             // can tell whether the swing hurt anything (a dodge or full armour doesn't).
             int _damageAtSwingStart;
 
+            // This round's swing took health off the enemy hero.
+            bool _hurtHero;
+
             public readonly int Swings;
 
             public Attack(GameState state, int laneIndex, CardInstance attacker, Sublane foes, List<GameEvent> events)
@@ -217,7 +245,8 @@ namespace Game.Core.Server
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.HitAllInLane, AbilityTarget.EnemiesInLane) > 0;
                 _robPerDamage = AbilityRuntime.Sum(
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.StealGold, AbilityTarget.Owner);
-                _overkill = AbilityRuntime.Sum(
+                // A frenzied guy has overkill for as long as the frenzy lasts.
+                _overkill = attacker.FrenzyBonus > 0 || AbilityRuntime.Sum(
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.Overkill, AbilityTarget.EnemyPlayer) > 0;
                 _lifestealPerX = AbilityRuntime.Sum(
                     attacker, AbilityTrigger.OnAttack, AbilityEffect.LifeSteal, AbilityTarget.Self);
@@ -250,6 +279,7 @@ namespace Game.Core.Server
                               List<(CardInstance target, int amount, int sourceId)> thorns)
             {
                 _damageAtSwingStart = _lifestealDamage;
+                _hurtHero = false;
                 if (targets.Count == 0)
                 {
                     Announce(-1, _foe.Id, round);
@@ -299,15 +329,20 @@ namespace Game.Core.Server
             }
 
             /// <summary>
+            /// What this round's swing earned, once the whole round has landed.
             /// Bloodlust: +X attack, permanently, for each swing that put damage on a
             /// guy or the hero — once per swing however many guys a pierce or an
             /// overkill chain reached, so a double tap can grow twice. Never onto a
             /// corpse (thorns this round may have killed it).
+            /// Hero hits: recoil and spoils, once per swing that hurt the hero, even
+            /// if the guy died swinging — it did deal the damage.
             /// </summary>
             public void EndRound()
             {
                 if (_bloodlustPerHit > 0 && _lifestealDamage > _damageAtSwingStart && _attacker.CurrentHealth > 0)
                     MutationHelper.ApplyStatModifier(_attacker, _bloodlustPerHit, 0, _events);
+                if (_hurtHero)
+                    CommandResolver.ApplyOwnerHeroHitEffects(_state, _attacker, _events);
             }
 
             /// <summary>Lifesteal, once, after every round — and never onto a corpse.</summary>
@@ -334,7 +369,10 @@ namespace Game.Core.Server
                 _lifestealDamage += healthBefore - _foe.Health;
                 // "Whenever this deals damage to a hero" (the Trasher) — only on a real hit.
                 if (_foe.Health < healthBefore)
+                {
+                    _hurtHero = true;
                     MutationHelper.QueueHandChoices(_state, _attacker, AbilityTrigger.OnDamageHero, _events);
+                }
                 if (_robPerDamage > 0 && damage > 0)
                     MutationHelper.StealGold(_owner, _foe, damage * _robPerDamage, _events);
             }

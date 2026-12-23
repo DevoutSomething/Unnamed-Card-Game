@@ -1,0 +1,28 @@
+{
+  "cardId": "looming_death_01",
+  "type": "guy",
+  "displayName": "Looming Death",
+  "energyCost": 4,
+  "goldCost": 260,
+  "description": "Overkill. Gets -1/-1 for each health you have.",
+  "rarity": "Legendary",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 20,
+  "baseHealth": 20,
+  "abilities": [
+    {
+      "id": "overkill",
+      "x": 1
+    },
+    {
+      "id": "lifebound",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 80
+}

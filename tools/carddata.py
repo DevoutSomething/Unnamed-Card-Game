@@ -82,7 +82,8 @@ CARD_KEY_ORDER = [
     "baseAttack", "baseHealth", "abilities", "killRewardGold",
     # spell-only
     "spellTarget", "damageAmount", "healAmount", "buffAttack", "buffHealth", "drawCount",
-    "lifeCost", "tutorCount", "destroy", "destroyStatLimit", "enemyDeckCardId", "enemyDeckCardCount",
+    "lifeCost", "sacrifice", "tutorCount", "destroy", "destroyStatLimit",
+    "summonEachLaneCardId", "enemyDeckCardId", "enemyDeckCardCount",
     "grantAbilityId", "grantAbilityX",
     # shared, last
     "conjure",
@@ -97,7 +98,8 @@ ALWAYS_BOTH = ["cardId", "type", "displayName", "energyCost", "goldCost",
 
 # Optional spell fields: written only when non-zero / non-blank.
 SPELL_EFFECT_FIELDS = ["damageAmount", "healAmount", "buffAttack", "buffHealth",
-                       "drawCount", "lifeCost", "tutorCount", "destroy", "destroyStatLimit"]
+                       "drawCount", "lifeCost", "sacrifice", "tutorCount", "destroy",
+                       "destroyStatLimit"]
 
 CONJURE_DEFAULTS = {
     "count": 0, "kind": "Any", "rarityFilter": "Any", "rarity": "Common",
@@ -176,8 +178,9 @@ def canonical_card(card: dict) -> dict:
             continue
 
         # Guy-only fields never appear on a spell, and vice versa.
-        if is_guy and key in ("spellTarget", *SPELL_EFFECT_FIELDS, "enemyDeckCardId",
-                              "enemyDeckCardCount", "grantAbilityId", "grantAbilityX"):
+        if is_guy and key in ("spellTarget", *SPELL_EFFECT_FIELDS, "summonEachLaneCardId",
+                              "enemyDeckCardId", "enemyDeckCardCount",
+                              "grantAbilityId", "grantAbilityX"):
             continue
         if not is_guy and key in ALWAYS_GUY:
             continue
@@ -197,6 +200,9 @@ def canonical_card(card: dict) -> dict:
         if key == "grantAbilityId" and str(value).strip():
             out["grantAbilityId"] = value
             out["grantAbilityX"] = int(card.get("grantAbilityX", 1) or 1)
+            continue
+        if key == "summonEachLaneCardId" and str(value or "").strip():
+            out["summonEachLaneCardId"] = value
             continue
         if key == "enemyDeckCardId" and str(value).strip() and card.get("enemyDeckCardCount"):
             out["enemyDeckCardId"] = value
@@ -513,7 +519,7 @@ def find_behaviour(wired: dict, trigger: str, effect: str, target: str) -> Behav
 TRIGGER_TEXT = {
     "Passive": "always on",
     "OnPlay": "when this is played",
-    "OnDamaged": "when this takes combat damage",
+    "OnDamaged": "when this takes damage",
     "OnAttack": "when this deals combat damage",
     "OnKill": "when this kills a guy",
     "OnDeath": "when this dies",
@@ -523,6 +529,8 @@ TRIGGER_TEXT = {
     "EndOfTurn": "at the end of your turn",
     "OnDamageHero": "when this damages the enemy hero",
     "DrawStep": "when you draw at the start of your turn",
+    "OnEnemyGuyPlayed": "whenever your opponent plays a guy",
+    "OnOwnerLoseHealth": "whenever you lose health",
 }
 
 EFFECT_TEXT = {
@@ -551,6 +559,10 @@ EFFECT_TEXT = {
     "StatsPerEnemyDeckCard": "get +X/+X per card in the enemy's deck",
     "PlaceCardOnEnemyBoard": "put X copies of a card into empty enemy slots",
     "AttackPerEnemyHandCard": "get +X attack per card in the enemy's hand",
+    "MoveToRandomSlot": "move to a random empty slot on its own side",
+    "DrawCardPayLife": "draw X card(s) and lose life equal to each one's cost",
+    "StatsMinusOwnHealth": "get -X/-X per point of your current health",
+    "FrenzyUntilCombatEnd": "get +X attack and overkill until the next combat ends",
 }
 
 TARGET_TEXT = {
@@ -567,11 +579,16 @@ TARGET_TEXT = {
     ANY_TARGET: "any target",
 }
 
+# A guy carrying this passive doesn't buff itself, unlike an OwnedGuys augment.
+_OTHER_GUYS_TRIPLE = ("Passive", "BuffAttack", "OwnedGuys")
+
 # Effects whose own wording already names who it lands on — tacking a target
 # phrase onto "attack the enemy hero directly" reads like a machine wrote it.
 _SELF_EVIDENT = {"ReduceDamage", "LifeSteal", "HitAllInLane", "Overkill", "ExtraAttack",
                  "TargetPlayer", "Instakill", "StatsPerEnemyDeckCard",
-                 "AttackPerEnemyHandCard", "PlaceCardOnEnemyBoard"}
+                 "AttackPerEnemyHandCard", "PlaceCardOnEnemyBoard",
+                 "MoveToRandomSlot", "DrawCardPayLife", "StatsMinusOwnHealth",
+                 "FrenzyUntilCombatEnd"}
 
 
 def describe_triple(trigger: str, effect: str, target: str) -> str:
@@ -580,6 +597,8 @@ def describe_triple(trigger: str, effect: str, target: str) -> str:
     if effect in _SELF_EVIDENT or target == "Self" and effect in _SELF_EVIDENT:
         return f"{when} → {what}"
     who = TARGET_TEXT.get(target, target)
+    if (trigger, effect, target) == _OTHER_GUYS_TRIPLE:
+        who = "your other guys"
     joiner = "for" if effect in ("GainGold", "StealGold", "DrawCard", "GainEnergy",
                                  "ForceTopDeck", "ForceBottomDeck", "ForceDiscard",
                                  "AddCardToDeck", "LoseHealth") else "to"

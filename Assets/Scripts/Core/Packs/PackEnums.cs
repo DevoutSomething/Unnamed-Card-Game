@@ -31,7 +31,7 @@ namespace Game.Core.Packs
 
     /// <summary>
     /// What the player is allowed to do with what a slot rolled. Also sets the
-    /// slot's realization factor when pricing — see docs/PACKS_DESIGN.md.
+    /// slot's realization factor when pricing — see docs/MAKING_PACKS.md.
     /// Any is the zero value: today's behaviour, and the default.
     /// </summary>
     public enum KeepMode

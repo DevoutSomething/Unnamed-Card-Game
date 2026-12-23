@@ -7,7 +7,7 @@ namespace Game.Core.Abilities
     {
         Passive,        // always on (checked when relevant, e.g. damage reduction)
         OnPlay,         // when the card enters a lane
-        OnDamaged,      // when this card takes combat damage
+        OnDamaged,      // when this card takes combat damage (enrage: ANY damage)
         OnAttack,       // when this card deals combat damage
         OnKill,         // when this card kills another card
         OnDeath,        // when this card dies
@@ -18,6 +18,8 @@ namespace Game.Core.Abilities
         OnDamageHero,   // whenever this card deals damage to the enemy hero (attacks or abilities)
         DrawStep,       // the regular draw in the draw step at the top of each stretch (CommandResolver.DrawStep) — e.g. Study Habit's extra card
         OnSpellCastInHand, // the owner casts a spell while this card sits in their HAND (Spellbound Colossus)
+        OnEnemyGuyPlayed, // the opponent played a guy from hand while this is on the board (Skittish Cutthroat)
+        OnOwnerLoseHealth, // each separate time the owner loses health, damage or payment, while this is on the board (Vengeful Revenant)
     }
 
     /// <summary>What an ability does. Magnitude comes from AbilityRef.X.</summary>
@@ -52,6 +54,10 @@ namespace Game.Core.Abilities
         ReduceCost,     // this card costs X less, floor 0; a hand-only discount, undone if it goes back to the deck (spellcheapen)
         IncreaseEnemySpellCost, // while this guy is on the board, the enemy's spells cost X more; stacks, kept in step (spelltax)
         ReduceFriendlySpellCost, // while this guy is on the board, its owner's spells cost X less, floor 0; stacks (spellfocus)
+        MoveToRandomSlot, // jump to a random other empty slot on its own side; X is unused (restless)
+        DrawCardPayLife, // draw X cards, losing life equal to each one's cost (darkpact)
+        StatsMinusOwnHealth, // -X/-X for each health its owner has, kept in step as it changes; 0 health = dead (lifebound)
+        FrenzyUntilCombatEnd, // +X attack and overkill until the next combat is over; stacks (frenzy)
     }
 
     /// <summary>Who an ability affects.</summary>
@@ -66,7 +72,8 @@ namespace Game.Core.Abilities
         EnemiesInLane,
         RandomEnemy,
         OwnedGuys,      // every guy the owner controls, anywhere on the board —
-                        // including ones played later (augments)
+                        // including ones played later (augments). On a guy
+                        // (inspire) it means the OTHER ones, while it lives.
         BothPlayers,    // the owner AND the enemy, each on their own (Stone Warden's entomb)
     }
 

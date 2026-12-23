@@ -95,7 +95,7 @@ namespace Game.Core.Events
     /// cards, or a rarity weight no card can satisfy. Not a player-facing
     /// problem and never a rejection: the pack still opens. It exists so the
     /// dev panel and the pack audit can show which filters have nothing behind
-    /// them, since v2 has no fallbacks by design (docs/PACKS_DESIGN.md).
+    /// them, since v2 has no fallbacks by design (docs/MAKING_PACKS.md).
     ///
     /// PackId is empty when the gap is in the SHOP lineup rather than inside one
     /// pack — a slot whose pool matched nothing, or an unreachable tier weight.</summary>

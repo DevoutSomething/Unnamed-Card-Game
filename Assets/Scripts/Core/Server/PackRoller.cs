@@ -32,6 +32,9 @@ namespace Game.Core.Server
         public List<RolledSlot> Slots = new List<RolledSlot>();
         /// <summary>Set when a transmute changed which pack this is.</summary>
         public string TransmutedFromPackId;
+        /// <summary>The tribe a <see cref="PackDefinition.OneTribe"/> pack
+        /// settled on; null for every other pack.</summary>
+        public string Tribe;
         /// <summary>Content gaps found while rolling: a slot that matched
         /// nothing, or a rarity weight that could never be hit. Surfaced as
         /// events so the dev panel and the audit can show them.
@@ -88,6 +91,20 @@ namespace Game.Core.Server
             var opened = ApplyPackTransmutes(state, pack, result);
             result.Pack = opened;
 
+            // A one-tribe pack settles on its tribe now, at the moment it is
+            // bought: every slot below then rolls inside that one tribe.
+            if (opened.OneTribe)
+            {
+                var tribes = TribesFor(opened, context);
+                if (tribes.Count == 0)
+                {
+                    result.Report($"'{opened.Id}' found no tribe big enough to fill it for hero " +
+                                  $"'{player.HeroId ?? "(none)"}'");
+                    return result;
+                }
+                result.Tribe = state.Rng.Pick(tribes);
+            }
+
             // 2. Roll each slot. Order matters only because a card taken by one
             //    slot is off the table for the next (unless duplicates are
             //    allowed), so a thin pool gives its best cards to whoever rolls
@@ -121,7 +138,7 @@ namespace Game.Core.Server
                 // `pool` is what is still spare after duplicate-prevention.
                 // Judging reachability on the depleted pool would report a
                 // content gap every time a pack simply used up its only Epic.
-                var matching = BuildPool(slot, context);
+                var matching = BuildPool(slot, context, result.Tribe);
                 // Always a separate list: picking removes from `pool`, and if
                 // the two aliased each other that would quietly empty
                 // `matching` too and make the next candidate report a content
@@ -171,17 +188,77 @@ namespace Game.Core.Server
         // ------------------------------------------------------------------
 
         /// <summary>Every card this slot's filter accepts, ignoring what the
-        /// rest of the pack has already taken.</summary>
-        static List<CardDefinition> BuildPool(PackSlot slot, PackContext context)
+        /// rest of the pack has already taken. <paramref name="tribe"/> narrows
+        /// it to one tribe, for a pack that rolled one; null = no narrowing.
+        /// Pricing asks this same question, so a price can't drift from what the
+        /// pack really deals.</summary>
+        public static List<CardDefinition> BuildPool(PackSlot slot, PackContext context,
+            string tribe = null)
         {
             var pool = new List<CardDefinition>();
             foreach (var def in CardCatalogRuntime.Pool)
             {
                 if (def == null) continue;
+                if (tribe != null && !def.HasTribe(tribe)) continue;
                 if (slot.Filter != null && !slot.Filter.Matches(def, context)) continue;
                 pool.Add(def);
             }
             return pool;
+        }
+
+        /// <summary>
+        /// Which tribes a <see cref="PackDefinition.OneTribe"/> pack could come
+        /// out as for this player: every tribe with enough different cards to
+        /// fill it. A tribe with two cards never makes a half-empty pack; it
+        /// joins in by itself once it has enough. Sorted by name, so host and
+        /// guest always agree on the order.
+        /// </summary>
+        public static List<string> TribesFor(PackDefinition pack, PackContext context)
+        {
+            var tribes = new List<string>();
+            if (pack == null || !pack.OneTribe) return tribes;
+
+            var known = new SortedSet<string>(System.StringComparer.Ordinal);
+            foreach (var def in CardCatalogRuntime.Pool)
+            {
+                if (def?.Tribes == null) continue;
+                foreach (string tribe in def.Tribes)
+                    if (!string.IsNullOrWhiteSpace(tribe)) known.Add(tribe);
+            }
+
+            foreach (string tribe in known)
+                if (TribeFills(pack, context, tribe)) tribes.Add(tribe);
+            return tribes;
+        }
+
+        static bool TribeFills(PackDefinition pack, PackContext context, string tribe)
+        {
+            var cards = new HashSet<string>();
+            int needed = 0;
+            foreach (var slot in pack.Slots)
+            {
+                if (!slot.IsCardSlot) continue;
+                var pool = BuildPool(slot, context, tribe);
+                if (pool.Count == 0) return false;
+                // A slot that may repeat a card never needs one of its own.
+                if (pack.AllowDuplicates || slot.AllowDuplicate ||
+                    !string.IsNullOrEmpty(slot.Link)) continue;
+                needed += slot.CandidateCount;
+                foreach (var def in pool) cards.Add(def.CardId);
+            }
+            return cards.Count >= needed;
+        }
+
+        /// <summary>Whether this pack would hand this player any card at all.
+        /// The shop asks before putting it on the shelf, so a hero with no
+        /// tribal cards never sees a Tribal Pack priced at nothing.</summary>
+        public static bool CanOpen(PackDefinition pack, PackContext context)
+        {
+            if (pack == null) return false;
+            if (pack.OneTribe) return TribesFor(pack, context).Count > 0;
+            foreach (var slot in pack.Slots)
+                if (slot.IsCardSlot && BuildPool(slot, context).Count > 0) return true;
+            return false;
         }
 
         // ------------------------------------------------------------------

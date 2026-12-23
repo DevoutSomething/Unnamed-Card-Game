@@ -281,6 +281,28 @@ def test_a_slot_can_filter_on_how_widely_a_card_is_shared() -> None:
 
 
 # ---------------------------------------------------------------------------
+# one-tribe packs
+# ---------------------------------------------------------------------------
+
+def test_a_pack_can_hold_one_random_tribe() -> None:
+    """The tribe is picked in the game when the pack is bought, so all the
+    authoring layer has to do is carry the flag to C# and through a GUI save."""
+    with model.scratch_registry():
+        pack = model.Pack(id="x", name="X", one_tribe=True,
+                          slots=model.Slot(hero_pool=True) * 3)
+        check("one_tribe reaches the C#",
+              "OneTribe = true" in gen_packs.generate([pack.resolved()], []))
+        ok, why = writer.round_trips([pack])
+        check("and round-trips through a GUI save", ok, why)
+        check("a derived pack inherits it", pack.derive("c", "C").resolved().one_tribe)
+
+    with model.scratch_registry():
+        plain = model.Pack(id="y", name="Y", slots=[model.Slot()])
+        check("an ordinary pack says nothing about it",
+              "OneTribe" not in gen_packs.generate([plain.resolved()], []))
+
+
+# ---------------------------------------------------------------------------
 # the shop lineup
 # ---------------------------------------------------------------------------
 

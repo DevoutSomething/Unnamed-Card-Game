@@ -1,0 +1,21 @@
+{
+  "cardId": "hired_blade_01",
+  "type": "guy",
+  "displayName": "Hired Blade",
+  "energyCost": 1,
+  "goldCost": 0,
+  "description": "",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [
+    "token"
+  ],
+  "baseAttack": 3,
+  "baseHealth": 1,
+  "abilities": [],
+  "killRewardGold": 0
+}

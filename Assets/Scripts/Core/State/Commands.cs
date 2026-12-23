@@ -1,6 +1,6 @@
 namespace Game.Core.Commands
 {
-    
+
 public abstract record Command(int PlayerId);
 
 /// <summary>Draft defaults false: the direct-resolver path (tests, headless
@@ -18,6 +18,8 @@ public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = f
 /// stand. Spells ignore those and use the Target fields instead: exactly one of
 /// TargetCardInstanceId / TargetPlayerId is set (or neither, for a spell that
 /// needs no target). -1 means "not targeting that kind of thing".
+/// SacrificeCardInstanceId: the caster's own guy that dies to pay for a spell
+/// with SacrificeGuy (Ritual Dagger); ignored by every other card.
 /// </summary>
 public record PlayCardCommand(
     int PlayerId,
@@ -25,7 +27,8 @@ public record PlayCardCommand(
     int LaneIndex,
     int SlotIndex = -1,
     int TargetCardInstanceId = -1,
-    int TargetPlayerId = -1
+    int TargetPlayerId = -1,
+    int SacrificeCardInstanceId = -1
 ) : Command(PlayerId);
 
 /// <summary>Ends the player's current action slot. SlotIndex / RotationIndex say
@@ -114,7 +117,8 @@ public record ForceEndHandChoicesCommand() : Command(-1);
 ///   "gold"/"addgold" (Value), "energy" (Value = cap, refilled), "health" (Value),
 ///   "draw" (Value cards), "give" (Arg = card id, into hand),
 ///   "skipdraft", "goto" (Arg = Shop | Augment | Event | Combat | Turn),
-///   "simpack" (Arg = pack id, Value = runs), and the shop-slot effects
+///   "addpack" (Arg = pack id: a free one on the shop shelf, opening the shop
+///   if needed), "simpack" (Arg = pack id, Value = runs), and the shop-slot effects
 ///   "rerolls" (Value = charges on every slot, plus the standing bonus),
 ///   "rerolls2" (the same on 2 random slots), "packstock" (Value added to every
 ///   unlocked slot), "rerollshop", "bumpshop" (Value = tiers).

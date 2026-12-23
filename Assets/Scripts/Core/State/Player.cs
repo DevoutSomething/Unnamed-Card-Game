@@ -7,6 +7,10 @@ namespace Game.Core.State {
         public int Id { get; }
         public int Health;
         public int MaxHealth;
+        // How many separate times this player has lost health this match, damage and
+        // payments alike (MutationHelper counts them). Frenzy reads the difference
+        // since it last looked, so it can tell one hit of 5 from five hits.
+        public int HealthLosses;
         public int Gold;
         public int CurrentEnergy;
         public int EnergyPerTurn;
@@ -38,7 +42,7 @@ namespace Game.Core.State {
         // removal cost's scaling (5, 10, 15, ...).
         //
         // The shop sells PACKS only — there are no individual card offers any
-        // more (docs/PACKS_DESIGN.md, phase 5). What is on sale lives in
+        // more (docs/MAKING_PACKS.md). What is on sale lives in
         // PackStock below, one entry per shop slot.
         public bool ShopReady;
         public int ShopRemovalsThisVisit;

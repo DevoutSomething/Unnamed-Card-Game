@@ -1,0 +1,28 @@
+{
+  "cardId": "vengeful_revenant_01",
+  "type": "guy",
+  "displayName": "Vengeful Revenant",
+  "energyCost": 7,
+  "goldCost": 290,
+  "description": "Blood Price 5. Whenever you lose health, this gets +1 attack and Overkill until the next combat ends.",
+  "rarity": "Mythic",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 9,
+  "baseHealth": 5,
+  "abilities": [
+    {
+      "id": "bloodprice",
+      "x": 5
+    },
+    {
+      "id": "frenzy",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 85
+}

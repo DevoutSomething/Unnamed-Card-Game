@@ -1,0 +1,18 @@
+{
+  "cardId": "ritual_dagger_01",
+  "type": "spell",
+  "displayName": "Ritual Dagger",
+  "energyCost": 2,
+  "goldCost": 35,
+  "description": "Sacrifice one of your guys. Deal 4 damage to anything.",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "AnyCharacter",
+  "damageAmount": 4,
+  "sacrifice": 1
+}
