@@ -41,6 +41,11 @@ namespace Game.Cards {
         /// owner's version of it.</summary>
         public System.Func<int, string> HeroOfPlayer;
 
+        /// <summary>The art a player equipped for a card: (player id, card id) ->
+        /// art id, null = nothing in particular. Set once by GameController from
+        /// the match's PlayerLook, so both players see each other's picks.</summary>
+        public System.Func<int, string, string> ArtOfPlayer;
+
         /// <summary>Fallback layout (the CardLayout whose id is <see cref="DefaultLayoutId"/>).</summary>
         public CardLayout DefaultLayout {
             get {
@@ -105,7 +110,8 @@ namespace Game.Cards {
             var arts = ArtsFor(card.CardId);
             string hero = inst != null ? HeroOfPlayer?.Invoke(inst.OwnerId) : null;
             string wanted = inst?.ArtId;
-            var art = PickArt(arts, hero, wanted);
+            string equipped = inst != null ? ArtOfPlayer?.Invoke(inst.OwnerId, card.CardId) : null;
+            var art = PickArt(arts, hero, wanted, equipped);
             if (!string.IsNullOrEmpty(wanted) && !HasArt(arts, wanted))
                 WarnOnce($"card '{card.CardId}' has no art '{wanted}', using the normal one.");
 
@@ -118,13 +124,23 @@ namespace Game.Cards {
 
         /// <summary>
         /// Which of a card's arts to show, most specific first:
-        ///   1. the owner's hero has their own version (always on);
-        ///   2. the art this copy asked for (CardInstance.ArtId);
-        ///   3. "base", the card's normal art.
+        ///   1. what the owner equipped (their Collection picks, already settled
+        ///      for the hero they're playing: see CosmeticLoadout);
+        ///   2. the owner's hero has their own version;
+        ///   3. the art this copy asked for (CardInstance.ArtId);
+        ///   4. "base", the card's normal art.
+        /// An equipped art this build doesn't have, or that belongs to another
+        /// hero, is passed over without a word: online, the other player may
+        /// simply have a newer picture.
         /// With none of those (a card whose only art is an alternate one) it takes
         /// any art that isn't another hero's.
         /// </summary>
-        public static CardArt PickArt(IReadOnlyList<CardArt> arts, string heroId, string artId) {
+        public static CardArt PickArt(IReadOnlyList<CardArt> arts, string heroId, string artId,
+                                      string equippedId = null) {
+            if (!string.IsNullOrEmpty(equippedId))
+                foreach (var art in arts)
+                    if (art != null && art.ArtId == equippedId && CanWear(art, heroId)) return art;
+
             CardArt asked = null, normal = null, any = null;
             foreach (var art in arts) {
                 if (art == null) continue;
@@ -136,6 +152,11 @@ namespace Game.Cards {
             }
             return asked != null ? asked : normal != null ? normal : any;
         }
+
+        /// <summary>Whether a card may show this art when played by this hero: a
+        /// hero's own version is theirs alone. heroId null = no hero in particular.</summary>
+        public static bool CanWear(CardArt art, string heroId) =>
+            art != null && (string.IsNullOrEmpty(art.HeroId) || art.HeroId == heroId);
 
         CardSkin Compose(CardDefinition card, CardArt art, IReadOnlyList<CardArt> arts) {
             // No picture yet: borrow the normal one, drawn the normal way. The

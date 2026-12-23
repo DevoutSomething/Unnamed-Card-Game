@@ -18,13 +18,24 @@ namespace Game.Core.Heroes
     /// reverse index built once when the card catalog is configured.
     ///
     /// Art lives elsewhere on purpose: like CardDefinition has no art (CardArt +
-    /// CardSkinLibrary own that), a hero's portrait/skins will be a parallel
-    /// keyed cosmetic system, so this stays purely organizational.
+    /// CardSkinLibrary own that), a hero's portraits are pictures found by name
+    /// (HeroPortraits); this only lists which skins exist and what they're called.
     /// </summary>
     public class HeroDefinition
     {
         public string HeroId;
         public string DisplayName;
+
+        /// <summary>A sentence or two on how this hero plays, for the Heroes screen.</summary>
+        public string Summary = "";
+
+        /// <summary>Free-form playstyle words ("aggressive", "lifesteal") shown next
+        /// to the classes. Display only; no rule reads them.</summary>
+        public List<string> Tags = new();
+
+        /// <summary>Extra looks besides the normal one, which every hero has and
+        /// which is never listed here.</summary>
+        public List<HeroSkin> Skins = new();
 
         /// <summary>This hero's class identity: the archetypes its shop draws from.
         /// A card is offered when it shares any of these (Colorless aside — that
@@ -38,5 +49,16 @@ namespace Game.Core.Heroes
         /// (card id, quantity) pairs — e.g. ("brawler_01", 2) means two copies.
         /// Empty for a hero whose base deck hasn't been authored yet.</summary>
         public List<(string CardId, int Quantity)> BaseDeck = new();
+    }
+
+    /// <summary>One alternate look of a hero. Its picture is
+    /// Resources/UI/heroes/{heroId}__{skinId}.png.</summary>
+    public class HeroSkin
+    {
+        /// <summary>The SkinId of a hero's normal look.</summary>
+        public const string BaseId = "base";
+
+        public string SkinId;
+        public string Name;
     }
 }

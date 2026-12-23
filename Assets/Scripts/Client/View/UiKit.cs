@@ -281,6 +281,85 @@ namespace Game.Client.View
         /// <summary>Empty space in a flow layout.</summary>
         public static void FlowGap(Transform parent, float height) => FlowRow(parent, "Gap", height);
 
+        /// <summary>
+        /// A vertical scroll area filling its parent (inset it through the returned
+        /// ScrollRect's transform). Put rows in <paramref name="content"/>: it's a
+        /// flow layout, as tall as what's in it. Give it a GridLayoutGroup instead
+        /// by passing <paramref name="grid"/>.
+        /// </summary>
+        public static ScrollRect Scroll(Transform parent, string name, out RectTransform content, float spacing = 6f,
+                                        Vector2? grid = null)
+        {
+            var view = Fill(parent, name);
+            var catcher = view.gameObject.AddComponent<Image>();
+            catcher.color = Color.clear;   // invisible, but catches the wheel and drags
+            view.gameObject.AddComponent<RectMask2D>();
+            var scroll = view.gameObject.AddComponent<ScrollRect>();
+
+            content = BoardView.AddRect(view, "Content", new Vector2(0f, 1f), new Vector2(1f, 1f));
+            content.pivot = new Vector2(0.5f, 1f);
+            if (grid.HasValue)
+            {
+                var cells = content.gameObject.AddComponent<GridLayoutGroup>();
+                cells.cellSize = grid.Value;
+                cells.spacing = new Vector2(spacing, spacing);
+                cells.childAlignment = TextAnchor.UpperCenter;
+            }
+            else
+            {
+                var column = content.gameObject.AddComponent<VerticalLayoutGroup>();
+                column.spacing = spacing;
+                column.childControlWidth = column.childControlHeight = true;
+                column.childForceExpandWidth = true;
+                column.childForceExpandHeight = false;
+            }
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            scroll.content = content;
+            scroll.viewport = view;
+            scroll.horizontal = false;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 40f;
+            return scroll;
+        }
+
+        /// <summary>The backdrop every menu screen shares: the lit table, dimmed.
+        /// Takes the clicks, so nothing behind the screen does.</summary>
+        public static void MenuBackground(Transform canvas)
+        {
+            var image = Fill(canvas, "Background").gameObject.AddComponent<Image>();
+            image.sprite = UiSprites.Load("fx/board_bg");
+            image.color = image.sprite != null ? new Color(0.62f, 0.64f, 0.70f) : new Color(0.06f, 0.07f, 0.09f);
+            image.raycastTarget = true;
+        }
+
+        /// <summary>A menu screen's heading, top centre.</summary>
+        public static void ScreenTitle(Transform screen, string text, string subtitle = null)
+        {
+            Label(screen, "Title", text, 40, Ink, new Vector2(0.5f, 1f), new Vector2(0f, -40f),
+                  new Vector2(1000f, 56f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            if (subtitle != null)
+                Label(screen, "Subtitle", subtitle, 17, InkDim, new Vector2(0.5f, 1f), new Vector2(0f, -96f),
+                      new Vector2(1000f, 26f), TextAnchor.MiddleCenter);
+        }
+
+        /// <summary>The Back button every menu screen has, top left.</summary>
+        public static Button BackButton(Transform screen, Action onClick) =>
+            Button(screen, "Back", "‹  Back", Quiet, new Vector2(0f, 1f), new Vector2(40f, -40f),
+                   new Vector2(150f, 46f), onClick, 18);
+
+        /// <summary>Removes everything under a rect, hidden at once (Destroy itself
+        /// waits for the end of the frame).</summary>
+        public static void Clear(Transform parent)
+        {
+            for (int i = parent.childCount - 1; i >= 0; i--)
+            {
+                var child = parent.GetChild(i).gameObject;
+                child.SetActive(false);
+                UnityEngine.Object.Destroy(child);
+            }
+        }
+
         /// <summary>Stretches a rect over its whole parent, inset left/right.</summary>
         public static void Stretch(RectTransform rect, float left = 0f, float right = 0f)
         {

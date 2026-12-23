@@ -72,7 +72,10 @@ namespace Game.Client
         private ShopView _shop;
         private AugmentView _augment;
         private DraftView _draft;
-        private LobbyView _lobby;
+        private LobbyView _lobby;            // main menu, Play, Play Online
+        private LocalLobbyView _localLobby;  // two heroes on one screen, before a local match
+        private CollectionView _collection;
+        private HeroesView _heroes;
         private DevPanelView _dev;   // F1 dev tools; null outside the Editor / dev builds
         private CardDatabase _db;
         private CardSkinLibrary _skins;
@@ -157,6 +160,36 @@ namespace Game.Client
         {
             if (playerId >= 0 && playerId < _selectedHeroIds.Length)
                 _selectedHeroIds[playerId] = heroId;
+            if (playerId == 0) RememberHero(heroId);
+        }
+
+        // ---------------------------------------------------------------
+        // WHAT YOU'VE EQUIPPED (Collection and Heroes screens)
+        // ---------------------------------------------------------------
+
+        /// <summary>Your card arts, hero skins and default hero. After changing it,
+        /// call Save() on it.</summary>
+        public CosmeticLoadout Loadout { get; private set; } = new CosmeticLoadout();
+
+        /// <summary>Makes a hero yours: the lobbies start on it from now on.</summary>
+        public void SetPreferredHero(string heroId) => SetSelectedHero(0, heroId);
+
+        private void RememberHero(string heroId)
+        {
+            if (Loadout.HeroId == heroId) return;
+            Loadout.HeroId = heroId;
+            Loadout.Save();
+        }
+
+        /// <summary>How you look playing this hero, ready to go into a match.</summary>
+        private PlayerLook LookFor(string heroId) => Loadout.LookFor(heroId, _skins);
+
+        /// <summary>The art a player in the current match equipped for a card.</summary>
+        private string EquippedArtOf(int playerId, string cardId)
+        {
+            var players = _server?.State?.Players;
+            return players != null && playerId >= 0 && playerId < players.Length
+                ? players[playerId].Look?.ArtFor(cardId) : null;
         }
 
         /// <summary>
@@ -189,15 +222,25 @@ namespace Game.Client
             HeroLoader.Bootstrap();
             AugmentLoader.Bootstrap();
             _db = new CardDatabase();
-            _skins = new CardSkinLibrary { HeroOfPlayer = HeroIdOf };   // a card shows as its owner's version of it
+            _skins = new CardSkinLibrary { HeroOfPlayer = HeroIdOf, ArtOfPlayer = EquippedArtOf };   // a card shows as its owner's version of it
             CardCatalogRuntime.Configure(_db.All);
             if (_db.All.Count == 0)
                 Debug.LogWarning("GameController: no cards found — run Cards > Pipeline > Import All. " +
                                  "Falling back to vanilla test decks.");
 
             LoadPlayerName();
+            Loadout = CosmeticLoadout.Load();
+            if (HeroRuntime.Database.Contains(Loadout.HeroId))   // a hero since renamed or removed: start fresh
+                for (int p = 0; p < _selectedHeroIds.Length; p++) _selectedHeroIds[p] = Loadout.HeroId;
+
             _lobby = new LobbyView();
             _lobby.Build(this);
+            _localLobby = new LocalLobbyView();
+            _localLobby.Build(this);
+            _collection = new CollectionView();
+            _collection.Build(this, _db, _skins);
+            _heroes = new HeroesView();
+            _heroes.Build(this, _db, _skins);
             _room = new RoomView();
             _room.Build(this);
             _overlay = new MatchOverlayView();
@@ -261,10 +304,62 @@ namespace Game.Client
         }
 
         // ---------------------------------------------------------------
-        // LOBBY (wired to LobbyView's buttons)
+        // MENUS (wired to the menu screens' buttons)
         // ---------------------------------------------------------------
 
+        /// <summary>Every menu screen away; whoever calls it shows the next one.</summary>
+        private void HideMenus()
+        {
+            _lobby.Hide();
+            _localLobby.Hide();
+            _collection.Hide();
+            _heroes.Hide();
+        }
+
+        public void OnPlayClicked()
+        {
+            HideMenus();
+            _lobby.ShowPlay();
+        }
+
+        public void OnCollectionClicked()
+        {
+            HideMenus();
+            _collection.Show();
+        }
+
+        public void OnHeroesClicked()
+        {
+            HideMenus();
+            _heroes.Show();
+        }
+
+        /// <summary>Back from Play, the Collection or Heroes.</summary>
+        public void OnBackToMainMenuClicked()
+        {
+            HideMenus();
+            _lobby.ShowMainMenu();
+        }
+
+        /// <summary>Play ▸ Local Match: choose both heroes first.</summary>
         public void OnLocalMatchClicked()
+        {
+            EnsureHeroesPicked();
+            HideMenus();
+            _localLobby.Show();
+        }
+
+        public void OnQuitClicked()
+        {
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;   // Application.Quit does nothing in the Editor
+#else
+            Application.Quit();
+#endif
+        }
+
+        /// <summary>The local lobby's Start Match.</summary>
+        public void OnStartLocalMatchClicked()
         {
             TeardownNetworking();
             _actingPlayerId = null;
@@ -317,7 +412,7 @@ namespace Game.Client
                 _draft.Build(this, _db, _skins);
             }
             _board.SetVisible(true);
-            _lobby.Hide();
+            HideMenus();
             _room.Hide();
             _overlay.HideConfirm();
             _interludeShown = false;
@@ -331,10 +426,11 @@ namespace Game.Client
             Debug.Log($"starting match with seed {matchSeed}");
             // Local hot-seat: both players' hero picks come from the lobby picker.
             // draft:true runs the keep-4-cut-4 opening ceremony before turn 1.
-            EnsureHeroesPicked();   // "Local Match" may be clicked without ever opening Select Hero
+            EnsureHeroesPicked();
             // testMode: local matches are the test bed — they unlock the Test Pack
             // and the F1 dev tools.
-            ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds, draft: true, testMode: true);   // -> StartGame batch -> HandleEvents -> Redraw
+            ((LocalGameServer)_server).StartNewGame(matchSeed, _selectedHeroIds, draft: true, testMode: true,
+                looks: _selectedHeroIds.Select(LookFor).ToArray());   // -> StartGame batch -> HandleEvents -> Redraw
 
             // Dev start: jump straight to the phase picked in the lobby.
             var start = DevStarts[_devStart];

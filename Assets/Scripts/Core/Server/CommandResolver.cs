@@ -546,6 +546,8 @@ namespace Game.Core.Server
         {
             if (cmd.HeroIds != null && player.Id >= 0 && player.Id < cmd.HeroIds.Length)
                 player.HeroId = cmd.HeroIds[player.Id];
+            player.Look = PlayerLook.Clean(cmd.Looks != null && player.Id >= 0 && player.Id < cmd.Looks.Length
+                ? cmd.Looks[player.Id] : null);
 
             player.Archetypes.Clear();
             if (!string.IsNullOrEmpty(player.HeroId) &&

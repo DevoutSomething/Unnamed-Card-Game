@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Game.Core.Commands;
 using Game.Core.Events;
+using Game.Core.Heroes;
 using Game.Core.Packs;
 using Game.Core.State;
 using Game.Net;
@@ -312,6 +313,139 @@ namespace Game.Core.Tests
             Until(() => reason != null, "the goodbye", host.Pump);
             Assert.AreEqual("Bye now.", reason);
             Assert.IsTrue(deliberate);
+        }
+
+        // ------------------------------------------------------------------
+        // Equipped arts and hero skins (PlayerLook)
+        // ------------------------------------------------------------------
+
+        private static PlayerLook Wearing(string skin, string cardId, string artId) =>
+            new PlayerLook { HeroSkinId = skin, CardArts = { [cardId] = artId } };
+
+        private static bool Same(PlayerLook a, PlayerLook b) => NetJson.Serialize(a) == NetJson.Serialize(b);
+
+        /// <summary>A room where both players walked in with something equipped.</summary>
+        private (NetworkHostServer, NetworkClientServer) DressedRoom(PlayerLook hosts, PlayerLook guests)
+        {
+            HeroRuntime.Configure(null);   // no roster: any hero id goes
+            var host = Track(new NetworkHostServer(0, "Hana", "same", "a", look: hosts));
+            var guest = Track(new NetworkClientServer(TcpLink.ConnectAsync("127.0.0.1", host.Port, TimeoutMs),
+                                                      "Gus", "b", "same", look: guests));
+            Until(() => guest.Room != null, "the guest in the room", host.Pump, guest.Pump);
+            return (host, guest);
+        }
+
+        /// <summary>Waits until the guest's copy of the room shows these looks, and
+        /// checks the host's says the same.</summary>
+        private static void RoomShows(NetworkHostServer host, NetworkClientServer guest, PlayerLook hosts, PlayerLook guests)
+        {
+            Until(() => Same(guest.Room.Host.Look, hosts) && Same(guest.Room.Guest.Look, guests),
+                  "both looks in the guest's room", host.Pump, guest.Pump);
+            Assert.IsTrue(Same(host.Room.Host.Look, hosts) && Same(host.Room.Guest.Look, guests), "the host's own room");
+        }
+
+        private static void MatchShows(GameState state, PlayerLook hosts, PlayerLook guests)
+        {
+            Assert.AreEqual(NetJson.Serialize(hosts), NetJson.Serialize(state.Players[0].Look));
+            Assert.AreEqual(NetJson.Serialize(guests), NetJson.Serialize(state.Players[1].Look));
+        }
+
+        [Test]
+        public void Looks_AreTheSameOnBothSides_FromTheRoomToARejoin()
+        {
+            PlayerLook hosts = Wearing("frost", "knight", "alt"), guests = Wearing(null, "zap", "base");
+            var (host, guest) = DressedRoom(hosts, guests);
+            RoomShows(host, guest, hosts, guests);
+
+            hosts = Wearing(null, "knight", "winter");
+            host.SetHostHero("c", hosts);
+            RoomShows(host, guest, hosts, guests);
+            Assert.AreEqual("c", guest.Room.Host.HeroId);
+
+            guests = Wearing("gold", "zap", "alt");
+            guest.SendHero("d", guests);
+            RoomShows(host, guest, hosts, guests);
+            Assert.AreEqual("d", guest.Room.Guest.HeroId);
+
+            StartMatch(host, guest);
+            MatchShows(host.State, hosts, guests);
+            MatchShows(guest.State, hosts, guests);
+
+            // Changing hero is for between matches; coming back can't smuggle in a new look either.
+            host.SetHostHero("e", Wearing("late", "knight", "late"));
+            var back = Track(new NetworkClientServer(TcpLink.ConnectAsync("127.0.0.1", host.Port, TimeoutMs), "Gus", "d",
+                                                     "same", guest.SessionToken, Wearing("late", "zap", "late")));
+            Until(() => back.State != null && back.Room != null, "the state after rejoining", host.Pump, back.Pump);
+            RoomShows(host, back, hosts, guests);
+            MatchShows(back.State, hosts, guests);
+            Assert.AreEqual(Json(host.State), Json(back.State));
+        }
+
+        [Test]
+        public void ANewLookForTheSameHero_Arrives_AndNoLookChangesNothing()
+        {
+            var (host, guest) = DressedRoom(Wearing("frost", "knight", "alt"), Wearing("gold", "zap", "alt"));
+            PlayerLook hosts = Wearing("moss", "knight", "winter"), guests = Wearing(null, "zap", "base");
+            host.SetHostHero("a", hosts);
+            guest.SendHero("b", guests);
+            RoomShows(host, guest, hosts, guests);
+
+            host.SetHostHero("a");
+            guest.SendHero("b");
+            guest.SendChat("done");
+            Until(() => guest.Room.Chat.Any(c => c.Text == "done"), "the host to read them all", host.Pump, guest.Pump);
+            RoomShows(host, guest, hosts, guests);
+        }
+
+        [Test]
+        public void OversizedLook_IsTrimmedByTheHost()
+        {
+            string tooLong = new string('x', PlayerLook.MaxIdLength + 1);
+            PlayerLook Huge()
+            {
+                var look = new PlayerLook { HeroSkinId = tooLong, CardArts = { [tooLong] = "alt", ["long"] = tooLong } };
+                for (int i = 0; i < PlayerLook.MaxCardArts + 100; i++) look.CardArts["card" + i] = "alt";
+                return look;
+            }
+            void Trimmed(PlayerLook look)
+            {
+                Assert.IsNull(look.HeroSkinId);
+                Assert.AreEqual(PlayerLook.MaxCardArts, look.CardArts.Count);
+                Assert.IsFalse(look.CardArts.ContainsKey(tooLong) || look.CardArts.ContainsKey("long"));
+            }
+
+            var (host, guest) = DressedRoom(null, Huge());   // on the way in
+            Assert.IsNotNull(guest.Room.Host.Look);
+            Trimmed(host.Room.Guest.Look);
+            Trimmed(guest.Room.Guest.Look);
+
+            guest.SendHero("c", Huge());                     // and when changing hero
+            Until(() => guest.Room.Guest.HeroId == "c", "the new hero", host.Pump, guest.Pump);
+            Trimmed(host.Room.Guest.Look);
+            Trimmed(guest.Room.Guest.Look);
+
+            StartMatch(host, guest);
+            Trimmed(host.State.Players[1].Look);
+            Trimmed(guest.State.Players[1].Look);
+        }
+
+        [Test]
+        public void AReadyGuest_CannotChangeTheirLook()
+        {
+            PlayerLook hosts = Wearing("frost", "knight", "alt"), guests = Wearing("gold", "zap", "alt");
+            var (host, guest) = DressedRoom(hosts, guests);
+            guest.SendReady(true);
+            guest.SendHero("b", Wearing("late", "zap", "late"));   // the same hero, and another one
+            guest.SendHero("c", Wearing("late", "zap", "late"));
+            guest.SendChat("done");
+            Until(() => guest.Room.Chat.Any(c => c.Text == "done"), "the host to read them all", host.Pump, guest.Pump);
+            RoomShows(host, guest, hosts, guests);
+            Assert.AreEqual("b", host.Room.Guest.HeroId);
+
+            guest.SendReady(false);
+            guests = Wearing(null, "zap", "base");
+            guest.SendHero("c", guests);
+            RoomShows(host, guest, hosts, guests);
         }
 
         // ------------------------------------------------------------------

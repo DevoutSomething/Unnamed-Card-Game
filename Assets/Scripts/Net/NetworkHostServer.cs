@@ -107,8 +107,9 @@ namespace Game.Net
         /// -1 = no TCP at all, only what AddListener adds).</param>
         /// <param name="heroId">The host's starting hero (changeable in the room).</param>
         /// <param name="advertiseOnLan">Shout the room to the local network.</param>
+        /// <param name="look">The host's equipped arts and hero skin for that hero.</param>
         public NetworkHostServer(int port, string hostName, string fingerprint = null, string heroId = null,
-                                 bool advertiseOnLan = false)
+                                 bool advertiseOnLan = false, PlayerLook look = null)
         {
             HostName = CleanName(hostName, "Host");
             Fingerprint = fingerprint;
@@ -124,6 +125,7 @@ namespace Game.Net
             host.Taken = host.Connected = host.InRoom = true;
             host.Name = HostName;
             host.HeroId = heroId;
+            host.Look = PlayerLook.Clean(look);
 
             if (advertiseOnLan && Port > 0) _beacon = new LanBeacon(HostName, Port, fingerprint);
             UpdateBeacon();
@@ -219,7 +221,7 @@ namespace Game.Net
                     break;
 
                 case RoomHeroMessage hero:
-                    if (!Room.MatchRunning && !Room.Guest.Ready) SetHero(Room.Guest, hero.HeroId);
+                    if (!Room.MatchRunning && !Room.Guest.Ready) SetHero(Room.Guest, hero.HeroId, hero.Look);
                     break;
 
                 case RoomNameMessage rename:
@@ -304,7 +306,7 @@ namespace Game.Net
                     InRoom = true,
                     Name = CleanName(join.PlayerName, "Guest"),
                 };
-                SetHero(seat, join.HeroId, broadcast: false);
+                SetHero(seat, join.HeroId, join.Look, broadcast: false);
                 if (seat.HeroId == null) seat.HeroId = Room.Host.HeroId;
             }
 
@@ -374,9 +376,9 @@ namespace Game.Net
         // ------------------------------------------------------------------
 
         /// <summary>The host picks a different hero (between matches only).</summary>
-        public void SetHostHero(string heroId)
+        public void SetHostHero(string heroId, PlayerLook look = null)
         {
-            if (!Room.MatchRunning) SetHero(Room.Host, heroId);
+            if (!Room.MatchRunning) SetHero(Room.Host, heroId, look);
         }
 
         /// <summary>One chat line from the host.</summary>
@@ -440,18 +442,24 @@ namespace Game.Net
 
             State = new GameState(seed);
             ResolveAndBroadcast(new StartGameCommand(seed, new[] { Room.Host.HeroId, Room.Guest.HeroId }, draft,
-                                                     SimultaneousDraft: true));
+                                                     SimultaneousDraft: true,
+                                                     Looks: new[] { Room.Host.Look, Room.Guest.Look }));
             return true;
         }
 
-        private void SetHero(RoomSeat seat, string heroId, bool broadcast = true)
+        /// <summary>Changes a seat's hero and, with it, how that seat looks: the
+        /// arts someone equips can differ per hero, so the two always arrive together.</summary>
+        private void SetHero(RoomSeat seat, string heroId, PlayerLook look, bool broadcast = true)
         {
-            if (string.IsNullOrEmpty(heroId) || seat.HeroId == heroId) return;
+            // The same hero again is only news if it comes with a look: arts can be
+            // changed without changing hero.
+            if (string.IsNullOrEmpty(heroId) || (seat.HeroId == heroId && look == null)) return;
             // Only heroes this build knows (the fingerprint makes them the same on
             // both sides). No roster at all = headless tools: take it as given.
             var roster = HeroRuntime.Database.All;
             if (roster.Count > 0 && !roster.Any(h => h.HeroId == heroId)) return;
             seat.HeroId = heroId;
+            seat.Look = PlayerLook.Clean(look);
             if (broadcast) BroadcastRoom();
         }
 

@@ -16,6 +16,11 @@
       "flavor": "Hes a Guy."
     },
     {
+      "cardId": "knight_01",
+      "artId": "alt",
+      "name": "Dusk Knight"
+    },
+    {
       "cardId": "zap_01",
       "artId": "berserker",
       "hero": "berserker",

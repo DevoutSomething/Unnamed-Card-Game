@@ -111,3 +111,15 @@ Oldest first. For how things work today, see `CLAUDE.md`.
 - The Priest is the Blood Mage again. The Rend card is gone (a copy of Zap); the Berserker starts
   with Zap, which every hero can now get.
 - Needs **Import All** on both machines. `NetProtocol.Version` is unchanged.
+
+## Unreleased — new menus, Collection and Heroes screens
+
+- **Main menu**: the title in the middle and three big buttons: Play, Collection, Heroes.
+- **Collection**: every card, with search and filters. Click a card to choose its art, for all heroes
+  or just one. A hero's own version of a card is on by default and can be switched off.
+- **Heroes**: each hero's summary, tags, starter deck and skins, and who you play as by default.
+- **Lobbies**: heroes are picked from a dropdown. Local Match now has its own lobby; online, you are
+  always on the left. Both players see each other's arts and hero skins.
+- **Energy** is a large orb beside your hand.
+- `heroes.json` has `summary`, `tags` and `skins`; hero pictures go in `Assets/Resources/UI/heroes/`.
+- Needs **Import All**, and both players need this build: `NetProtocol.Version` is now 20.

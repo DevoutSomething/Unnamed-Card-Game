@@ -3,6 +3,7 @@ using System.Linq;
 using System.Text;
 using Game.Cards;
 using Game.Core.Abilities;
+using Game.Core.Server;
 using Game.Core.State;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -61,6 +62,8 @@ namespace Game.Client.View
         RectTransform _reticleRect;
 
         RectTransform _hoverLayer;
+        /// <summary>The layer a pinned card sits in, by name under its canvas; empty when nothing is pinned.</summary>
+        public const string PinLayerName = "PinnedCard";
         RectTransform _pinLayer;      // under the hover layer: other cards stay readable while one is pinned
         Pin _pin;                     // null = nothing pinned
 
@@ -97,7 +100,7 @@ namespace Game.Client.View
             _scale = scale;
 
             BuildReticle(canvas);
-            _pinLayer = BuildLayer(canvas, "PinnedCard");
+            _pinLayer = BuildLayer(canvas, PinLayerName);
             _pinLayer.gameObject.AddComponent<PointerPressRelay>().Pressed = OnPressed;
             _hoverLayer = BuildLayer(canvas, "HoverPreview");
         }
@@ -299,7 +302,7 @@ namespace Game.Client.View
                 var holder = new GameObject("CreatedCard", typeof(RectTransform), typeof(LayoutElement));
                 holder.transform.SetParent(detail, false);
                 holder.GetComponent<LayoutElement>().preferredHeight = CardH * CreatedCardScale;
-                AddCard((RectTransform)holder.transform, PreviewInstance(open.CreatesCard),
+                AddCard((RectTransform)holder.transform, CardFactory.Preview(open.CreatesCard),
                         Vector2.zero, CreatedCardScale, inPlay: false);
             }
             Place(detail, edge + side * (TextW + Gap), panel.anchoredPosition.y, side);
@@ -428,6 +431,9 @@ namespace Game.Client.View
         // ------------------------------------------------------------------
         // What each effect says
         // ------------------------------------------------------------------
+
+        /// <summary>Is there anything on this card to look up?</summary>
+        public bool HasAbilities(CardInstance card, CardDefinition def) => EffectRows(card, def).Count > 0;
 
         /// <summary>Everything the card does that deserves an explanation: each
         /// ability keyword, a conjure, and an ability a spell grants.</summary>
@@ -591,28 +597,6 @@ namespace Game.Client.View
             AbilityTrigger.OnOwnerLoseHealth => "whenever you lose health",
             _ => trigger.ToString(),
         };
-
-        /// <summary>A display-only instance of a card definition (no match, no
-        /// instance id) — enough for CardViewFactory to draw it.</summary>
-        static CardInstance PreviewInstance(CardDefinition def)
-        {
-            var guy = def as GuyCardDefinition;
-            var inst = new CardInstance
-            {
-                InstanceId = -1,
-                DefinitionId = def.CardId,
-                OwnerId = -1,
-                CurrentCost = def.EnergyCost,
-                CurrentAttack = guy?.BaseAttack ?? 0,
-                CurrentHealth = guy?.BaseHealth ?? 0,
-                MaxHealth = guy?.BaseHealth ?? 0,
-                KillRewardGold = guy?.KillRewardGold ?? 0,
-            };
-            if (guy?.Abilities != null)
-                foreach (var ability in guy.Abilities)
-                    if (ability != null) inst.Abilities.Add(ability.Clone());
-            return inst;
-        }
 
         /// <summary>Four corner brackets rather than a full box: they read as a
         /// targeting reticle and leave the card's own border visible.</summary>

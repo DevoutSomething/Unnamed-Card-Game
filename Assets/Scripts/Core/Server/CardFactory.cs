@@ -57,6 +57,35 @@ namespace Game.Core.Server
             return true;
         }
 
+        static int _lastPreviewId = -1000;
+
+        /// <summary>
+        /// A display-only copy of a card, belonging to no match and no player: for
+        /// menus and explanations. artId is shown as asked, whichever hero it
+        /// belongs to. Each gets its own (negative) id, because the preview layer
+        /// tells cards apart by it.
+        /// </summary>
+        public static CardInstance Preview(CardDefinition def, string artId = null)
+        {
+            var guy = def as GuyCardDefinition;
+            var card = new CardInstance
+            {
+                InstanceId = --_lastPreviewId,
+                DefinitionId = def.CardId,
+                OwnerId = -1,
+                ArtId = string.IsNullOrWhiteSpace(artId) ? null : artId,
+                CurrentCost = def.EnergyCost,
+                CurrentAttack = guy?.BaseAttack ?? 0,
+                CurrentHealth = guy?.BaseHealth ?? 0,
+                MaxHealth = guy?.BaseHealth ?? 0,
+                KillRewardGold = guy?.KillRewardGold ?? 0,
+            };
+            if (guy?.Abilities != null)
+                foreach (var ability in guy.Abilities)
+                    if (ability != null && !string.IsNullOrWhiteSpace(ability.Id)) card.Abilities.Add(ability.Clone());
+            return card;
+        }
+
         /// <summary>Throwing convenience wrapper for contexts where failure is a bug.</summary>
         public static CardInstance Create(GameState state, CardDefinition def, int ownerId, string artId = null)
         {

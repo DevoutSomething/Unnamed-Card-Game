@@ -192,7 +192,7 @@ namespace Game.Client
                 return;
             }
             StopLanBrowser();
-            _lobby.ShowMainMenu();
+            _lobby.ShowPlay();
         }
 
         private void StartLanBrowser()
@@ -262,7 +262,7 @@ namespace Game.Client
             TeardownNetworking();
             EnsureHeroesPicked();
             var client = new NetworkClientServer(dial(), PlayerName, _selectedHeroIds[0],
-                                                 Fingerprint, rejoinToken);
+                                                 Fingerprint, rejoinToken, LookFor(_selectedHeroIds[0]));
             _clientServer = client;
             client.OnWelcomed += _ => OnJoinedRoom(client, dial);
             client.OnRoomChanged += _ => { if (client == _clientServer) RedrawRoom(); };
@@ -403,7 +403,7 @@ namespace Game.Client
             {
                 // The fingerprint turns away a guest on a different build (see NetProtocol).
                 host = new NetworkHostServer(port, PlayerName, Fingerprint, _selectedHeroIds[0],
-                                             advertiseOnLan: true);
+                                             advertiseOnLan: true, look: LookFor(_selectedHeroIds[0]));
             }
             catch (Exception e)
             {
@@ -539,19 +539,14 @@ namespace Game.Client
             LanAddress = $"{NetworkHostServer.PrimaryLocalAddress()}:{_hostServer.Port}",
         };
 
-        public void OnRoomHeroCycle(int direction)
+        /// <summary>A hero chosen from your own seat's list. Remembered: it's the
+        /// hero you walk in with next time.</summary>
+        public void OnRoomHeroPicked(string heroId)
         {
-            var room = CurrentRoom;
-            var roster = HeroRuntime.Database.All.ToList();
-            if (room == null || roster.Count == 0) return;
-
-            int at = roster.FindIndex(h => h.HeroId == room.Seats[MySeat].HeroId);
-            if (at < 0) at = 0;
-            string heroId = roster[(at + direction + roster.Count) % roster.Count].HeroId;
-            _selectedHeroIds[0] = heroId;   // remembered: the hero you walk in with next time
-
-            if (_hostServer != null) _hostServer.SetHostHero(heroId);
-            else _clientServer?.SendHero(heroId);
+            if (CurrentRoom == null || string.IsNullOrEmpty(heroId)) return;
+            SetSelectedHero(0, heroId);
+            if (_hostServer != null) _hostServer.SetHostHero(heroId, LookFor(heroId));
+            else _clientServer?.SendHero(heroId, LookFor(heroId));
         }
 
         /// <summary>The room's big button: Start Match (host) or Ready / Not Ready (guest).</summary>

@@ -1,5 +1,3 @@
-using System.Linq;
-using Game.Core.Heroes;
 using Game.Net;
 using UnityEngine;
 using UnityEngine.UI;
@@ -9,20 +7,18 @@ namespace Game.Client.View
     /// <summary>
     /// The online room — where two players meet before (and between) matches:
     ///
-    ///     GAME ROOM · hosted by Sam
-    ///     [ (S) Sam        Rename ]  [ (A) Alex                ]
-    ///     [     HOST · YOU        ]  [     GUEST               ]
-    ///     [ ‹    Berserker     ›  ]  [       Blood Mage        ]
-    ///     [  Drafts Warrior+Beast ]  [  Drafts Healer + Mage   ]
-    ///     [ ● In the room         ]  [ ● In the room    READY  ]
-    ///     INVITE A FRIEND — on your network / room code [Copy] / internet status
-    ///     CHAT ...
-    ///     [ Close Room ]          Alex is ready!         [ START MATCH ]
+    ///                    GAME ROOM · hosted by Sam
+    ///     [ (A) Alex  Rename ]  [ INVITE A FRIEND   ]  [ (S) Sam          ]
+    ///     [     GUEST · YOU  ]  [ code [Copy] ...   ]  [     HOST         ]
+    ///     [    portrait      ]  [ CHAT              ]  [    portrait      ]
+    ///     [    Berserker     ]  [ ...               ]  [    Blood Mage    ]
+    ///     [ hero list      ▾ ]  [                   ]  [                  ]
+    ///     [ ● In the room    ]  [ Leave     [READY] ]  [ ● In the room    ]
     ///
-    /// Your own seat is blue and the other coral (the same "you / them" colours
-    /// as the board); only your own seat has the hero arrows and Rename. The
-    /// guest picks a hero and presses Ready; the host's Start waits for that.
-    /// After a match both come back here for a rematch.
+    /// Your own seat is always on the left, even as the guest: blue for you and
+    /// coral for them, the same as the board. Only your own seat has the hero list
+    /// and Rename. The guest picks a hero and presses Ready; the host's Start waits
+    /// for that. After a match both come back here for a rematch.
     ///
     /// No text can overlap: names are shortened with "…" to their slot
     /// (UiKit.SetFitted), status lines are short, the internet line shrinks to fit,
@@ -45,28 +41,36 @@ namespace Game.Client.View
         public enum InternetStage { None, Working, Open, Failed }
 
         // Layout (easily changeable)
-        const float SeatW = 440f, SeatH = 250f;
-        const float WideW = 920f;
+        // 440 + 24 + 792 + 24 + 440 = 1720 wide, which still fits a 16:10 screen.
+        const float SeatW = 440f, SeatH = 680f;
+        const float WideW = 792f;                      // the middle column: invite, chat, buttons
+        const float ColumnGap = 24f;
+        const float ColumnsTop = 400f;                 // the columns' top edge, up from screen centre
+        const float InviteH = 160f;
+        const float ChatH = SeatH - InviteH - 16f;     // so the chat ends level with the seats
+        const float HeroTop = 110f;                    // where the portrait starts, down from a seat's top
+        const float HintY = -330f, ButtonsY = -410f;
         const float NameX = 94f;                       // where the name starts, right of the avatar
         const float RenameW = 96f;
         const float NameWidthFull = SeatW - NameX - 24f;
-        const float NameWidthMine = NameWidthFull - RenameW - 10f;
 
         class SeatRefs
         {
             public RectTransform Card;
             public Image Accent, Avatar, StatusDot;
             public GameObject Filled, Empty;
-            public Text Initial, Name, Role, Hero, Classes, Status;
+            public Text Initial, Name, Role, Status;
             public Image ChipImage;
             public Text ChipLabel;
-            public Button Prev, Next, Rename;
+            public Button Rename;
             public InputField NameEdit;
+            public HeroSeatView Hero;
         }
 
         GameController _controller;
         GameObject _root;
         Text _subtitle;
+        /// <summary>By where they are on screen, not by room seat: [0] = left = you.</summary>
         readonly SeatRefs[] _seats = new SeatRefs[2];
         bool _renaming;
 
@@ -102,40 +106,36 @@ namespace Game.Client.View
             _controller = controller;
             _root = UiKit.NewCanvas("RoomCanvas", 30);
 
-            var bg = UiKit.Fill(_root.transform, "Background");
-            var bgImage = bg.gameObject.AddComponent<Image>();
-            bgImage.sprite = UiSprites.Load("fx/board_bg");
-            bgImage.color = bgImage.sprite != null ? new Color(0.62f, 0.64f, 0.70f) : new Color(0.06f, 0.07f, 0.09f);
-            bgImage.raycastTarget = true;   // the room is a whole screen: nothing behind it takes clicks
-
-            UiKit.Label(_root.transform, "Title", "GAME ROOM", 40, UiKit.Ink, new Vector2(0.5f, 1f),
-                        new Vector2(0f, -40f), new Vector2(1000f, 56f), TextAnchor.MiddleCenter, FontStyle.Bold);
+            UiKit.MenuBackground(_root.transform);
+            UiKit.ScreenTitle(_root.transform, "GAME ROOM");
             _subtitle = UiKit.Label(_root.transform, "Subtitle", "", 17, UiKit.InkDim, new Vector2(0.5f, 1f),
                                     new Vector2(0f, -96f), new Vector2(1000f, 26f), TextAnchor.MiddleCenter);
 
-            _seats[0] = BuildSeat(new Vector2(-(SeatW * 0.5f + 20f), 260f));
-            _seats[1] = BuildSeat(new Vector2(SeatW * 0.5f + 20f, 260f));
+            float seatX = (WideW + SeatW) * 0.5f + ColumnGap;
+            _seats[0] = BuildSeat(-seatX);
+            _seats[1] = BuildSeat(seatX);
 
             BuildInvitePanel();
             BuildInfoPanel();
             BuildChat();
 
             _hint = UiKit.Label(_root.transform, "Hint", "", 17, UiKit.InkDim, new Vector2(0.5f, 0.5f),
-                                new Vector2(0f, -404f), new Vector2(WideW, 28f), TextAnchor.MiddleCenter);
+                                new Vector2(0f, HintY), new Vector2(WideW, 28f), TextAnchor.MiddleCenter);
             _secondary = UiKit.Button(_root.transform, "Leave", "Leave Room", UiKit.Quiet, new Vector2(0.5f, 0.5f),
-                                      new Vector2(-WideW * 0.5f + 130f, -466f), new Vector2(260f, 58f),
+                                      new Vector2(-WideW * 0.5f + 130f, ButtonsY), new Vector2(260f, 58f),
                                       () => _controller.OnRoomLeaveClicked());
             _primary = UiKit.Button(_root.transform, "Primary", "Start Match", UiKit.Go, new Vector2(0.5f, 0.5f),
-                                    new Vector2(WideW * 0.5f - 170f, -466f), new Vector2(340f, 64f),
+                                    new Vector2(WideW * 0.5f - 170f, ButtonsY), new Vector2(340f, 64f),
                                     () => _controller.OnRoomPrimaryClicked(), 24);
 
             _root.SetActive(false);
         }
 
-        SeatRefs BuildSeat(Vector2 center)
+        SeatRefs BuildSeat(float x)
         {
             var s = new SeatRefs();
-            s.Card = UiKit.Rect(_root.transform, "Seat", new Vector2(0.5f, 0.5f), center, new Vector2(SeatW, SeatH));
+            s.Card = UiKit.Rect(_root.transform, "Seat", new Vector2(0.5f, 0.5f), new Vector2(x, ColumnsTop),
+                                new Vector2(SeatW, SeatH), new Vector2(0.5f, 1f));
             UiKit.Rounded(s.Card, UiKit.Panel, 18f);
 
             var accent = UiKit.Rect(s.Card, "Accent", new Vector2(0.5f, 1f), new Vector2(0f, -1f), new Vector2(SeatW - 36f, 4f));
@@ -152,8 +152,8 @@ namespace Game.Client.View
             s.Role = UiKit.Label(filled, "Role", "", 13, UiKit.InkDim, new Vector2(0f, 1f), new Vector2(NameX, -62f),
                                  new Vector2(NameWidthFull, 20f), TextAnchor.MiddleLeft, FontStyle.Bold);
 
-            s.Rename = UiKit.Button(filled, "Rename", "Rename", UiKit.Quiet, new Vector2(1f, 1f), new Vector2(-24f, -27f),
-                                    new Vector2(RenameW, 30f), BeginRename, 14, 10f);
+            s.Rename = UiKit.Button(filled, "Rename", "Rename", UiKit.Quiet, new Vector2(1f, 1f), new Vector2(-24f, -61f),   // under the name, so the name keeps the whole row
+                                    new Vector2(RenameW, 28f), BeginRename, 14, 10f);
             var editRect = UiKit.Rect(filled, "NameEdit", new Vector2(0f, 1f), new Vector2(NameX - 6f, -22f),
                                       new Vector2(NameWidthFull + 6f, 40f));
             s.NameEdit = UiKit.Input(editRect, "Field", "Your name", new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, 22);
@@ -168,14 +168,7 @@ namespace Game.Client.View
             var divider = UiKit.Rect(filled, "Divider", new Vector2(0.5f, 1f), new Vector2(0f, -98f), new Vector2(SeatW - 48f, 1f));
             divider.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.07f);
 
-            s.Prev = UiKit.Button(filled, "PrevHero", "‹", UiKit.Quiet, new Vector2(0f, 1f), new Vector2(24f, -110f),
-                                  new Vector2(44f, 44f), () => _controller.OnRoomHeroCycle(-1), 30, 10f);
-            s.Next = UiKit.Button(filled, "NextHero", "›", UiKit.Quiet, new Vector2(1f, 1f), new Vector2(-24f, -110f),
-                                  new Vector2(44f, 44f), () => _controller.OnRoomHeroCycle(1), 30, 10f);
-            s.Hero = UiKit.Label(filled, "Hero", "", 24, UiKit.Ink, new Vector2(0.5f, 1f), new Vector2(0f, -110f),
-                                 new Vector2(SeatW - 150f, 44f), TextAnchor.MiddleCenter, FontStyle.Bold);
-            s.Classes = UiKit.Label(filled, "Classes", "", 15, UiKit.InkDim, new Vector2(0.5f, 1f), new Vector2(0f, -156f),
-                                    new Vector2(SeatW - 48f, 22f), TextAnchor.MiddleCenter);
+            s.Hero = new HeroSeatView(filled, -HeroTop, SeatW - 48f, heroId => _controller.OnRoomHeroPicked(heroId));
 
             var dot = UiKit.Rect(filled, "StatusDot", new Vector2(0f, 0f), new Vector2(29f, 31f), new Vector2(9f, 9f),
                                  new Vector2(0.5f, 0.5f));
@@ -199,7 +192,8 @@ namespace Game.Client.View
 
         void BuildInvitePanel()
         {
-            var panel = UiKit.Rect(_root.transform, "Invite", new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(WideW, 160f));
+            var panel = UiKit.Rect(_root.transform, "Invite", new Vector2(0.5f, 0.5f), new Vector2(0f, ColumnsTop),
+                                   new Vector2(WideW, InviteH), new Vector2(0.5f, 1f));
             UiKit.Rounded(panel, UiKit.Panel, 18f);
             _invitePanel = panel.gameObject;
 
@@ -236,7 +230,8 @@ namespace Game.Client.View
 
         void BuildInfoPanel()
         {
-            var panel = UiKit.Rect(_root.transform, "Info", new Vector2(0.5f, 0.5f), new Vector2(0f, 10f), new Vector2(WideW, 160f));
+            var panel = UiKit.Rect(_root.transform, "Info", new Vector2(0.5f, 0.5f), new Vector2(0f, ColumnsTop),
+                                   new Vector2(WideW, InviteH), new Vector2(0.5f, 1f));
             UiKit.Rounded(panel, UiKit.Panel, 18f);
             _infoPanel = panel.gameObject;
             _infoText = UiKit.Label(panel, "Text", "", 19, UiKit.Ink, new Vector2(0.5f, 0.5f), Vector2.zero,
@@ -246,13 +241,14 @@ namespace Game.Client.View
 
         void BuildChat()
         {
-            var panel = UiKit.Rect(_root.transform, "Chat", new Vector2(0.5f, 0.5f), new Vector2(0f, -230f), new Vector2(WideW, 280f));
+            var panel = UiKit.Rect(_root.transform, "Chat", new Vector2(0.5f, 0.5f), new Vector2(0f, ColumnsTop - SeatH),
+                                   new Vector2(WideW, ChatH), new Vector2(0.5f, 0f));
             UiKit.Rounded(panel, UiKit.Panel, 18f);
             UiKit.Label(panel, "Header", "CHAT", 13, UiKit.InkDim, new Vector2(0f, 1f), new Vector2(24f, -16f),
                         new Vector2(200f, 22f), TextAnchor.MiddleLeft, FontStyle.Bold);
 
             // Scroll area (RectMask2D clips; same approach as the augment box).
-            var view = UiKit.Rect(panel, "Lines", new Vector2(0f, 1f), new Vector2(20f, -40f), new Vector2(WideW - 40f, 172f));
+            var view = UiKit.Rect(panel, "Lines", new Vector2(0f, 1f), new Vector2(20f, -40f), new Vector2(WideW - 40f, ChatH - 108f));
             var viewImage = view.gameObject.AddComponent<Image>();
             viewImage.color = Color.clear;   // invisible, but catches the scroll wheel
             view.gameObject.AddComponent<RectMask2D>();
@@ -302,7 +298,7 @@ namespace Game.Client.View
 
         void BeginRename()
         {
-            var seat = _seats[_mySeat];
+            var seat = _seats[0];   // yours is always the left one
             _renaming = true;
             seat.Name.gameObject.SetActive(false);
             seat.Rename.gameObject.SetActive(false);
@@ -347,14 +343,14 @@ namespace Game.Client.View
 
             UiKit.SetFitted(_subtitle, _isHost ? "You're hosting — invite a friend below." : $"Hosted by {host.Name}", 1000f);
 
-            for (int seat = 0; seat < 2; seat++)
-                RedrawSeat(_seats[seat], room, seat, mySeat);
+            RedrawSeat(_seats[0], room, mySeat, mySeat);
+            RedrawSeat(_seats[1], room, 1 - mySeat, mySeat);
 
             _invitePanel.SetActive(_isHost);
             _infoPanel.SetActive(!_isHost);
             if (!_isHost)
                 _infoText.text = $"You're in {UiKit.Plain(Short(host.Name))}'s room.\n" +
-                                 "Pick your hero with the arrows, then press Ready — the host starts the match.";
+                                 "Pick your hero on the left, then press Ready. The host starts the match.";
 
             RedrawChat(room, mySeat);
 
@@ -408,26 +404,14 @@ namespace Game.Client.View
             bool editing = mine && _renaming;
             s.Name.gameObject.SetActive(!editing);
             s.Rename.gameObject.SetActive(mine && !editing);
-            if (!editing) UiKit.SetFitted(s.Name, data.Name, mine ? NameWidthMine : NameWidthFull);
+            if (!editing) UiKit.SetFitted(s.Name, data.Name, NameWidthFull);
 
             s.Role.text = (seat == 0 ? "HOST" : "GUEST") + (mine ? "  ·  YOU" : "");
             s.Role.color = mine ? UiKit.You : UiKit.InkDim;
 
-            string heroName = data.HeroId;
-            string classes = "";
-            if (!string.IsNullOrEmpty(data.HeroId) && HeroRuntime.Database.TryGet(data.HeroId, out var hero))
-            {
-                heroName = hero.DisplayName;
-                var types = hero.Archetypes.Where(a => a != Game.Cards.Archetype.Colorless).Distinct();
-                classes = $"Drafts {string.Join(" + ", types)}";
-            }
-            UiKit.SetFitted(s.Hero, string.IsNullOrEmpty(heroName) ? "No hero" : heroName, SeatW - 150f);
-            UiKit.SetFitted(s.Classes, classes, SeatW - 48f);
-
             // Only your own hero is yours to change — and not once you're Ready.
-            bool canPick = mine && !room.MatchRunning && !(seat == 1 && data.Ready) && HeroRuntime.Database.All.Count > 1;
-            s.Prev.gameObject.SetActive(canPick);
-            s.Next.gameObject.SetActive(canPick);
+            bool canPick = !room.MatchRunning && !(seat == 1 && data.Ready);
+            s.Hero.Show(data.HeroId, data.Look?.HeroSkinId, mayChange: mine, interactable: canPick);
 
             // The chip: the guest's readiness (the host has no Ready of its own).
             bool chip = seat == 1;
@@ -455,12 +439,7 @@ namespace Game.Client.View
             if (key == _chatKey) return;
             _chatKey = key;
 
-            for (int i = _chatContent.childCount - 1; i >= 0; i--)
-            {
-                var child = _chatContent.GetChild(i).gameObject;
-                child.SetActive(false);
-                Object.Destroy(child);
-            }
+            UiKit.Clear(_chatContent);
 
             if (room.Chat.Count == 0)
                 AddChatLine($"<i><color=#{UiKit.Hex(UiKit.InkDim)}>Say hi — messages here are seen by both players.</color></i>");

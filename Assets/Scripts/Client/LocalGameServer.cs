@@ -30,10 +30,11 @@ namespace Game.Client
         /// initial slot). Subscribers receive the StartGame event batch,
         /// so subscribe to OnEvents BEFORE calling this.
         /// </summary>
-        public void StartNewGame(int seed, string[] heroIds = null, bool draft = false, bool testMode = false)
+        public void StartNewGame(int seed, string[] heroIds = null, bool draft = false, bool testMode = false,
+                                 PlayerLook[] looks = null)
         {
             State = new GameState(seed);
-            Submit(new StartGameCommand(0, heroIds, draft, testMode));
+            Submit(new StartGameCommand(0, heroIds, draft, testMode, Looks: looks));
         }
 
         /// <summary>

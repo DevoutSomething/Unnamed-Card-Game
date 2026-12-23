@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Game.Core.State;
 
 namespace Game.Net
 {
@@ -39,6 +40,9 @@ namespace Game.Net
         public bool Connected;
         public string Name;
         public string HeroId;
+
+        /// <summary>Their hero skin and equipped arts (cosmetic), for the seat's portrait and the match.</summary>
+        public PlayerLook Look = new PlayerLook();
 
         /// <summary>The guest is ready to play; the host's Start waits for it.
         /// (The host has no Ready of its own: pressing Start is that.)</summary>
