@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Initiate
   EnergyCost: 2
   GoldCost: 30
-  Description: Draw 1.
+  Description: 
   Rarity: 0
   Archetypes: 04000000
   ArchetypeMatch: 0

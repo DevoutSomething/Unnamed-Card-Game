@@ -16,8 +16,7 @@ MonoBehaviour:
   DisplayName: Skittish Cutthroat
   EnergyCost: 3
   GoldCost: 50
-  Description: Whenever your opponent plays a guy, this moves to a random empty slot
-    on your side.
+  Description: 
   Rarity: 0
   Archetypes: 03000000
   ArchetypeMatch: 0

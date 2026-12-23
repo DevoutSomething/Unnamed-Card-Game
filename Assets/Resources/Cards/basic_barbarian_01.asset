@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Basic Barbarian
   EnergyCost: 0
   GoldCost: 15
-  Description: Blood Price 1.
+  Description: 
   Rarity: 0
   Archetypes: 
   ArchetypeMatch: 0

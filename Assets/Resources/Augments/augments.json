@@ -3,7 +3,7 @@
     {
       "augmentId": "study_habit",
       "displayName": "Study Habit",
-      "description": "Draw an extra card each turn.",
+      "description": "Draw an extra card after each combat.",
       "rarity": "Rare",
       "tags": [],
       "abilities": [{ "id": "turndraw", "x": 1 }]
@@ -11,7 +11,7 @@
     {
       "augmentId": "dividends",
       "displayName": "Dividends",
-      "description": "At the start of each turn gain 30 gold",
+      "description": "At the start of your turn, gain 30 gold.",
       "rarity": "Rare",
       "tags": [],
       "abilities": [{ "id": "goldgen", "x": 30 }]

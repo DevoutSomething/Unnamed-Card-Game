@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Silence Imp
   EnergyCost: 2
   GoldCost: 65
-  Description: While this is on the board, your opponent's spells cost 1 more.
+  Description: 
   Rarity: 3
   Archetypes: 03000000
   ArchetypeMatch: 0

@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Investor
   EnergyCost: 2
   GoldCost: 60
-  Description: Gain 10 gold at the start of your turn.
+  Description: 
   Rarity: 1
   Archetypes: 03000000
   ArchetypeMatch: 0

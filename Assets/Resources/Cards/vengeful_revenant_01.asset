@@ -16,8 +16,7 @@ MonoBehaviour:
   DisplayName: Vengeful Revenant
   EnergyCost: 7
   GoldCost: 290
-  Description: Blood Price 5. Whenever you lose health, this gets +1 attack and Overkill
-    until the next combat ends.
+  Description: 
   Rarity: 3
   Archetypes: 03000000
   ArchetypeMatch: 0

@@ -1,0 +1,25 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: aff9a206d2378554c812fb88ba7ec91b, type: 3}
+  m_Name: zap_01__berserker
+  m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardArt
+  ArtId: berserker
+  CardId: zap_01
+  Image: {fileID: 0}
+  Unlock: 0
+  Tags: []
+  HeroId: berserker
+  DisplayName: Rend
+  FlavorText: 
+  LayoutId: 
+  Hide: 0
+  Focus: {x: 0.5, y: 0.5}

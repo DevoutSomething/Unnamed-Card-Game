@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Assassin Student
   EnergyCost: 3
   GoldCost: 40
-  Description: Hero Damage 2.
+  Description: 
   Rarity: 1
   Archetypes: 03000000
   ArchetypeMatch: 0

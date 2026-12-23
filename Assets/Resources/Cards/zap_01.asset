@@ -18,7 +18,7 @@ MonoBehaviour:
   GoldCost: 30
   Description: Deal 2 damage to anything.
   Rarity: 0
-  Archetypes: 04000000
+  Archetypes: 
   ArchetypeMatch: 0
   Heroes: []
   Tribes: []
@@ -47,8 +47,6 @@ MonoBehaviour:
   Destroy: 0
   DestroyStatLimit: 0
   LifeCost: 0
-  SacrificeGuy: 0
-  SummonEachLaneCardId: 
   EnemyDeckCardId: 
   EnemyDeckCardCount: 0
   GrantAbilityId: 

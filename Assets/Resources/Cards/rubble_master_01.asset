@@ -16,8 +16,7 @@ MonoBehaviour:
   DisplayName: Rubble Master
   EnergyCost: 4
   GoldCost: 65
-  Description: When played, put a Clutter (2-cost 0/2) into an empty slot of your
-    choice on the enemy's side.
+  Description: 
   Rarity: 2
   Archetypes: 01000000
   ArchetypeMatch: 0

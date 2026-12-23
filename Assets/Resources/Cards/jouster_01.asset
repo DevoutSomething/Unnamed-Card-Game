@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Jouster
   EnergyCost: 5
   GoldCost: 100
-  Description: Pierce.
+  Description: 
   Rarity: 2
   Archetypes: 03000000
   ArchetypeMatch: 0

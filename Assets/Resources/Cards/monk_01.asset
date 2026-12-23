@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Monk
   EnergyCost: 3
   GoldCost: 45
-  Description: Growth 1.
+  Description: 
   Rarity: 0
   Archetypes: 02000000
   ArchetypeMatch: 0

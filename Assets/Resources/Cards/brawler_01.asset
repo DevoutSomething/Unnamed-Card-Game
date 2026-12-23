@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Brawler
   EnergyCost: 2
   GoldCost: 50
-  Description: Overkill.
+  Description: 
   Rarity: 1
   Archetypes: 02000000
   ArchetypeMatch: 0

@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Dart Thrower
   EnergyCost: 2
   GoldCost: 75
-  Description: At the start of combat, deals 4 damage to the enemy hero.
+  Description: 
   Rarity: 1
   Archetypes: 03000000
   ArchetypeMatch: 0

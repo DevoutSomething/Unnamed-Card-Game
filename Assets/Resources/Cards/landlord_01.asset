@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Landlord
   EnergyCost: 4
   GoldCost: 160
-  Description: Steals 15 gold at the start of your turn.
+  Description: 
   Rarity: 2
   Archetypes: 03000000
   ArchetypeMatch: 0

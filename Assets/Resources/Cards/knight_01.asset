@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Knight
   EnergyCost: 1
   GoldCost: 35
-  Description: Defend 1. Hes a Guy.
+  Description: 
   Rarity: 0
   Archetypes: 01000000
   ArchetypeMatch: 0

@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Looming Death
   EnergyCost: 4
   GoldCost: 260
-  Description: Overkill. Gets -1/-1 for each health you have.
+  Description: 
   Rarity: 4
   Archetypes: 03000000
   ArchetypeMatch: 0

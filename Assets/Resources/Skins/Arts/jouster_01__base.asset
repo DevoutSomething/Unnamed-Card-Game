@@ -17,3 +17,9 @@ MonoBehaviour:
   Image: {fileID: 21300000, guid: ec1952117343d3640a665db9364dea68, type: 3}
   Unlock: 0
   Tags: []
+  HeroId: 
+  DisplayName: 
+  FlavorText: 
+  LayoutId: 
+  Hide: 0
+  Focus: {x: 0.5, y: 0.5}

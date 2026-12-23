@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Giant Ape
   EnergyCost: 5
   GoldCost: 200
-  Description: big ape
+  Description: 
   Rarity: 1
   Archetypes: 02000000
   ArchetypeMatch: 0

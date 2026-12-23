@@ -16,8 +16,7 @@ MonoBehaviour:
   DisplayName: Shadow Broker
   EnergyCost: 3
   GoldCost: 90
-  Description: At the start of your turn, draw a card and lose health equal to its
-    cost.
+  Description: 
   Rarity: 3
   Archetypes: 03000000
   ArchetypeMatch: 0

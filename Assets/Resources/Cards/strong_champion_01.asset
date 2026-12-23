@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Strong Champion
   EnergyCost: 8
   GoldCost: 100
-  Description: Armor 3
+  Description: 
   Rarity: 3
   Archetypes: 02000000
   ArchetypeMatch: 0
