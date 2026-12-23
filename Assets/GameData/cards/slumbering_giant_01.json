@@ -16,7 +16,7 @@
   "baseHealth": 14,
   "abilities": [
     {
-      "id": "bloodlust",
+      "id": "enrage",
       "x": 5
     }
   ],

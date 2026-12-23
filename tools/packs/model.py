@@ -64,7 +64,7 @@ ANY_KIND, GUY, SPELL = "Any", "Guy", "Spell"
 @dataclass(frozen=True)
 class Keep:
     """How the player gets to keep what a slot rolled. Also sets the slot's
-    'realization factor' when pricing — see docs/PACKS_DESIGN.md."""
+    'realization factor' when pricing — see docs/MAKING_PACKS.md."""
     mode: str
     count: int = 0
 
@@ -522,6 +522,10 @@ class Pack:
     test_only: bool = False            # local TestMode matches only
 
     transmute: List[Transmute] = field(default_factory=list)
+
+    # Every card shares ONE tribe, picked at random when the pack is bought. The
+    # tribes are read off the cards, so a new tribe needs no change here.
+    one_tribe: bool = False
 
     roll_left_to_right: bool = True
     allow_duplicates: bool = False     # may the same card fill two slots?

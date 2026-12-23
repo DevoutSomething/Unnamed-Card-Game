@@ -295,6 +295,12 @@ namespace Game.Client
                 _board.Animator.SetRedraw(RedrawNow);
             }
             _board.Animator.Cancel();   // nothing from a previous match plays into this one
+            if (_sacrifice == null)
+            {
+                _sacrifice = new SacrificePicker();
+                _sacrifice.Build(_board, _db, _skins, OnSacrificePicked, CancelSacrifice);
+            }
+            _sacrifice.Close();
             if (_shop == null)
             {
                 _shop = new ShopView();
@@ -349,7 +355,7 @@ namespace Game.Client
             if (_server.State.IsGameOver) return;
             if (RejectDuringNewTurnPause()) return;
 
-            _server.Submit(new PlayCardCommand(ActingPlayerId, card.InstanceId, laneIndex, slotIndex));
+            if (Act(new PlayCardCommand(ActingPlayerId, card.InstanceId, laneIndex, slotIndex))) _board.MarkSending(card.InstanceId);
 
             Redraw();
         }
@@ -358,19 +364,18 @@ namespace Game.Client
         /// Casts a spell at whatever it was dropped on. Both target ids may be
         /// -1 (an untargeted spell like Research); the resolver is the referee
         /// on whether this spell was allowed to point at that, and its rejection
-        /// is what the player sees.
+        /// is what the player sees. A spell that costs a guy isn't sent yet: the
+        /// player picks the guy first (GameController.Sacrifice.cs).
         /// </summary>
         public void CastSpell(CardInstance card, int targetCardInstanceId, int targetPlayerId)
         {
             if (_server.State.IsGameOver) return;
+            if (PickingSacrifice) return;   // one cast at a time (keyboard; the picker blocks clicks)
             if (RejectDuringNewTurnPause()) return;
 
             _board.ShowMessage("");
-            _server.Submit(new PlayCardCommand(
-                ActingPlayerId, card.InstanceId,
-                LaneIndex: -1, SlotIndex: -1,
-                TargetCardInstanceId: targetCardInstanceId,
-                TargetPlayerId: targetPlayerId));
+            if (!TryBeginSacrifice(card, targetCardInstanceId, targetPlayerId))
+                SendSpell(ActingPlayerId, card.InstanceId, targetCardInstanceId, targetPlayerId);
 
             Redraw();
         }
@@ -444,9 +449,10 @@ namespace Game.Client
         public void EndPhase()
         {
             if (_server.State.IsGameOver) return;
+            if (PickingSacrifice) return;   // Space mid-pick must not end the turn under it
             if (RejectDuringNewTurnPause()) return;
             _board.ShowMessage("");
-            _server.Submit(new EndPhaseCommand(ActingPlayerId));
+            Act(new EndPhaseCommand(ActingPlayerId, _server.State.SlotIndex, _server.State.RotationIndex));
         }
 
         // ---------------------------------------------------------------
@@ -457,7 +463,7 @@ namespace Game.Client
         public void RemoveCardFromDeck(CardInstance card)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new RemoveCardFromDeckCommand(ShopViewerId, card.InstanceId));
+            Act(new RemoveCardFromDeckCommand(ShopViewerId, card.InstanceId));
             Redraw();
         }
 
@@ -466,7 +472,7 @@ namespace Game.Client
         public void ChooseHandCard(CardInstance card)
         {
             if (card == null || _server.State.IsGameOver) return;
-            _server.Submit(new ChooseHandCardCommand(ActingPlayerId, card.InstanceId));
+            Act(new ChooseHandCardCommand(ActingPlayerId, card.InstanceId));
             Redraw();
         }
 
@@ -474,7 +480,7 @@ namespace Game.Client
         public void ChooseTutorCard(CardInstance card)
         {
             if (card == null || _server.State.IsGameOver) return;
-            _server.Submit(new ChooseTutorCardCommand(ActingPlayerId, card.InstanceId));
+            Act(new ChooseTutorCardCommand(ActingPlayerId, card.InstanceId));
             Redraw();
         }
 
@@ -483,7 +489,7 @@ namespace Game.Client
         public void ChooseEnemySlot(int laneIndex, int slotIndex)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new ChooseEnemySlotCommand(ActingPlayerId, laneIndex, slotIndex));
+            Act(new ChooseEnemySlotCommand(ActingPlayerId, laneIndex, slotIndex));
             Redraw();
         }
 
@@ -493,7 +499,7 @@ namespace Game.Client
         public void BuyPack(string packId, int slotIndex)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new BuyPackCommand(ShopViewerId, packId, slotIndex));
+            Act(new BuyPackCommand(ShopViewerId, packId, slotIndex));
             Redraw();
         }
 
@@ -502,7 +508,7 @@ namespace Game.Client
         public void RerollShopSlot(int slotIndex)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new RerollShopSlotCommand(ShopViewerId, slotIndex));
+            Act(new RerollShopSlotCommand(ShopViewerId, slotIndex));
             Redraw();
         }
 
@@ -511,14 +517,14 @@ namespace Game.Client
         public void SelectPackCards(int[] cardInstanceIds)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new SelectPackCardsCommand(ShopViewerId, cardInstanceIds));
+            Act(new SelectPackCardsCommand(ShopViewerId, cardInstanceIds));
         }
 
         /// <summary>The open pack's Add/Skip clicked: keep these cards (empty = skip).</summary>
         public void ResolvePack(int[] keepCardInstanceIds)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new ResolvePackCommand(ShopViewerId, keepCardInstanceIds));
+            Act(new ResolvePackCommand(ShopViewerId, keepCardInstanceIds));
             Redraw();
         }
 
@@ -526,7 +532,7 @@ namespace Game.Client
         public void SelectAugment(string augmentId)
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new SelectAugmentCommand(ShopViewerId, augmentId));
+            Act(new SelectAugmentCommand(ShopViewerId, augmentId));
             Redraw();
         }
 
@@ -534,7 +540,7 @@ namespace Game.Client
         public void EndShop()
         {
             if (_server.State.IsGameOver) return;
-            _server.Submit(new EndShopCommand(ShopViewerId));
+            Act(new EndShopCommand(ShopViewerId));
             Redraw();
         }
 
@@ -547,19 +553,21 @@ namespace Game.Client
         /// simultaneous there, so it's always their turn until they're done);
         /// hot-seat, as whoever the server
         /// says is drafting — not the shop's viewer toggle.</summary>
-        public void KeepDraftCard(CardInstance card)
+        public bool KeepDraftCard(CardInstance card)
         {
-            if (card == null || _server.State.IsGameOver) return;
-            _server.Submit(new KeepDraftCardCommand(DrafterId, card.InstanceId));
+            if (card == null || _server.State.IsGameOver) return false;
+            if (!Act(new KeepDraftCardCommand(DrafterId, card.InstanceId))) return false;
             Redraw();
+            return true;
         }
 
         /// <summary>Cut button clicked: discard the card on offer.</summary>
-        public void CutDraftCard(CardInstance card)
+        public bool CutDraftCard(CardInstance card)
         {
-            if (card == null || _server.State.IsGameOver) return;
-            _server.Submit(new CutDraftCardCommand(DrafterId, card.InstanceId));
+            if (card == null || _server.State.IsGameOver) return false;
+            if (!Act(new CutDraftCardCommand(DrafterId, card.InstanceId))) return false;
             Redraw();
+            return true;
         }
 
         private int DrafterId => _actingPlayerId ?? _server.State.DraftingPlayerId;
@@ -576,6 +584,7 @@ namespace Game.Client
         /// panel, overlay) — leaving for the room or the menu.</summary>
         private void HideMatchViews()
         {
+            _sacrifice?.Close();
             _board?.SetVisible(false);
             _shop?.SetVisible(false);
             _augment?.SetVisible(false);
@@ -599,6 +608,7 @@ namespace Game.Client
             _board?.TickEventBanner();
             _board?.TickTurnPopup();
             _board?.TickAmbient();
+            TickSacrifice();   // the "choose a guy to sacrifice" prompt (GameController.Sacrifice.cs)
 
 #if ENABLE_INPUT_SYSTEM
             bool devTogglePressed = UnityEngine.InputSystem.Keyboard.current?.f1Key.wasPressedThisFrame ?? false;
@@ -766,6 +776,10 @@ namespace Game.Client
             }
         }
 
+        /// <summary>Before anything is torn down, so the goodbye still has a
+        /// connection to travel on (OnDestroy covers a scene change).</summary>
+        private void OnApplicationQuit() => TeardownNetworking();
+
         private void OnDestroy()
         {
             // Closing the game says goodbye, so the other player sees "left"
@@ -793,6 +807,11 @@ namespace Game.Client
             {
                 switch (e)
                 {
+                    // Online both players receive every batch: the other one's rejected
+                    // move is nothing to do with us.
+                    case CommandRejectedEvent r when _actingPlayerId.HasValue && r.Command != null &&
+                                                     r.Command.PlayerId == 1 - _actingPlayerId.Value:
+                        break;
                     case CommandRejectedEvent r:
                         _board.ShowMessage(r.Reason);
                         if (r.Command is DevCommand) _dev?.ShowStatus(r.Reason);
@@ -859,6 +878,7 @@ namespace Game.Client
         {
             if (_server?.State == null) return;
             _board.Redraw(_server.State, ActingPlayerId);
+            _sacrifice?.MarkStale();   // its copies of the cards just went out of date
 
             // The shop/augment screens wait out GameState.InterludeOpensUtc, so the
             // board (and the combat that just resolved) stays up for a moment.

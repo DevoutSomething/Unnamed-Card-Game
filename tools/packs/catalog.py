@@ -30,12 +30,60 @@ FREE_PACK = Pack(
         ) * 4,
 )
 
+CHEAP_PACK = Pack(
+    id='cheap',
+    name='Cheap Pack',
+    description='4 cards, a little better than the Free Pack, for pocket change.',
+    tier=BASIC,
+    price=50,
+    slots=Slot(
+            hero_pool=True,
+            weights=weights(common=500, rare=400, epic=75, mythic=18, legendary=7),
+        ) * 4,
+)
+
 RARE_PACK = Pack(
     id='rare',
     name='Rare Pack',
     description='4 cards, mostly Rare or better.',
     art='rare',
     slots=Slot(hero_pool=True, weights=weights(rare=75, epic=10, mythic=10, legendary=5)) * 4,
+)
+
+ALL_RARE_PACK = Pack(
+    id='all_rare',
+    name='All-Rare Pack',
+    description='4 Rares. Never a Common, never anything above Rare.',
+    slots=Slot(rarity=RARE, hero_pool=True) * 4,
+)
+
+SPELL_PACK = Pack(
+    id='spell',
+    name='Spell Pack',
+    description='4 spells and nothing else.',
+    slots=Slot(hero_pool=True, kind=SPELL, weights=weights(common=45, rare=45, mythic=10)) * 4,
+)
+
+TRIBAL_PACK = Pack(
+    id='tribal',
+    name='Tribal Pack',
+    description='3 cards from one tribe, picked at random when you buy it.',
+    one_tribe=True,
+    tags=['tribe'],
+    slots=Slot(hero_pool=True) * 3,
+)
+
+BIG_PACK = Pack(
+    id='big',
+    name='Big Cards Pack',
+    description='3 cards that cost 5 energy or more.',
+    tier=PREMIUM,
+    allow_duplicates=True,
+    slots=Slot(
+            hero_pool=True,
+            energy_min=5,
+            weights=weights(rare=60, epic=25, mythic=10, legendary=5),
+        ) * 3,
 )
 
 LEGENDARY_PACK = Pack(
@@ -74,8 +122,5 @@ TEST_PACK = Pack(
 
 set_shop(
     ShopSlot(pack='free', free=True, locked=True, rerollable=False),
-    ShopSlot(tier_at_most=STANDARD) * 2,
-    ShopSlot(tier_at_least=STANDARD) * 2,
-    ShopSlot(tier_at_least=PREMIUM),
-    ShopSlot(pack='test', locked=True, rerollable=False),
+    ShopSlot() * 4,
 )

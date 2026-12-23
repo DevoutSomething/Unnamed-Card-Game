@@ -26,6 +26,9 @@ namespace Game.Core.Server
         /// the player's running list of packs they have already been shown; a
         /// pack marked OncePerMatch is skipped if it's in there, and every pack
         /// dealt is added to it (so it can't repeat inside one lineup either).
+        ///
+        /// Pool slots deal DIFFERENT packs: one shop shows the same pack twice
+        /// only when a slot has nothing else it could hold.
         /// </summary>
         public static List<PackStockEntry> Roll(GameState state, Player player,
             List<string> offeredThisMatch, List<string> problems)
@@ -43,7 +46,7 @@ namespace Game.Core.Server
                 var slot = slots[index];
                 if (slot == null) continue;
 
-                var pack = RollSlot(state, context, slot, slot.Pool, offeredThisMatch, problems);
+                var pack = RollSlot(state, context, slot, slot.Pool, offeredThisMatch, problems, lineup);
                 if (pack == null) continue;        // nothing qualifies: the slot stays empty
 
                 offeredThisMatch?.Add(pack.Id);
@@ -92,10 +95,12 @@ namespace Game.Core.Server
         /// <paramref name="pool"/> is passed separately from the slot so a
         /// reroll can narrow it (a "bump this slot a tier" effect rolls the
         /// same slot against a raised floor) without inventing a second slot.
+        /// <paramref name="shelf"/> is what the shop already holds, so a pool
+        /// slot can avoid repeating it (null = don't care).
         /// </summary>
         public static PackDefinition RollSlot(GameState state, PackContext context,
             ShopSlot slot, PackFilter pool, List<string> offeredThisMatch,
-            List<string> problems)
+            List<string> problems, List<PackStockEntry> shelf = null)
         {
             if (!string.IsNullOrEmpty(slot.PackId))
             {
@@ -110,8 +115,19 @@ namespace Game.Core.Server
                 return IsOfferable(named, state, offeredThisMatch) ? named : null;
             }
 
-            return PickFrom(state, slot,
-                Candidates(state, context, slot, pool, offeredThisMatch), problems);
+            var candidates = Candidates(state, context, slot, pool, offeredThisMatch);
+            return PickFrom(state, slot, PreferNew(candidates, shelf), problems);
+        }
+
+        /// <summary>The candidates that aren't on the shelf yet, or all of them
+        /// if every one already is: with fewer packs than slots, a repeat beats
+        /// a hole in the shop.</summary>
+        public static List<PackDefinition> PreferNew(List<PackDefinition> candidates,
+            List<PackStockEntry> shelf)
+        {
+            if (shelf == null) return candidates;
+            var fresh = candidates.FindAll(p => !shelf.Exists(e => e.PackId == p.Id));
+            return fresh.Count > 0 ? fresh : candidates;
         }
 
         /// <summary>
@@ -131,6 +147,9 @@ namespace Game.Core.Server
                 if (pack.ShopWeight <= 0) continue;
                 if (!IsOfferable(pack, state, offeredThisMatch)) continue;
                 if (pool != null && !pool.Matches(pack, context)) continue;
+                // A pack with no card for this hero would sit there priced at 0
+                // and refuse every click, so it never takes up a slot.
+                if (!PackRoller.CanOpen(pack, context)) continue;
                 candidates.Add(pack);
             }
             return candidates;

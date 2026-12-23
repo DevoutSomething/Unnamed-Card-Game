@@ -1,0 +1,28 @@
+{
+  "cardId": "crimson_informant_01",
+  "type": "guy",
+  "displayName": "Crimson Informant",
+  "energyCost": 2,
+  "goldCost": 50,
+  "description": "",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 2,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "spoils",
+      "x": 1
+    },
+    {
+      "id": "recoil",
+      "x": 2
+    }
+  ],
+  "killRewardGold": 20
+}

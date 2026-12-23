@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Slumbering Giant
   EnergyCost: 7
   GoldCost: 460
-  Description: Whenever this deals damage, it gains +5 attack.
+  Description: Whenever this takes damage, it gains +5 attack.
   Rarity: 3
   Archetypes: 01000000
   ArchetypeMatch: 0
@@ -40,6 +40,6 @@ MonoBehaviour:
   BaseAttack: 1
   BaseHealth: 14
   Abilities:
-  - Id: bloodlust
+  - Id: enrage
     X: 5
   KillRewardGold: 140

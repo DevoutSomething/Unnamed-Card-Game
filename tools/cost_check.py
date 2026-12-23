@@ -179,7 +179,7 @@ def evaluate(card, cfg, abilities, fields):
     # ---- spell fields ----
     if r.type == "spell":
         for fname in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
-                      "drawCount", "tutorCount", "lifeCost"):
+                      "drawCount", "tutorCount", "lifeCost", "sacrifice"):
             if card.get(fname):
                 charge(f"{fname} {card[fname]}", fname, card[fname], fields)
 
@@ -194,6 +194,11 @@ def evaluate(card, cfg, abilities, fields):
                 r.lines.append((f"destroy a guy with attack+health < {limit}", v))
             else:
                 charge("destroy", "destroy", 1, fields)
+
+        # A flat price whichever guy it names: the summoned card isn't looked at.
+        summoned = card.get("summonEachLaneCardId")
+        if summoned:
+            charge(f"summons {summoned} in each lane", "summonEachLane", 1, fields)
 
         gid = card.get("grantAbilityId")
         if gid:

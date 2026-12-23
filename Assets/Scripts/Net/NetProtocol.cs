@@ -4,7 +4,10 @@ using System.Text;
 using Game.Cards;
 using Game.Core.Abilities;
 using Game.Core.Heroes;
+using Game.Core.Packs;
 using Game.Core.Server;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Serialization;
 
 namespace Game.Net
 {
@@ -20,15 +23,30 @@ namespace Game.Net
     ///
     /// The fingerprint hashes <see cref="Version"/> plus every card's id, type,
     /// cost, gold cost, stats, rarity, archetypes, tags and abilities, every
-    /// ability's rules, every hero's archetypes and every augment's rarity and
-    /// abilities — anything that, if it differed, would make the two screens disagree.
+    /// ability's rules, every hero's archetypes every augment's rarity and
+    /// abilities, and every pack and shop slot — anything that, if it differed, would make the two screens disagree.
     /// </summary>
     public static class NetProtocol
     {
         /// <summary>Bump whenever the wire format or a rule changes in a way an
         /// older build couldn't follow (new command/event/state the guest must
         /// understand). Content changes are caught by the hash on their own.</summary>
-        public const int Version = 17;   // 17: cost-changing abilities (spellcheapen/spelltax/spellfocus: CardInstance.HandDiscount + SpellAuraApplied, CardCostChangedEvent, OnSpellCastInHand / ReduceCost / IncreaseEnemySpellCost / ReduceFriendlySpellCost); 16: simultaneous online draft (StartGameCommand.SimultaneousDraft, GameState.SimultaneousDraft), overkill chains front → back → hero (OverkillSpilledEvent), a shared draw step at the top of each stretch, Rare+ draft offers; 15: rerolls are per shop slot (PackStockEntry.RerollsLeft, ShopSlot.Rerolls, Player.ShopRerollBonus replacing Player.ShopRerolls); 14: shop v2 (packs-only shop rolled from authored ShopSlots; BuyPackCommand.SlotIndex, RerollShopSlotCommand, ShopSlotRerolledEvent; BuyCardCommand/CardBoughtEvent and Player.ShopOffers gone); 13: packs v2 (PackContentWarningEvent, Player.PackBuyLimitBonus); 12: dodge (CardDodgedEvent); 11: renaming in the room (RoomNameMessage);3: hand choices + bulk; 4: put-on-bottom; 5: pack selection survives the shop timer; 6: tutor + life cost, neutral cards; 7: post-combat choice wait + 15 s choice timer; 8: CardAttackedEvent + spell id on SpellCastEvent (animations), choices before the block's draws; 9: spells shuffle cards into the enemy deck (Overfill); 10: the room (seats/ready/chat/rematch), heartbeats, rejoin tokens, host clock stamps, Bye; draws + start-of-turn on each player's first slot
+        public const int Version = 19;   // 19: Assassin set (restless/spoils/recoil/inspire/darkpact/lifebound/enrage/bleed/frenzy: new CardInstance bonus fields, Player.HealthLosses, CardMovedEvent now emitted), sacrifice spells (PlayCardCommand.SacrificeCardInstanceId), summon-in-each-lane spells; 18: gzipped messages, command Seq/AckSeq, EndPhaseCommand names its slot, no seed on the wire, packs in the fingerprint; 17: cost-changing abilities (spellcheapen/spelltax/spellfocus: CardInstance.HandDiscount + SpellAuraApplied, CardCostChangedEvent, OnSpellCastInHand / ReduceCost / IncreaseEnemySpellCost / ReduceFriendlySpellCost); 16: simultaneous online draft (StartGameCommand.SimultaneousDraft, GameState.SimultaneousDraft), overkill chains front → back → hero (OverkillSpilledEvent), a shared draw step at the top of each stretch, Rare+ draft offers; 15: rerolls are per shop slot (PackStockEntry.RerollsLeft, ShopSlot.Rerolls, Player.ShopRerollBonus replacing Player.ShopRerolls); 14: shop v2 (packs-only shop rolled from authored ShopSlots; BuyPackCommand.SlotIndex, RerollShopSlotCommand, ShopSlotRerolledEvent; BuyCardCommand/CardBoughtEvent and Player.ShopOffers gone); 13: packs v2 (PackContentWarningEvent, Player.PackBuyLimitBonus); 12: dodge (CardDodgedEvent); 11: renaming in the room (RoomNameMessage);3: hand choices + bulk; 4: put-on-bottom; 5: pack selection survives the shop timer; 6: tutor + life cost, neutral cards; 7: post-combat choice wait + 15 s choice timer; 8: CardAttackedEvent + spell id on SpellCastEvent (animations), choices before the block's draws; 9: spells shuffle cards into the enemy deck (Overfill); 10: the room (seats/ready/chat/rematch), heartbeats, rejoin tokens, host clock stamps, Bye; draws + start-of-turn on each player's first slot
+
+        // Authored fields only: the computed ones (PackDefinition.GoldCost) walk the
+        // whole card catalog, and follow from what is hashed already.
+        private static readonly JsonSerializerSettings PackSettings = new JsonSerializerSettings
+        {
+            ContractResolver = new FieldsOnlyResolver(),
+            Culture = System.Globalization.CultureInfo.InvariantCulture,
+        };
+
+        private class FieldsOnlyResolver : DefaultContractResolver
+        {
+            protected override IList<JsonProperty> CreateProperties(System.Type type, MemberSerialization mode) =>
+                base.CreateProperties(type, mode).Where(p => p.Writable)
+                    .OrderBy(p => p.PropertyName, System.StringComparer.Ordinal).ToList();
+        }
 
         public static string Fingerprint(IEnumerable<CardDefinition> cards)
         {
@@ -51,7 +69,8 @@ namespace Game.Net
                       .Append(',').Append(s.BuffAttack).Append('/').Append(s.BuffHealth).Append(',').Append(s.DrawCount)
                       .Append(',').Append(s.TutorCount).Append(',').Append(s.LifeCost).Append(',').Append(s.GrantAbilityId)
                       .Append(',').Append(s.EnemyDeckCardId).Append('x').Append(s.EnemyDeckCardCount)
-                      .Append(",D").Append(s.Destroy ? 1 : 0).Append('<').Append(s.DestroyStatLimit);
+                      .Append(",D").Append(s.Destroy ? 1 : 0).Append('<').Append(s.DestroyStatLimit)
+                      .Append(",K").Append(s.SacrificeGuy ? 1 : 0).Append(",L").Append(s.SummonEachLaneCardId);
                 if (c.Archetypes != null) sb.Append(',').Append(string.Join("+", c.Archetypes));
                 // The match mode changes which heroes an archetype list reaches, so two
                 // builds that disagree about it disagree about the card pools.
@@ -75,6 +94,9 @@ namespace Game.Net
                     foreach (var r in a.Abilities) if (r != null) sb.Append(',').Append(r.Id).Append('x').Append(r.X);
                 sb.Append(';');
             }
+
+            // Packs and the shop lineup: the guest names, describes and prices them itself.
+            sb.Append(JsonConvert.SerializeObject(new object[] { PackCatalog.All, PackCatalog.ShopSlots }, PackSettings));
 
             // FNV-1a 64 — stable across machines and runtimes (string.GetHashCode is not).
             ulong hash = 14695981039346656037UL;

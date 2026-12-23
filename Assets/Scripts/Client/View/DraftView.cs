@@ -378,8 +378,7 @@ namespace Game.Client.View
         {
             if (_current == null || !_canKeep) return false;
             _preview.Unpin();   // that card is dealt with
-            _controller.KeepDraftCard(_current);
-            return true;
+            return _controller.KeepDraftCard(_current);
         }
 
         /// <summary>Cut the centered card — button, swipe left, ← / A.</summary>
@@ -387,8 +386,7 @@ namespace Game.Client.View
         {
             if (_current == null || !_canCut) return false;
             _preview.Unpin();
-            _controller.CutDraftCard(_current);
-            return true;
+            return _controller.CutDraftCard(_current);
         }
 
         // ------------------------------------------------------------------

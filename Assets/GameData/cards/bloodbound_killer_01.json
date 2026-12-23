@@ -1,0 +1,24 @@
+{
+  "cardId": "bloodbound_killer_01",
+  "type": "guy",
+  "displayName": "Bloodbound Killer",
+  "energyCost": 2,
+  "goldCost": 25,
+  "description": "",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 4,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "bloodprice",
+      "x": 5
+    }
+  ],
+  "killRewardGold": 10
+}

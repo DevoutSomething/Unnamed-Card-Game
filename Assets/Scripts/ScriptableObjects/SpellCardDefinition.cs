@@ -49,6 +49,16 @@ namespace Game.Cards {
         [Tooltip("Health the caster loses when casting (a payment, not damage — like Blood Price).")]
         public int LifeCost;
 
+        [Header("Sacrifice — paid on cast, on top of the energy")]
+        [Tooltip("The caster also picks one of their own guys on the board, which dies before the spell " +
+                 "does anything. It can't be the spell's own target. No guy = can't be cast.")]
+        public bool SacrificeGuy;
+
+        [Header("Summon — one guy in each of your lanes")]
+        [Tooltip("Card id of the guy put into the first empty slot of each of the caster's lanes " +
+                 "(e.g. 'hired_blade_01'); a full lane gets nothing. Blank = none.")]
+        public string SummonEachLaneCardId;
+
         [Header("Enemy deck — shuffle cards into the opponent's deck (Overfill)")]
         [Tooltip("Card id shuffled into the enemy's deck (e.g. 'clutter_01'). Blank = none.")]
         public string EnemyDeckCardId;

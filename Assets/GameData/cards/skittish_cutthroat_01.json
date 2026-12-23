@@ -1,0 +1,24 @@
+{
+  "cardId": "skittish_cutthroat_01",
+  "type": "guy",
+  "displayName": "Skittish Cutthroat",
+  "energyCost": 3,
+  "goldCost": 50,
+  "description": "",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 4,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "restless",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 25
+}

@@ -241,7 +241,8 @@ def pack_source(pack: model.Pack) -> str:
         args.append("tier=" + TIER_CONST.get(pack.tier, py(pack.tier)))
     for name in ("art", "idle_anim", "hover_anim", "open_anim", "transmute_anim",
                  "price", "markup", "stock", "shop_weight", "once_per_match",
-                 "test_only", "roll_left_to_right", "allow_duplicates", "shuffle_order"):
+                 "test_only", "one_tribe", "roll_left_to_right", "allow_duplicates",
+                 "shuffle_order"):
         value = getattr(pack, name)
         if value != _default(pack, name):
             args.append(f"{name}={py(value)}")

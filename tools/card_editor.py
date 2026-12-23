@@ -510,6 +510,10 @@ class CardsTab(ttk.Frame):
                 if name == "lifeCost" else None
             row = grid_row(frame, row, label, self._spin(frame, name, to=20),
                            self._gold(frame, name), hint=hint)
+        row = grid_row(frame, row, "Sacrifice", self._spin(frame, "sacrifice", to=1),
+                       self._gold(frame, "sacrifice"),
+                       hint="1 = the caster also kills one of their own guys — a drawback, "
+                            "so it's subtracted")
         row = grid_row(frame, row, "Destroy", self._spin(frame, "destroy", to=1),
                        self._gold(frame, "destroy"),
                        hint="1 = destroy the target guy outright (ignores armour, dodge, health)")
@@ -526,6 +530,14 @@ class CardsTab(ttk.Frame):
                     width=4).pack(side="left")
         row = grid_row(frame, row, "Grants", grant, self._gold(frame, "grantAbilityId"),
                        hint="gives the target guy a keyword")
+
+        self.summon_box = SearchCombo(frame, [""],
+                                      textvariable=self._var("summonEachLaneCardId"),
+                                      allow_blank=False, width=22)
+        row = grid_row(frame, row, "Into each lane", self.summon_box,
+                       self._gold(frame, "summonEachLaneCardId"),
+                       hint="puts one copy into each of your lanes with an empty slot — "
+                            "one flat price, whichever guy it is")
 
         enemy = ttk.Frame(frame)
         self.enemy_deck_box = SearchCombo(enemy, [""],
@@ -714,10 +726,11 @@ class CardsTab(ttk.Frame):
         self.vars["baseHealth"].set(str(card.get("baseHealth", 1)))
         self.vars["spellTarget"].set(card.get("spellTarget", "None"))
         for name in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
-                     "drawCount", "tutorCount", "lifeCost", "destroy", "destroyStatLimit",
-                     "enemyDeckCardCount", "grantAbilityX"):
+                     "drawCount", "tutorCount", "lifeCost", "sacrifice", "destroy",
+                     "destroyStatLimit", "enemyDeckCardCount", "grantAbilityX"):
             self.vars[name].set(str(card.get(name, 0)))
         self.vars["grantAbilityId"].set(card.get("grantAbilityId", ""))
+        self.vars["summonEachLaneCardId"].set(card.get("summonEachLaneCardId", ""))
         self.vars["enemyDeckCardId"].set(card.get("enemyDeckCardId", ""))
 
         conjure = card.get("conjure") or {}
@@ -776,11 +789,12 @@ class CardsTab(ttk.Frame):
         else:
             card["spellTarget"] = self.vars["spellTarget"].get()
             for name in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
-                         "drawCount", "tutorCount", "lifeCost", "destroy", "destroyStatLimit",
-                         "enemyDeckCardCount"):
+                         "drawCount", "tutorCount", "lifeCost", "sacrifice", "destroy",
+                         "destroyStatLimit", "enemyDeckCardCount"):
                 card[name] = to_int(self.vars[name].get())
             card["grantAbilityId"] = self.vars["grantAbilityId"].get()
             card["grantAbilityX"] = to_int(self.vars["grantAbilityX"].get(), 1)
+            card["summonEachLaneCardId"] = self.vars["summonEachLaneCardId"].get()
             card["enemyDeckCardId"] = self.vars["enemyDeckCardId"].get()
 
         conjure = {"count": to_int(self.vars["conjure.count"].get())}
@@ -913,6 +927,8 @@ class CardsTab(ttk.Frame):
     def _refresh_pickers(self):
         """Dropdowns whose contents come from other files."""
         self.grant_box.set_values(["", *self.app.ability_ids()])
+        self.summon_box.set_values(["", *(c["cardId"] for c in cd.all_cards()
+                                          if c.get("type") == "guy")])
         self.enemy_deck_box.set_values(["", *cd.card_ids()])
         for row in self.ability_rows:
             row["box"].set_values(self.app.ability_ids())
@@ -1019,7 +1035,7 @@ class CardsTab(ttk.Frame):
                                      foreground=self.app.ability_colour(ability_id))
         else:
             for name in ("damageAmount", "healAmount", "buffAttack", "buffHealth",
-                         "drawCount", "tutorCount", "lifeCost"):
+                         "drawCount", "tutorCount", "lifeCost", "sacrifice"):
                 self.gold[name].config(text=gold_text(self.app.field_gold(name, card.get(name, 0))))
             # Same rule as cost_check: a stat limit REPLACES destroy's flat price
             # (capped at it), so the price shows once, on the Destroy row.
@@ -1028,6 +1044,9 @@ class CardsTab(ttk.Frame):
             price = min(self.app.field_gold("destroyStatLimit", limit), full) if destroy and limit else full
             self.gold["destroy"].config(text=gold_text(price))
             self.gold["destroyStatLimit"].config(text="")
+            if card.get("summonEachLaneCardId"):
+                self.gold["summonEachLaneCardId"].config(
+                    text=gold_text(self.app.field_gold("summonEachLane", 1)))
             if card.get("grantAbilityId"):
                 self.gold["grantAbilityId"].config(
                     text=gold_text(self.app.ability_gold(card["grantAbilityId"],
@@ -1870,6 +1889,11 @@ class CardStudio(TkinterDnD.Tk):
         if reference and card.get("enemyDeckCardCount"):
             if reference not in known:
                 problems.append(f"enemyDeckCardId '{reference}' is not a card")
+        if card.get("summonEachLaneCardId"):
+            types_by_id = {c["cardId"]: c.get("type") for c in cd.all_cards()}
+            problem = cards_cli.summon_problem(card, types_by_id)
+            if problem:
+                problems.append(problem)
         for ref in card.get("abilities") or []:
             ability = self.ability_index.get(ref.get("id"))
             if not ability:

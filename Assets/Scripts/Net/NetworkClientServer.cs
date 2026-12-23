@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Net.Sockets;
-using System.Threading;
+using System.Threading.Tasks;
 using Game.Client;
 using Game.Core.Commands;
 using Game.Core.Events;
@@ -22,10 +21,6 @@ namespace Game.Net
     /// </summary>
     public class NetworkClientServer : IGameServer, IDisposable
     {
-        /// <summary>How long to wait for the host to pick up before giving up
-        /// (the OS default is ~20 s — far too long to stare at "Connecting...").</summary>
-        private const int ConnectTimeoutMs = 6000;
-
         public GameState State { get; private set; }
         public RoomState Room { get; private set; }
         public event Action<List<GameEvent>> OnEvents;
@@ -48,8 +43,11 @@ namespace Game.Net
         /// <summary>This connection is a rejoin into a match in progress.</summary>
         public bool Rejoined { get; private set; }
 
-        public string Address { get; }
-        public int Port { get; }
+        /// <summary>Round trip to the host in ms; -1 = unknown.</summary>
+        public int PingMs => _channel?.PingMs ?? -1;
+
+        /// <summary>A move of ours is on its way and the host hasn't answered yet.</summary>
+        public bool AwaitingHost => !_disposed && _lockSeq > _ackedSeq;
 
         private readonly string _playerName;
         private readonly string _heroId;
@@ -57,61 +55,71 @@ namespace Game.Net
         private readonly string _rejoinToken;
         private readonly ClockSkew _clock = new ClockSkew();
         private NetChannel _channel;
+        private Task<INetLink> _connecting;   // null once connected (or failed)
         private bool _inMatch;   // from a match's first state until we go back to the room
-        private volatile bool _disposed;
-        private volatile string _pendingDisconnectReason;
-        private volatile bool _pendingDeliberate;
+        private int _sentSeq, _ackedSeq;
+        private int _lockSeq;   // the last command worth waiting for (see Submit)
+        private bool _disposed;
+        private string _pendingDisconnectReason;
+        private bool _pendingDeliberate;
 
+        /// <param name="connect">Reaching the host, already under way (e.g.
+        /// TcpLink.ConnectAsync); its failure message is shown to the player.</param>
         /// <param name="heroId">The hero to start with in the room (changeable there).</param>
         /// <param name="fingerprint">NetProtocol.Fingerprint of this build; the
         /// host refuses the join if it doesn't match its own.</param>
         /// <param name="rejoinToken">Coming back after a drop: the SessionToken
         /// of the connection that dropped.</param>
-        public NetworkClientServer(string address, int port, string playerName, string heroId = null,
+        public NetworkClientServer(Task<INetLink> connect, string playerName, string heroId = null,
                                    string fingerprint = null, string rejoinToken = null)
         {
-            Address = address;
-            Port = port;
             _playerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName;
             _heroId = heroId;
             _fingerprint = fingerprint;
             _rejoinToken = rejoinToken;
-            new Thread(ConnectAndHandshake) { IsBackground = true, Name = "NetworkClientServer-Connect" }.Start();
+            _connecting = connect;
         }
 
-        private void ConnectAndHandshake()
+        /// <summary>The connection attempt finished: introduce ourselves, or say why not.</summary>
+        private void FinishConnecting()
         {
-            TcpClient tcp = null;
-            try
+            var done = _connecting;
+            _connecting = null;
+            if (done.IsFaulted || done.IsCanceled)
             {
-                tcp = new TcpClient();
-                var connect = tcp.ConnectAsync(Address, Port);
-                if (!connect.Wait(ConnectTimeoutMs))
-                    throw new TimeoutException("no answer from that address — check it, and that the game there is hosting");
-                if (_disposed) { tcp.Close(); return; }
+                // A dead code stays dead: "deliberate", so a rejoin doesn't keep trying it.
+                Fail(done.Exception != null ? NetChannel.Describe(done.Exception) : "cancelled",
+                     deliberate: done.Exception?.GetBaseException() is RoomNotFoundException);
+                return;
+            }
+            _channel = new NetChannel(done.Result);
+            _channel.OnMessage += HandleMessage;
+            _channel.OnDisconnected += reason => Fail(reason, deliberate: false);
+            _channel.Send(new JoinRequestMessage
+            {
+                PlayerName = _playerName,
+                HeroId = _heroId,
+                Fingerprint = _fingerprint,
+                RejoinToken = _rejoinToken,
+            });
+        }
 
-                var channel = new NetChannel(tcp);
-                channel.OnMessage += HandleMessage;
-                channel.OnDisconnected += reason => Fail(reason, deliberate: false);
-                _channel = channel;
-                channel.Send(new JoinRequestMessage
-                {
-                    PlayerName = _playerName,
-                    HeroId = _heroId,
-                    Fingerprint = _fingerprint,
-                    RejoinToken = _rejoinToken,
-                });
-            }
-            catch (Exception e)
+        /// <summary>We left while still dialling: hang up if it gets through after all.</summary>
+        private void AbandonConnecting()
+        {
+            var dialling = _connecting;
+            _connecting = null;
+            dialling?.ContinueWith(t =>
             {
-                try { tcp?.Close(); } catch { /* never connected */ }
-                Fail(NetChannel.Describe(e), deliberate: false);
-            }
+                if (t.Status == TaskStatus.RanToCompletion) t.Result.Dispose();
+                else _ = t.Exception;   // observed: nobody is waiting for the reason any more
+            }, TaskScheduler.Default);
         }
 
         /// <summary>Call once per frame from the main thread.</summary>
         public void Pump()
         {
+            if (_connecting != null && _connecting.IsCompleted) FinishConnecting();
             _channel?.Pump();
 
             if (_pendingDisconnectReason != null && !_disposed)
@@ -173,6 +181,7 @@ namespace Game.Net
                     }
                     ClockSync.Rebase(update.State, _clock.Observe(update.HostUtcTicks));
                     State = update.State;
+                    _ackedSeq = Math.Max(_ackedSeq, update.AckSeq);
                     if (starting) OnMatchStarted?.Invoke();
                     OnEvents?.Invoke(update.Events ?? new List<GameEvent>());
                     break;
@@ -200,7 +209,14 @@ namespace Game.Net
         /// local resolution here, so State only changes once the host's
         /// echoed StateUpdateMessage arrives (see HandleMessage above).
         /// </summary>
-        public void Submit(Command cmd) => Send(new SubmitCommandMessage { Command = cmd });
+        public void Submit(Command cmd)
+        {
+            _sentSeq++;
+            // Ticking a card in an open pack is just a note to the host, sent on
+            // every click: never worth holding the next click for.
+            if (!(cmd is SelectPackCardsCommand)) _lockSeq = _sentSeq;
+            Send(new SubmitCommandMessage { Seq = _sentSeq, Command = cmd });
+        }
 
         private void Send(NetMessage msg)
         {
@@ -213,12 +229,14 @@ namespace Game.Net
         {
             if (_disposed) return;
             _disposed = true;
+            AbandonConnecting();
             if (_channel != null) _channel.SendAndClose(new ByeMessage { Reason = reason });
         }
 
         public void Dispose()
         {
             _disposed = true;
+            AbandonConnecting();
             _channel?.Dispose();
         }
     }

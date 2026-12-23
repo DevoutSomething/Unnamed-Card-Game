@@ -13,7 +13,7 @@ using Game.Core.State;
 
 namespace Game.Core.Server
 {
-    public static class CommandResolver
+    public static partial class CommandResolver
     {
         private const int StartingHandSize = 4;
         private const int StartingEnergyCap = 1;
@@ -127,6 +127,10 @@ namespace Game.Core.Server
                 FinishCombatStep(state, events);
                 ApplyContinuousEffects(state, events);
             }
+            // Life paid outside a fight (Blood Price, a start-of-turn payment) can
+            // end the match too, and nothing on that path announces it.
+            if (state.IsGameOver && !events.Exists(e => e is GameEndedEvent))
+                CombatResolver.CheckGameEnd(state, events);
             return events;
         }
 
@@ -181,6 +185,9 @@ namespace Game.Core.Server
         /// </summary>
         private static void ApplyContinuousEffects(GameState state, List<GameEvent> events)
         {
+            // Board auras and "minus your health" stats (also kept live between
+            // the lanes of a combat, see CombatResolver.Resolve).
+            ContinuousStats.Sync(state, events);
             foreach (var player in state.Players)
             {
                 var enemy = state.Players[1 - player.Id];
@@ -873,6 +880,9 @@ namespace Game.Core.Server
             }
 
             ApplyConjure(state, player, FindDefinition(card.DefinitionId), events);
+
+            // "Whenever an opponent plays a guy" — last, once this guy has fully arrived.
+            MoveRestlessGuys(state, 1 - player.Id, events);
         }
 
         // ---------------------------------------------------------------
@@ -901,6 +911,16 @@ namespace Game.Core.Server
                 return;
             }
 
+            // Chosen up front, like the target, so a cast with nobody to
+            // sacrifice costs nothing and stays in hand.
+            CardInstance sacrifice = null;
+            if (def.SacrificeGuy && !TryResolveSacrifice(state, cmd, player, targetCard,
+                                                         out sacrifice, out string sacrificeError))
+            {
+                events.Add(new CommandRejectedEvent(cmd, sacrificeError));
+                return;
+            }
+
             player.CurrentEnergy -= card.CurrentCost;
             events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
 
@@ -915,6 +935,15 @@ namespace Game.Core.Server
             // Spellbound Colossus: cards already in hand get cheaper. Before the
             // spell's own effects, so one it draws/tutors/conjures doesn't count it.
             ApplySpellCastDiscounts(player, events);
+
+            // The sacrifice is a cost: the guy is gone before the spell does anything.
+            // No fight killed it, so it pays the enemy no kill gold.
+            if (sacrifice != null)
+            {
+                MutationHelper.DestroyCard(sacrifice, card.InstanceId);
+                foreach (var lane in state.Lanes)
+                    CombatResolver.ClearDeadInLane(lane, events);
+            }
 
             if (def.DamageAmount > 0)
             {
@@ -978,6 +1007,12 @@ namespace Game.Core.Server
             {
                 player.PendingTutors += def.TutorCount;
                 events.Add(new TutorRequiredEvent(player.Id, player.PendingTutors));
+            }
+
+            // Night of Knives: one fresh guy in each of the caster's lanes with room.
+            if (!string.IsNullOrWhiteSpace(def.SummonEachLaneCardId))
+            {
+                SummonInEachLane(state, player, def.SummonEachLaneCardId, events);
             }
 
             ApplyConjure(state, player, def, events);
@@ -1060,6 +1095,12 @@ namespace Game.Core.Server
             if (state.CurrentSlotType != SlotType.Action || state.ActivePlayerId != cmd.PlayerId)
             {
                 events.Add(new CommandRejectedEvent(cmd, "not your action slot"));
+                return;
+            }
+            if ((cmd.SlotIndex >= 0 && cmd.SlotIndex != state.SlotIndex) ||
+                (cmd.RotationIndex >= 0 && cmd.RotationIndex != state.RotationIndex))
+            {
+                events.Add(new CommandRejectedEvent(cmd, "that phase is already over"));
                 return;
             }
             if (RejectIfChoiceOwed(state.Players[cmd.PlayerId], cmd, events)) return;
@@ -1812,6 +1853,36 @@ namespace Game.Core.Server
                     break;
                 }
 
+                case "addpack":
+                {
+                    // Puts any pack on the shelf for free, beside the rolled
+                    // lineup, so it can be opened without waiting for the shop
+                    // to roll it. Opens the shop first if it isn't open.
+                    var pack = PackCatalog.Get(cmd.Arg);
+                    if (pack == null)
+                    {
+                        events.Add(new CommandRejectedEvent(cmd, $"unknown pack '{cmd.Arg}'"));
+                        return;
+                    }
+                    // Checked before jumping: a refused add must not move the match.
+                    var takers = targets.FindAll(p => PackRoller.CanOpen(pack, new PackContext(state, p)));
+                    if (takers.Count == 0)
+                    {
+                        events.Add(new CommandRejectedEvent(cmd,
+                            $"the {pack.DisplayName} has no cards for {who}'s hero"));
+                        return;
+                    }
+                    if (state.CurrentSlotType != SlotType.Shop) DevGoTo(state, SlotType.Shop, events);
+                    foreach (var p in takers)
+                    {
+                        ShopSlotEffects.AddPack(p, pack);
+                        p.ShopReady = false;   // already done shopping? back in, to open it
+                    }
+                    string got = takers.Count == targets.Count ? who : $"P{takers[0].Id + 1} only";
+                    events.Add(new DevActionEvent($"Added a free {pack.DisplayName} to the shop for {got}"));
+                    break;
+                }
+
                 case "simpack":
                 {
                     var pack = PackCatalog.Get(cmd.Arg);
@@ -2278,8 +2349,9 @@ namespace Game.Core.Server
         ///   2. the START OF A PLAYER'S TURN — on their FIRST slot of a stretch (their
         ///      guy slot, Rotation.IsMainActionSlot): StartOfTurn augments (Dividends)
         ///      and the board's keywords — regen (guy heals itself), heroregen (heals
-        ///      its owner), goldgen (owner gains gold) and goldsteal (taken from the
-        ///      opponent). Their later spell slot continues that turn, so each
+        ///      its owner), goldgen (owner gains gold), goldsteal (taken from the
+        ///      opponent) and darkpact (draw, pay life equal to the card's cost).
+        ///      Their later spell slot continues that turn, so each
         ///      player's turn starts twice per rotation.
         /// Energy is NOT here: it refills for both players when a combat ends
         /// a block (StartNewEnergyBlock).
@@ -2336,6 +2408,23 @@ namespace Game.Core.Server
                     if (steal > 0)
                     {
                         MutationHelper.StealGold(player, opponent, steal, events, card.InstanceId);
+                    }
+
+                    int paidDraws = AbilityRuntime.Sum(
+                        card, AbilityTrigger.StartOfTurn, AbilityEffect.DrawCardPayLife, AbilityTarget.Owner);
+                    if (paidDraws > 0)
+                    {
+                        DrawAndPayLife(state, player, paidDraws, events);
+                        if (player.Health <= 0) return;   // the payment was lethal
+                    }
+
+                    // Reckless Duelist: a plain life drain on its owner.
+                    int bleed = AbilityRuntime.Sum(
+                        card, AbilityTrigger.StartOfTurn, AbilityEffect.LoseHealth, AbilityTarget.Owner);
+                    if (bleed > 0)
+                    {
+                        MutationHelper.LosePlayerHealth(player, bleed, events);
+                        if (player.Health <= 0) return;   // it bled out
                     }
                 }
             }
@@ -2475,7 +2564,7 @@ namespace Game.Core.Server
         /// Content gaps (a slot whose pool matched nothing, an unreachable tier
         /// weight) are reported as warnings rather than patched over — the slot
         /// is simply left out, which is visible, instead of being filled with a
-        /// pack nobody asked for. See docs/PACKS_DESIGN.md.
+        /// pack nobody asked for. See docs/MAKING_PACKS.md.
         /// </summary>
         private static void StockShopPacks(GameState state, Player player, List<GameEvent> events)
         {
@@ -2587,7 +2676,7 @@ namespace Game.Core.Server
 
                 if (spec.CostReduction > 0)
                 {
-                    card.CurrentCost = Math.Max(0, card.CurrentCost - spec.CostReduction);                    
+                    card.CurrentCost = Math.Max(0, card.CurrentCost - spec.CostReduction);
                 }
 
                 if (spec.AttackBonus > 0)

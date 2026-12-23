@@ -118,6 +118,7 @@ PACK_SECTIONS = [
         ("str", "transmute_anim", "Transmute animation", "", None),
     ]),
     ("Rolling", False, [
+        ("bool", "one_tribe", "One random tribe", "every card shares one tribe, picked on purchase", None),
         ("bool", "roll_left_to_right", "Roll left to right", "off = random slot order", None),
         ("bool", "allow_duplicates", "Allow duplicate cards", "off = a card fills one slot", None),
         ("bool", "shuffle_order", "Shuffle the dealt order", "so the order tells nothing", None),

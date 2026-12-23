@@ -113,6 +113,8 @@ namespace Game.Client.View
         Button _endPhaseButton;
         Image _endPhaseImage;
         Text _endPhaseLabel;
+        Text _pingLabel;
+        int _pingShown = -1;
 
         // [lane, screenRow, slot] -> the slot's own rect (background tint lives
         // here) plus its layered children: _cardHolders is what RedrawSublane
@@ -355,6 +357,8 @@ namespace Game.Client.View
             // (GameController asks to confirm, and online tells the other player).
             UiKit.Button(bar, "MenuButton", "MENU", new Color(1f, 1f, 1f, 0.14f), new Vector2(0f, 0.5f),
                          new Vector2(12f, 0f), new Vector2(92f, 32f), () => _controller.OnMenuClicked(), 15, 10f);
+            _pingLabel = UiKit.Label(bar, "Ping", "", 13, UiKit.InkDim, new Vector2(0f, 0.5f), new Vector2(112f, 0f),
+                                     new Vector2(70f, 24f), TextAnchor.MiddleLeft);
         }
 
         void BuildStatBar(Transform canvas)
@@ -1365,6 +1369,8 @@ namespace Game.Client.View
                 : new Color(0.18f, 0.20f, 0.25f);
             _endPhaseLabel.color = viewerActive ? TextBright : TextDim;
             _endPhaseLive = viewerActive;
+            if (_sending) ShowEndPhaseSending();
+            FadeSendingCard();
 
             RedrawOpponentHand(state.Players[opponentId]);
             RedrawOpponentStatus(state.Players[opponentId]);
@@ -1886,6 +1892,64 @@ namespace Game.Client.View
             ((RectTransform)_gameOverMenuButton.transform).anchoredPosition = new Vector2(online ? 160f : 0f, 0f);
             UiKit.SetButton(_gameOverMenuButton, true, online ? UiKit.Quiet : UiKit.Go, online ? "Leave" : "Main Menu");
             _gameOverOverlay.SetActive(true);
+        }
+
+        // ---- online guest: a move is on its way to the host (GameController.TickSending) ----
+
+        const float SendingCardAlpha = 0.45f;   // the hand card just played, until the host answers
+        bool _sending;
+        int _sendingCardId = -1;
+
+        /// <summary>This hand card was just played and is waiting for the host.</summary>
+        public void MarkSending(int cardInstanceId) => _sendingCardId = cardInstanceId;
+
+        /// <summary>A move was sent (End Phase goes quiet and says so) or answered.</summary>
+        public void SetSending(bool sending)
+        {
+            _sending = sending;
+            if (sending)
+            {
+                ShowEndPhaseSending();
+                FadeSendingCard();
+                return;
+            }
+            // Answered: whatever arrived has redrawn (or is about to). A rejected
+            // card is still in the hand, so bring it back to full.
+            _endPhaseLabel.text = "END PHASE";
+            var group = HandGroup(_sendingCardId);
+            if (group != null) group.alpha = 1f;
+            _sendingCardId = -1;
+        }
+
+        void ShowEndPhaseSending()
+        {
+            _endPhaseLabel.text = "SENDING...";
+            _endPhaseButton.interactable = false;
+            _endPhaseLive = false;
+        }
+
+        void FadeSendingCard()
+        {
+            if (!_sending) return;
+            var group = HandGroup(_sendingCardId);
+            if (group != null) group.alpha = SendingCardAlpha;
+        }
+
+        CanvasGroup HandGroup(int cardInstanceId)
+        {
+            if (!_handViews.TryGetValue(cardInstanceId, out var rect) || rect == null) return null;
+            var group = rect.GetComponent<CanvasGroup>();
+            return group != null ? group : rect.gameObject.AddComponent<CanvasGroup>();
+        }
+
+        /// <summary>Round trip to the other player, next to MENU; -1 (local, or not
+        /// known yet) shows nothing.</summary>
+        public void SetPing(int ms)
+        {
+            if (_pingLabel == null || ms == _pingShown) return;
+            _pingShown = ms;
+            _pingLabel.text = ms < 0 ? "" : $"{ms} ms";
+            _pingLabel.color = ms < 150 ? UiKit.InkDim : UiKit.Warn;
         }
 
         public void ShowMessage(string message) => _messageLabel.text = message ?? "";

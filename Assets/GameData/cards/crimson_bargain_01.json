@@ -1,0 +1,18 @@
+{
+  "cardId": "crimson_bargain_01",
+  "type": "spell",
+  "displayName": "Crimson Bargain",
+  "energyCost": 3,
+  "goldCost": 10,
+  "description": "Blood Price 3: lose 3 health to cast this. Draw 3 cards.",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "None",
+  "drawCount": 3,
+  "lifeCost": 3
+}

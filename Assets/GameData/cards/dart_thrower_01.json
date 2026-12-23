@@ -1,0 +1,24 @@
+{
+  "cardId": "dart_thrower_01",
+  "type": "guy",
+  "displayName": "Dart Thrower",
+  "energyCost": 2,
+  "goldCost": 75,
+  "description": "",
+  "rarity": "Rare",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 1,
+  "baseHealth": 1,
+  "abilities": [
+    {
+      "id": "herodamage",
+      "x": 4
+    }
+  ],
+  "killRewardGold": 30
+}

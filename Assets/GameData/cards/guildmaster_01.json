@@ -1,0 +1,24 @@
+{
+  "cardId": "guildmaster_01",
+  "type": "guy",
+  "displayName": "Guildmaster",
+  "energyCost": 5,
+  "goldCost": 90,
+  "description": "",
+  "rarity": "Epic",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 3,
+  "baseHealth": 3,
+  "abilities": [
+    {
+      "id": "inspire",
+      "x": 1
+    }
+  ],
+  "killRewardGold": 30
+}

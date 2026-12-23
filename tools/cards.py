@@ -53,6 +53,13 @@ FIELDS = {
 }
 GUY_ONLY = ["baseAttack", "baseHealth", "abilities", "killRewardGold"]
 
+# Settable like the rest, but `new` doesn't write them out: most cards have neither.
+OPTIONAL_FIELDS = {
+    "sacrifice": (int, 0),               # spell-only; 1 = also kill one of your own guys
+    "summonEachLaneCardId": (str, ""),   # spell-only; a guy for each of your lanes with room
+}
+SETTABLE = {**FIELDS, **OPTIONAL_FIELDS}
+
 
 def load_all():
     cards = {}
@@ -93,11 +100,11 @@ def load_ability_defs():
 
 def coerce(field, raw):
     """Parse a CLI string into the field's type."""
-    if field not in FIELDS:
-        die(f"unknown field '{field}' (valid: {', '.join(FIELDS)})")
+    if field not in SETTABLE:
+        die(f"unknown field '{field}' (valid: {', '.join(SETTABLE)})")
     if field == "abilities":
         return parse_abilities(raw)
-    ftype, _ = FIELDS[field]
+    ftype, _ = SETTABLE[field]
     if ftype is int:
         try:
             return int(raw)
@@ -117,7 +124,7 @@ def apply_assignment(card, expr):
     if op == "=":
         card[field] = coerce(field, raw)
     else:
-        if FIELDS.get(field, (None,))[0] is not int:
+        if SETTABLE.get(field, (None,))[0] is not int:
             die(f"'{op}' only works on integer fields, not '{field}'")
         delta = coerce(field, raw)
         card[field] = card.get(field, 0) + (delta if op == "+=" else -delta)
@@ -309,7 +316,24 @@ def card_problems(card, ability_ids=None):
             problems.append("destroyStatLimit does nothing without destroy")
         if isinstance(card.get("destroyStatLimit"), int) and card["destroyStatLimit"] < 0:
             problems.append("destroyStatLimit is negative (0 = any guy)")
+        # An int, not true/false: Unity reads this file into an int field.
+        sacrifice = card.get("sacrifice", 0)
+        if type(sacrifice) is not int or sacrifice not in (0, 1):
+            problems.append(f"sacrifice must be 0 or 1, got {sacrifice!r}")
     return problems
+
+
+def summon_problem(card, types_by_id):
+    """What's wrong with a spell's summonEachLaneCardId, or None. Needs every
+    card's type (cardId -> "guy"/"spell"), so card_problems can't do it alone."""
+    ref = card.get("summonEachLaneCardId")
+    if not ref:
+        return None
+    if ref not in types_by_id:
+        return f"summonEachLaneCardId '{ref}' is not a card"
+    if types_by_id[ref] != "guy":
+        return f"summonEachLaneCardId '{ref}' is not a guy, so it can't go in a lane"
+    return None
 
 
 def load_heroes():
@@ -520,11 +544,17 @@ def cmd_validate(_args):
             print(f"{path.name}: duplicate cardId '{cid}' (also in {seen[cid].name})")
             errors += 1
         seen[cid] = path
-    # Spells that shuffle a card into the enemy's deck (Overfill) must name a real card.
+    # Spells that shuffle a card into the enemy's deck (Overfill) must name a real
+    # card, and spells that summon one must name a real guy.
+    types_by_id = {c.get("cardId"): c.get("type") for c in cards.values()}
     for path, card in cards.items():
         ref = card.get("enemyDeckCardId")
         if ref and ref not in seen:
             print(f"{path.name}: enemyDeckCardId '{ref}' is not a card")
+            errors += 1
+        problem = summon_problem(card, types_by_id)
+        if problem:
+            print(f"{path.name}: {problem}")
             errors += 1
     for problem in starter_deck_problems(heroes, seen) + skin_problems(set(seen), heroes):
         print(problem)

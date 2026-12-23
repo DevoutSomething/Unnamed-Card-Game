@@ -21,6 +21,7 @@ namespace Game.Net
             TypeNameHandling = TypeNameHandling.Auto,
             SerializationBinder = new ShortNameBinder(typeof(Command), typeof(GameEvent), typeof(NetMessage)),
             Formatting = Formatting.None,
+            ContractResolver = new SeedlessResolver(),
         };
 
         /// <summary>
@@ -36,6 +37,28 @@ namespace Game.Net
         public static string Serialize<T>(T value) => JsonConvert.SerializeObject(value, typeof(T), Settings);
 
         public static T Deserialize<T>(string json) => JsonConvert.DeserializeObject<T>(json, Settings);
+
+        /// <summary>
+        /// Leaves the match's random seed off the wire: with it, a modified guest
+        /// could work out every future draw, shop and dodge. Dropped here, for
+        /// the types that carry it, so no message can forget to. The guest never
+        /// rolls anything, so it just sees 0.
+        /// </summary>
+        private class SeedlessResolver : DefaultContractResolver
+        {
+            private static readonly HashSet<Type> Secretive = new HashSet<Type>
+            {
+                typeof(Game.Core.State.GameState), typeof(Game.Core.Util.GameRng), typeof(GameStartedEvent),
+            };
+
+            protected override JsonProperty CreateProperty(MemberInfo member, MemberSerialization mode)
+            {
+                var property = base.CreateProperty(member, mode);
+                if (Secretive.Contains(member.DeclaringType) && member.Name == "Seed")
+                    property.ShouldSerialize = _ => false;
+                return property;
+            }
+        }
 
         /// <summary>
         /// Newtonsoft's default TypeNameHandling embeds assembly-qualified type

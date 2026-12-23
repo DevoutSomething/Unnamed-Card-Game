@@ -31,6 +31,20 @@ namespace Game.Core.State {
         // Same idea for AttackPerEnemyHandCard (spite): the attack it's giving now,
         // tracked so it follows the enemy's hand size up and down.
         public int HandSizeBonus;
+        // The attack this guy is getting right now from its owner's OTHER guys with
+        // inspire (Guildmaster). Kept in step by ContinuousStats.
+        public int InspireBonus;
+        // What StatsMinusOwnHealth (lifebound, Looming Death) is really taking off
+        // this copy right now, after the floor at 0 — so its stats without the
+        // penalty are always Current/Max + these. Kept in step by ContinuousStats.
+        public int LifePenaltyAttack;
+        public int LifePenaltyHealth;
+        // FrenzyUntilCombatEnd (Vengeful Revenant): the attack it has gained since the
+        // last combat ended — above 0 it also has overkill — and the value of its
+        // owner's HealthLosses it has already counted (-1 = hasn't looked yet).
+        // Both kept by ContinuousStats.
+        public int FrenzyBonus;
+        public int HealthLossesSeen = -1;
         // Cost taken off by a ReduceCost ability (spellcheapen) while this sat in
         // its owner's hand — tracked so it can be handed back, exactly, if the
         // card returns to the deck: the discount only lives in the hand.
@@ -52,4 +66,4 @@ namespace Game.Core.State {
         // permanent keyword abilities use Abilities above.
         public List<string> StatusEffects  = new();
     }
-}   
+}

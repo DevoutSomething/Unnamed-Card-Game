@@ -51,8 +51,7 @@ namespace Game.Core.Tests
             return def;
         }
 
-        private static GameState NewGameInShop(int seed = 7, int stockBonus = 0,
-                                               bool testMode = false)
+        private static GameState NewGame(int seed, bool testMode)
         {
             var heroes = new HeroDatabase();
             heroes.Register(new HeroDefinition
@@ -62,16 +61,25 @@ namespace Game.Core.Tests
             });
             HeroRuntime.Configure(heroes);
 
+            // Four of each rarity, so even a pack that only holds one rarity
+            // can be dealt in full without repeating a card.
             var defs = new List<CardDefinition>();
             foreach (var rarity in new[] { Rarity.Common, Rarity.Rare, Rarity.Epic,
                                            Rarity.Mythic, Rarity.Legendary })
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < 4; i++)
                     defs.Add(Guy($"mage_{rarity.ToString().ToLowerInvariant()}_{i}", rarity));
             CardCatalogRuntime.Configure(defs);
 
             var state = new GameState(seed);
             CommandResolver.Resolve(state, new StartGameCommand(seed, new[] { Hero, Hero },
                                                                 Draft: false, TestMode: testMode));
+            return state;
+        }
+
+        private static GameState NewGameInShop(int seed = 7, int stockBonus = 0,
+                                               bool testMode = false)
+        {
+            var state = NewGame(seed, testMode);
             foreach (var player in state.Players) player.PackStockBonus = stockBonus;
             state.RotationIndex = System.Array.IndexOf(Rotation.InterludeCycle, SlotType.Shop);
             while (state.CurrentSlotType != SlotType.Shop)
@@ -96,42 +104,46 @@ namespace Game.Core.Tests
         // ---------- the lineup ----------
 
         [Test]
-        public void Lineup_IsOnePackPerAuthoredSlot_WithTheTestSlotSkipped()
+        public void Lineup_IsTheFreePackPlusFourOthers()
         {
-            var state = NewGameInShop();
-            var p0 = state.Players[0];
-
-            // Every slot whose pack is offerable gets exactly one entry, in
-            // slot order. The test slot names a test-only pack, so outside a
-            // test match it is simply left out rather than filled with
-            // something else — there are no fallbacks.
-            int offerable = 0;
-            for (int i = 0; i < PackCatalog.ShopSlots.Count; i++)
+            // The same in a local test match: the Test Pack is added from the
+            // dev panel, never stocked by itself.
+            foreach (bool testMode in new[] { false, true })
             {
-                var pack = PackCatalog.Get(PackCatalog.ShopSlots[i].PackId);
-                if (pack != null && pack.TestOnly) continue;
-                offerable++;
-            }
-            Assert.AreEqual(offerable, p0.PackStock.Count);
+                var stock = NewGameInShop(testMode: testMode).Players[0].PackStock;
 
-            var indices = p0.PackStock.Select(e => e.SlotIndex).ToList();
-            CollectionAssert.AllItemsAreUnique(indices, "one entry per slot");
-            CollectionAssert.IsOrdered(indices, "dealt left to right");
-            Assert.IsFalse(p0.PackStock.Any(e => e.PackId == "test"),
-                "the Test Pack is not stocked outside a test match");
+                Assert.AreEqual(5, stock.Count);
+                Assert.AreEqual("free", stock[0].PackId);
+                Assert.AreEqual(1, stock.Count(e => e.PackId == "free"));
+                Assert.IsFalse(stock.Any(e => e.PackId == "test"));
+
+                var indices = stock.Select(e => e.SlotIndex).ToList();
+                CollectionAssert.AllItemsAreUnique(indices, "one entry per slot");
+                CollectionAssert.IsOrdered(indices, "dealt left to right");
+            }
         }
 
         [Test]
-        public void Lineup_InATestMatch_AddsTheTestSlotWithoutCostingARealOne()
+        public void Lineup_NeverShowsTheSamePackTwice()
         {
-            var normal = NewGameInShop().Players[0].PackStock.Count;
-            var test = NewGameInShop(testMode: true).Players[0];
+            // These cards can fill exactly four paid packs (no spells, tribes or
+            // 5-energy guys), so all four have to show up, every time.
+            for (int seed = 0; seed < 25; seed++)
+                CollectionAssert.AreEquivalent(
+                    new[] { "free", "cheap", "rare", "all_rare", "legendary" },
+                    NewGameInShop(seed).Players[0].PackStock.Select(e => e.PackId), $"seed {seed}");
+        }
 
-            Assert.AreEqual(normal + 1, test.PackStock.Count,
-                "the Test Pack gets its OWN slot, it doesn't displace a real one");
-            var entry = test.PackStock.Single(e => e.PackId == "test");
-            Assert.IsTrue(entry.IsUnlimited, "it exists to be spammed while testing");
-            Assert.IsFalse(entry.Rerollable, "and nothing may roll it away");
+        [Test]
+        public void Lineup_RepeatsAPackOnlyWhenNothingElseIsLeft()
+        {
+            var packs = new List<PackDefinition> { PackCatalog.Get("rare"), PackCatalog.Get("cheap") };
+            var shelf = new List<PackStockEntry> { new PackStockEntry { PackId = "rare" } };
+
+            CollectionAssert.AreEqual(new[] { "cheap" }, ShopRoller.PreferNew(packs, shelf).Select(p => p.Id));
+
+            shelf.Add(new PackStockEntry { PackId = "cheap" });
+            Assert.AreEqual(2, ShopRoller.PreferNew(packs, shelf).Count, "a repeat beats an empty slot");
         }
 
         [Test]
@@ -176,29 +188,6 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Lineup_GivesTheSamePackInTwoSlotsTwoSeparateSupplies()
-        {
-            // With today's catalog the Standard-capped slots can only hold the
-            // Rare Pack, so it genuinely appears twice — which is the case
-            // per-slot stock exists for.
-            var state = NewGameInShop();
-            var p0 = state.Players[0];
-            var repeated = p0.PackStock.GroupBy(e => e.PackId)
-                                       .FirstOrDefault(g => g.Count() > 1);
-            Assert.IsNotNull(repeated, "the lineup repeats a pack");
-            Assert.AreEqual(repeated.Count(), p0.RemainingStockOf(repeated.Key),
-                "each slot brought its own stock of 1");
-
-            p0.Gold = 100000;
-            for (int i = 0; i < repeated.Count(); i++)
-            {
-                AssertNoRejections(Submit(state, new BuyPackCommand(0, repeated.Key)));
-                Submit(state, new ResolvePackCommand(0, new int[0]));
-            }
-            AssertRejected(Submit(state, new BuyPackCommand(0, repeated.Key)));
-        }
-
-        [Test]
         public void Buying_NamesTheSlot_SoAStaleClickIsRefusedRatherThanRedirected()
         {
             var state = NewGameInShop();
@@ -231,7 +220,77 @@ namespace Game.Core.Tests
             p0.Gold = 0;
             AssertNoRejections(Submit(state, new BuyPackCommand(0, slot.PackId, slot.SlotIndex)));
             Assert.AreEqual(0, p0.Gold, "a free slot charges nothing");
+            Assert.AreEqual(pack.Slots.Count, p0.OpenPack.Count, "and it is a full pack");
+        }
+
+        // ---------- the dev panel's "add pack" ----------
+
+        [Test]
+        public void DevAddPack_PutsAFreePackOnTheShelf_ThatOpens()
+        {
+            var state = NewGameInShop(testMode: true);
+            var p0 = state.Players[0];
+            p0.Gold = 0;
+            int before = p0.PackStock.Count;
+
+            AssertNoRejections(Submit(state, new DevCommand(0, "addpack", 0, "legendary")));
+
+            Assert.AreEqual(before + 1, p0.PackStock.Count, "beside the rolled lineup, not instead of it");
+            Assert.AreEqual(before, state.Players[1].PackStock.Count, "only for the player it was aimed at");
+            var added = p0.PackStock.Last();
+            AssertNoRejections(Submit(state, new BuyPackCommand(0, "legendary", added.SlotIndex)));
             Assert.AreEqual(4, p0.OpenPack.Count);
+            Assert.AreEqual("legendary", p0.OpenPackId);
+        }
+
+        [Test]
+        public void DevAddPack_Twice_DeepensTheSameTile_AndAnotherPackGetsItsOwn()
+        {
+            var state = NewGameInShop(testMode: true);
+            var p0 = state.Players[0];
+            int before = p0.PackStock.Count;
+
+            Submit(state, new DevCommand(0, "addpack", 0, "rare"));
+            Submit(state, new DevCommand(0, "addpack", 0, "rare"));
+            Submit(state, new DevCommand(0, "addpack", 0, "cheap"));
+
+            Assert.AreEqual(before + 2, p0.PackStock.Count);
+            Assert.AreEqual(2, p0.PackStock[before].Remaining);
+            CollectionAssert.AllItemsAreUnique(p0.PackStock.Select(e => e.SlotIndex));
+
+            // Nothing that acts on the rolled lineup trips over the extra tiles.
+            Submit(state, new DevCommand(0, "rerollshop"));
+            Submit(state, new DevCommand(0, "bumpshop", 1));
+            Assert.AreEqual("rare", p0.PackStock[before].PackId);
+        }
+
+        [Test]
+        public void DevAddPack_OpensTheShop_AndLetsAFinishedShopperBackIn()
+        {
+            var state = NewGame(7, testMode: true);
+            Assert.AreNotEqual(SlotType.Shop, state.CurrentSlotType);
+
+            AssertNoRejections(Submit(state, new DevCommand(-1, "addpack", 0, "rare")));
+            Assert.AreEqual(SlotType.Shop, state.CurrentSlotType);
+            foreach (var player in state.Players)
+                Assert.AreEqual(6, player.PackStock.Count, "the lineup plus the added pack");
+
+            Submit(state, new EndShopCommand(0));
+            AssertNoRejections(Submit(state, new DevCommand(0, "addpack", 0, "rare")));
+            Assert.IsFalse(state.Players[0].ShopReady);
+        }
+
+        [Test]
+        public void DevAddPack_IsRefused_WhenItCouldNotWork_AndMovesNothing()
+        {
+            var state = NewGame(7, testMode: true);
+            AssertRejected(Submit(state, new DevCommand(0, "addpack", 0, "spell")));    // no spells in this catalog
+            AssertRejected(Submit(state, new DevCommand(0, "addpack", 0, "no_such_pack")));
+            Assert.AreEqual(SlotType.Action, state.CurrentSlotType, "a refused add doesn't jump to the shop");
+
+            var online = NewGameInShop();
+            AssertRejected(Submit(online, new DevCommand(0, "addpack", 0, "rare")));
+            Assert.AreEqual(5, online.Players[0].PackStock.Count, "never outside a local test match");
         }
 
         // ---------- slot effects ----------
@@ -301,7 +360,7 @@ namespace Game.Core.Tests
             var premium = new PackFilter { TierAtLeast = PackTier.Premium };
 
             int touched = ShopSlotEffects.AddRerolls(state, p0, Amount.All(), 1, premium);
-            Assert.Greater(touched, 0, "the authored shop has a Premium slot");
+            Assert.Greater(touched, 0, "these cards always put the Legendary Pack in the shop");
 
             foreach (var entry in p0.PackStock)
             {

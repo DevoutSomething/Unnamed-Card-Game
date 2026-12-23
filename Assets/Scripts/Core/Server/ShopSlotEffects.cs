@@ -61,6 +61,42 @@ namespace Game.Core.Server
             return which.Pick(state?.Rng, eligible);
         }
 
+        /// <summary>
+        /// Puts one more pack on the shelf, free, in a slot of its own after
+        /// the authored ones. Locked, so no other effect changes it: it has no
+        /// authored pool to reroll from. Adding the same pack again deepens
+        /// that slot instead of filling the shelf with copies.
+        ///
+        /// The dev panel's "Add" button today; the caller checks the pack has
+        /// cards for this player (<see cref="PackRoller.CanOpen"/>).
+        /// </summary>
+        public static PackStockEntry AddPack(Player player, PackDefinition pack)
+        {
+            int next = PackCatalog.ShopSlots?.Count ?? 0;
+            int firstExtra = next;
+            foreach (var entry in player.PackStock)
+            {
+                if (entry.SlotIndex >= firstExtra && entry.PackId == pack.Id)
+                {
+                    entry.AddStock(1);
+                    return entry;
+                }
+                next = System.Math.Max(next, entry.SlotIndex + 1);
+            }
+
+            var added = new PackStockEntry
+            {
+                SlotIndex = next,
+                PackId = pack.Id,
+                Remaining = pack.Stock == PackStockEntry.Unlimited ? PackStockEntry.Unlimited : 1,
+                Free = true,
+                Locked = true,
+                Rerollable = false,
+            };
+            player.PackStock.Add(added);
+            return added;
+        }
+
         /// <summary>Deepen some slots' supply. An unlimited slot is already as
         /// deep as it gets and doesn't count as changed.</summary>
         public static int AddStock(GameState state, Player player, Amount which,
@@ -230,7 +266,9 @@ namespace Game.Core.Server
         /// <summary>Everything this slot could hold INSTEAD of what it holds
         /// now. Excluding the current pack is what makes a reroll feel like
         /// one; a slot whose pool has only that pack in it simply can't be
-        /// rerolled, which is honest rather than a wasted charge.</summary>
+        /// rerolled, which is honest rather than a wasted charge. Like a fresh
+        /// shop, it repeats a pack from another slot only when nothing else
+        /// is left.</summary>
         static List<PackDefinition> Alternatives(GameState state, Player player,
             PackStockEntry entry, PackTier? tierAtLeast)
         {
@@ -249,7 +287,7 @@ namespace Game.Core.Server
             var options = ShopRoller.Candidates(state, context, slot, pool,
                                                 player.PacksOfferedThisMatch);
             options.RemoveAll(p => p.Id == entry.PackId);
-            return options;
+            return ShopRoller.PreferNew(options, player.PackStock);
         }
 
         static ShopSlot SlotFor(PackStockEntry entry)

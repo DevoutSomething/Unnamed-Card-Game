@@ -1,10 +1,8 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
-using System.Threading;
 using Game.Client;
 using Game.Core.Commands;
 using Game.Core.Events;
@@ -17,7 +15,7 @@ namespace Game.Net
     /// <summary>
     /// The authoritative side of an online game. It owns the ROOM (seats,
     /// heroes, ready, chat — see RoomState) and, once started, the MATCH (the
-    /// real GameState + CommandResolver), with one guest connected over TCP.
+    /// real GameState + CommandResolver), with one guest connected to it.
     /// The host plays as player 0; the guest is always player 1.
     ///
     /// Every command — the host's own clicks and the guest's — is resolved here;
@@ -30,17 +28,22 @@ namespace Game.Net
     /// and holds no seat — so a stray connection can't lock the room. A guest
     /// whose connection drops mid-match keeps their seat: they, and only they
     /// (the SessionToken from their welcome proves it), can rejoin, and get the
-    /// current state straight away. Outside a match a dropped guest just frees
+    /// current state straight away — even before we've noticed the old connection
+    /// die, which they often do first: the new one replaces it. Outside a match a dropped guest just frees
     /// the seat. A guest that leaves on purpose says so (ByeMessage).
     ///
-    /// Optional, per constructor: shouting the room to the LAN (LanBeacon) and
-    /// asking the router to open the port (PortMapper) — the game does both;
-    /// the headless tests do neither.
+    /// HOW guests connect is INetListener's business: TCP on the LAN from the
+    /// start, and any other added with AddListener (the internet relay), all
+    /// feeding this one room. Optionally shouts the room to the LAN (LanBeacon).
     ///
-    /// NOT hidden-information-safe: the full GameState (both hands and decks)
-    /// is sent to the guest exactly as the host sees it. Fine for playing with a
+    /// WHAT A GUEST MAY SEND: its own player's moves, nothing else — see
+    /// IsAllowedFromGuest. Its messages are size-limited, and one that crashes
+    /// the rules costs it its seat, not the host its game.
+    ///
+    /// NOT hidden-information-safe: both hands and decks are sent to the guest
+    /// (only the random seed is held back, see NetJson). Fine for playing with a
     /// trusted friend; a modified client could read the opponent's hand off the
-    /// wire. Hardening that means sending each side a redacted view instead.
+    /// wire. BuildViewFor is the one place to change that.
     /// </summary>
     public class NetworkHostServer : IGameServer, IDisposable
     {
@@ -62,6 +65,7 @@ namespace Game.Net
         /// whether they left on purpose). Mid-match, that ends the match.</summary>
         public event Action<string, bool> OnGuestLeft;
 
+        /// <summary>The LAN's TCP port (0 = not listening on the LAN).</summary>
         public int Port { get; }
         public string HostName { get; private set; }
 
@@ -69,50 +73,68 @@ namespace Game.Net
         /// join. Null skips the check (tools/tests only).</summary>
         public string Fingerprint { get; }
 
-        /// <summary>The router helper, if asked for one (null otherwise).</summary>
-        public PortMapper Router { get; }
+        /// <summary>Something went wrong that the player needn't be told about but
+        /// a log should have (an exception caused by the guest's input).</summary>
+        public event Action<string> OnProblem;
 
         public bool GuestConnected => _guest != null;
+
+        /// <summary>Round trip to the guest in ms; -1 = unknown.</summary>
+        public int PingMs => _guest?.PingMs ?? -1;
 
         /// <summary>Start Match is allowed: a guest is here, in the room and ready,
         /// and no match is running.</summary>
         public bool CanStart => !Room.MatchRunning && _guest != null && Room.Guest.Taken &&
                                 Room.Guest.InRoom && Room.Guest.Ready;
 
-        private readonly TcpListener _listener;
-        private readonly Thread _acceptThread;
-        private readonly ConcurrentQueue<TcpClient> _accepted = new ConcurrentQueue<TcpClient>();
+        /// <summary>The largest message a guest may send. Its biggest real one (a
+        /// pack selection) is well under 1 KB. Easily changeable.</summary>
+        public const int MaxGuestMessageBytes = 64 * 1024;
+
+        /// <summary>Connections that haven't introduced themselves yet; more are
+        /// turned away. Each has a time limit, so this frees itself.</summary>
+        private const int MaxPending = 4;
+
+        private readonly List<INetListener> _listeners = new List<INetListener>();
         private readonly List<NetChannel> _pending = new List<NetChannel>();   // connected, not yet introduced
         private readonly LanBeacon _beacon;
         private NetChannel _guest;
         private string _guestToken;
-        private volatile bool _disposed;
+        private int _guestSeq;      // last command handled on the guest's current connection
+        private bool _disposed;
 
-        /// <param name="port">TCP port to listen on (0 = any free port; see Port).</param>
+        /// <param name="port">TCP port to listen on (0 = any free port, see Port;
+        /// -1 = no TCP at all, only what AddListener adds).</param>
         /// <param name="heroId">The host's starting hero (changeable in the room).</param>
         /// <param name="advertiseOnLan">Shout the room to the local network.</param>
-        /// <param name="openRouterPort">Ask the router to forward the port (UPnP).</param>
         public NetworkHostServer(int port, string hostName, string fingerprint = null, string heroId = null,
-                                 bool advertiseOnLan = false, bool openRouterPort = false)
+                                 bool advertiseOnLan = false)
         {
             HostName = CleanName(hostName, "Host");
             Fingerprint = fingerprint;
 
-            _listener = new TcpListener(IPAddress.Any, port);
-            _listener.Start();
-            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            if (port >= 0)
+            {
+                var tcp = new TcpLinkListener(port, MaxGuestMessageBytes);
+                Port = tcp.Port;
+                _listeners.Add(tcp);
+            }
 
             var host = Room.Host;
             host.Taken = host.Connected = host.InRoom = true;
             host.Name = HostName;
             host.HeroId = heroId;
 
-            _acceptThread = new Thread(AcceptLoop) { IsBackground = true, Name = "NetworkHostServer-Accept" };
-            _acceptThread.Start();
-
-            if (advertiseOnLan) _beacon = new LanBeacon(HostName, Port, fingerprint);
-            if (openRouterPort) Router = new PortMapper(Port, "Unnamed Card Game");
+            if (advertiseOnLan && Port > 0) _beacon = new LanBeacon(HostName, Port, fingerprint);
             UpdateBeacon();
+        }
+
+        /// <summary>Opens the room to guests arriving another way too. Owned (and
+        /// eventually disposed) by this server from here on.</summary>
+        public void AddListener(INetListener listener)
+        {
+            if (_disposed) listener.Dispose();
+            else _listeners.Add(listener);
         }
 
         // ------------------------------------------------------------------
@@ -157,26 +179,21 @@ namespace Game.Net
         // Connections
         // ------------------------------------------------------------------
 
-        private void AcceptLoop()
-        {
-            try
-            {
-                while (!_disposed)
-                    _accepted.Enqueue(_listener.AcceptTcpClient());
-            }
-            catch { /* listener stopped/disposed — exit quietly */ }
-        }
-
         /// <summary>Call once per frame from the main thread.</summary>
         public void Pump()
         {
-            while (_accepted.TryDequeue(out var tcp))
+            if (_disposed) return;
+            foreach (var listener in _listeners)
             {
-                if (_disposed) { tcp.Close(); continue; }
-                var channel = new NetChannel(tcp);
-                channel.OnMessage += msg => HandleMessage(channel, msg);
-                channel.OnDisconnected += reason => HandleDisconnected(channel, reason);
-                _pending.Add(channel);
+                listener.Pump();
+                while (listener.TryAccept(out var link))
+                {
+                    if (_pending.Count >= MaxPending) { link.Dispose(); continue; }
+                    var channel = new NetChannel(link, MaxGuestMessageBytes);
+                    channel.OnMessage += msg => HandleMessage(channel, msg);
+                    channel.OnDisconnected += reason => HandleDisconnected(channel, reason);
+                    _pending.Add(channel);
+                }
             }
 
             foreach (var channel in _pending.ToList()) channel.Pump();
@@ -195,11 +212,10 @@ namespace Game.Net
             switch (msg)
             {
                 case SubmitCommandMessage submit:
-                    // The guest is always player 1: anything claiming to act as the
-                    // host (or as nobody — the timer commands) is ignored, and so is
-                    // anything outside a running match.
-                    if (Room.MatchRunning && State != null && submit.Command?.PlayerId == 1)
-                        ResolveAndBroadcast(submit.Command);
+                    if (submit.Seq <= _guestSeq) break;   // already handled
+                    _guestSeq = submit.Seq;
+                    if (Room.MatchRunning && State != null && IsAllowedFromGuest(submit.Command))
+                        ResolveFromGuest(submit.Command);
                     break;
 
                 case RoomHeroMessage hero:
@@ -252,9 +268,9 @@ namespace Game.Net
                 return;
             }
 
-            bool rejoin = Room.MatchRunning && Room.Guest.Taken && !Room.Guest.Connected &&
-                          !string.IsNullOrEmpty(join.RejoinToken) && join.RejoinToken == _guestToken;
-            if (_guest != null)
+            bool rejoin = Room.MatchRunning && Room.Guest.Taken && !string.IsNullOrEmpty(join.RejoinToken) &&
+                          join.RejoinToken == _guestToken;
+            if (_guest != null && !rejoin)
             {
                 Reject("This game already has two players.");
                 return;
@@ -268,7 +284,9 @@ namespace Game.Net
             }
 
             _pending.Remove(channel);
+            _guest?.Dispose();   // a rejoin that beat us to noticing the drop: the old line is dead
             _guest = channel;
+            _guestSeq = 0;
             channel.StartHeartbeat();
 
             var seat = Room.Guest;
@@ -303,7 +321,7 @@ namespace Game.Net
             if (rejoin)
             {
                 // Straight back to where the match is — no waiting for the next move.
-                if (State != null) _guest.Send(Snapshot(new List<GameEvent>()));
+                if (State != null) _guest.Send(BuildViewFor(1, new List<GameEvent>()));
                 OnGuestRejoined?.Invoke();
             }
             else
@@ -473,13 +491,58 @@ namespace Game.Net
         /// <summary>IGameServer.Submit — the host's own local player's actions.</summary>
         public void Submit(Command cmd) => ResolveAndBroadcast(cmd);
 
+        /// <summary>The guest is always player 1. Anything claiming to act as the
+        /// host is refused, and so are the commands that belong to nobody's hand —
+        /// starting a match, the timers, dev tools — whatever player id they claim.</summary>
+        private static bool IsAllowedFromGuest(Command cmd)
+        {
+            switch (cmd)
+            {
+                case null:
+                case StartGameCommand _:
+                case DevCommand _:
+                case ForceEndDraftCommand _:
+                case ForceEndShopCommand _:
+                case ForceEndAugmentCommand _:
+                case ForceEndHandChoicesCommand _:
+                    return false;
+                default:
+                    return cmd.PlayerId == 1;
+            }
+        }
+
+        /// <summary>The rules reject bad moves politely; one that makes them THROW
+        /// isn't a move our own game would send. The host keeps running and the
+        /// guest is out. (Only the rules are guarded: an exception from the host's
+        /// own screens is the host's bug, not the guest's doing.)</summary>
+        private void ResolveFromGuest(Command cmd)
+        {
+            List<GameEvent> events;
+            try
+            {
+                events = CommandResolver.Resolve(State, cmd);
+            }
+            catch (Exception e)
+            {
+                OnProblem?.Invoke($"The guest's {cmd.GetType().Name} broke the rules engine: {e}");
+                _guest?.SendAndClose(new ByeMessage { Reason = "The host couldn't understand your game's last move." });
+                GuestGone("Your opponent's game sent something invalid.", deliberate: true);
+                return;
+            }
+            Broadcast(events);
+        }
+
         private void ResolveAndBroadcast(Command cmd)
         {
             if (State == null) return;   // no match: nothing to resolve against
+            Broadcast(CommandResolver.Resolve(State, cmd));
+        }
 
-            List<GameEvent> events = CommandResolver.Resolve(State, cmd);
+        private void Broadcast(List<GameEvent> events)
+        {
             OnEvents?.Invoke(events);
-            _guest?.Send(Snapshot(events));
+            if (State == null) return;   // handling the events ended the match
+            _guest?.Send(BuildViewFor(1, events));
 
             // The match just ended: both players are on the results screen, and
             // a guest who'd dropped has nothing left to rejoin.
@@ -497,11 +560,18 @@ namespace Game.Net
             }
         }
 
-        private StateUpdateMessage Snapshot(List<GameEvent> events) => new StateUpdateMessage
+        /// <summary>
+        /// What one player is sent: the ONLY way match state leaves this machine,
+        /// so hiding the opponent's hand and decks later means building a redacted
+        /// state (and events) here, and nowhere else. Today everyone sees all of
+        /// it, minus the random seed (NetJson).
+        /// </summary>
+        private StateUpdateMessage BuildViewFor(int playerId, List<GameEvent> events) => new StateUpdateMessage
         {
             State = State,
             Events = events,
             HostUtcTicks = DateTime.UtcNow.Ticks,
+            AckSeq = playerId == 1 ? _guestSeq : 0,
         };
 
         // ------------------------------------------------------------------
@@ -522,13 +592,13 @@ namespace Game.Net
         {
             if (_disposed) return;
             _disposed = true;
-            try { _listener?.Stop(); } catch { /* already gone */ }
+            foreach (var listener in _listeners) listener.Dispose();
+            _listeners.Clear();
             foreach (var channel in _pending) channel.Dispose();
             _pending.Clear();
             _guest?.Dispose();
             _guest = null;
             _beacon?.Dispose();
-            Router?.Dispose();
         }
 
         private static string CleanName(string name, string fallback)

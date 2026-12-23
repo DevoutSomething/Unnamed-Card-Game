@@ -43,6 +43,32 @@ namespace Game.Core.Packs
                 },
             };
 
+        public static readonly PackDefinition Cheap = new PackDefinition {
+                Id = "cheap",
+                DisplayName = "Cheap Pack",
+                Description = "4 cards, a little better than the Free Pack, for pocket change.",
+                Tier = PackTier.Basic,
+                PriceOverride = 50,
+                Slots = {
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 500 }, { Rarity.Rare, 400 }, { Rarity.Epic, 75 }, { Rarity.Mythic, 18 }, { Rarity.Legendary, 7 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 500 }, { Rarity.Rare, 400 }, { Rarity.Epic, 75 }, { Rarity.Mythic, 18 }, { Rarity.Legendary, 7 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 500 }, { Rarity.Rare, 400 }, { Rarity.Epic, 75 }, { Rarity.Mythic, 18 }, { Rarity.Legendary, 7 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 500 }, { Rarity.Rare, 400 }, { Rarity.Epic, 75 }, { Rarity.Mythic, 18 }, { Rarity.Legendary, 7 } },
+                    },
+                },
+            };
+
         public static readonly PackDefinition Rare = new PackDefinition {
                 Id = "rare",
                 DisplayName = "Rare Pack",
@@ -64,6 +90,91 @@ namespace Game.Core.Packs
                     new PackSlot {
                         Filter = new CardFilter { HeroPool = true },
                         Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 75 }, { Rarity.Epic, 10 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
+                    },
+                },
+            };
+
+        public static readonly PackDefinition AllRare = new PackDefinition {
+                Id = "all_rare",
+                DisplayName = "All-Rare Pack",
+                Description = "4 Rares. Never a Common, never anything above Rare.",
+                Slots = {
+                    new PackSlot {
+                        Filter = new CardFilter { RarityExact = Rarity.Rare, HeroPool = true },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { RarityExact = Rarity.Rare, HeroPool = true },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { RarityExact = Rarity.Rare, HeroPool = true },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { RarityExact = Rarity.Rare, HeroPool = true },
+                    },
+                },
+            };
+
+        public static readonly PackDefinition Spell = new PackDefinition {
+                Id = "spell",
+                DisplayName = "Spell Pack",
+                Description = "4 spells and nothing else.",
+                Slots = {
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, Kind = PackCardKind.Spell },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 45 }, { Rarity.Rare, 45 }, { Rarity.Mythic, 10 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, Kind = PackCardKind.Spell },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 45 }, { Rarity.Rare, 45 }, { Rarity.Mythic, 10 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, Kind = PackCardKind.Spell },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 45 }, { Rarity.Rare, 45 }, { Rarity.Mythic, 10 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, Kind = PackCardKind.Spell },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Common, 45 }, { Rarity.Rare, 45 }, { Rarity.Mythic, 10 } },
+                    },
+                },
+            };
+
+        public static readonly PackDefinition Tribal = new PackDefinition {
+                Id = "tribal",
+                DisplayName = "Tribal Pack",
+                Description = "3 cards from one tribe, picked at random when you buy it.",
+                Tags = { "tribe" },
+                OneTribe = true,
+                Slots = {
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true },
+                    },
+                },
+            };
+
+        public static readonly PackDefinition Big = new PackDefinition {
+                Id = "big",
+                DisplayName = "Big Cards Pack",
+                Description = "3 cards that cost 5 energy or more.",
+                Tier = PackTier.Premium,
+                AllowDuplicates = true,
+                Slots = {
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, EnergyMin = 5 },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 60 }, { Rarity.Epic, 25 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, EnergyMin = 5 },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 60 }, { Rarity.Epic, 25 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
+                    },
+                    new PackSlot {
+                        Filter = new CardFilter { HeroPool = true, EnergyMin = 5 },
+                        Weights = new Dictionary<Rarity, int> { { Rarity.Rare, 60 }, { Rarity.Epic, 25 }, { Rarity.Mythic, 10 }, { Rarity.Legendary, 5 } },
                     },
                 },
             };
@@ -123,7 +234,7 @@ namespace Game.Core.Packs
 
         /// <summary>Every generated pack, in authoring order.</summary>
         public static readonly IReadOnlyList<PackDefinition> Packs =
-            new List<PackDefinition> { Free, Rare, Legendary, Test };
+            new List<PackDefinition> { Free, Cheap, Rare, AllRare, Spell, Tribal, Big, Legendary, Test };
 
         /// <summary>The shop lineup, left to right - one entry per pack
         /// position. Authored with set_shop(...) in catalog.py.</summary>
@@ -136,26 +247,10 @@ namespace Game.Core.Packs
                     Locked = true,
                     Rerollable = false,
                 },
-                new ShopSlot {
-                    Pool = new PackFilter { TierAtMost = PackTier.Standard },
-                },
-                new ShopSlot {
-                    Pool = new PackFilter { TierAtMost = PackTier.Standard },
-                },
-                new ShopSlot {
-                    Pool = new PackFilter { TierAtLeast = PackTier.Standard },
-                },
-                new ShopSlot {
-                    Pool = new PackFilter { TierAtLeast = PackTier.Standard },
-                },
-                new ShopSlot {
-                    Pool = new PackFilter { TierAtLeast = PackTier.Premium },
-                },
-                new ShopSlot {
-                    PackId = "test",
-                    Locked = true,
-                    Rerollable = false,
-                },
+                new ShopSlot(),
+                new ShopSlot(),
+                new ShopSlot(),
+                new ShopSlot(),
             };
     }
 }

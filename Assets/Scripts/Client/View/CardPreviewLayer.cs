@@ -441,6 +441,9 @@ namespace Game.Client.View
             if (def is SpellCardDefinition spell && spell.GrantsAbility)
                 rows.Add(AbilityRow(spell.GrantAbilityId, spell.GrantAbilityX, granted: true));
 
+            if (def is SpellCardDefinition summonSpell && !string.IsNullOrWhiteSpace(summonSpell.SummonEachLaneCardId))
+                rows.Add(SummonEachLaneRow(summonSpell));
+
             if (def is SpellCardDefinition junkSpell && junkSpell.AddsToEnemyDeck)
                 rows.Add(EnemyDeckRow(junkSpell));
 
@@ -484,6 +487,29 @@ namespace Game.Client.View
 
             row.Detail = sb.ToString();
             return row;
+        }
+
+        /// <summary>A spell that puts a guy into each of your lanes: same
+        /// picture-the-created-card treatment as the enemy-deck row below.</summary>
+        EffectRow SummonEachLaneRow(SpellCardDefinition spell)
+        {
+            var created = _db?.Get(spell.SummonEachLaneCardId);
+            string name = created != null ? created.DisplayName : spell.SummonEachLaneCardId;
+
+            var sb = new StringBuilder();
+            sb.Append("<size=24><b><color=#").Append(KeywordHex).Append('>').Append(name)
+              .Append("</color></b></size>\n");
+            sb.Append("Puts one ").Append(name).Append(" into each of your lanes. A lane with no empty slot gets nothing.\n\n");
+            sb.Append("<color=#").Append(DimHex).Append(">Creates: </color>")
+              .Append(created != null ? Summarize(created) : spell.SummonEachLaneCardId)
+              .Append(", one per lane.");
+
+            return new EffectRow
+            {
+                Label = CardText.Highlight(name),
+                Detail = sb.ToString(),
+                CreatesCard = created,
+            };
         }
 
         /// <summary>A spell that shuffles cards into the enemy's deck (Overfill):
@@ -550,7 +576,7 @@ namespace Game.Client.View
         {
             AbilityTrigger.Passive => "always active",
             AbilityTrigger.OnPlay => "when this is played",
-            AbilityTrigger.OnDamaged => "when this takes combat damage",
+            AbilityTrigger.OnDamaged => "when this takes damage",   // combat-only keywords (Defend, Thorns, Dodge) say so themselves
             AbilityTrigger.OnAttack => "when this deals combat damage",
             AbilityTrigger.OnKill => "when this kills a guy",
             AbilityTrigger.OnDeath => "when this dies",
@@ -561,6 +587,8 @@ namespace Game.Client.View
             AbilityTrigger.EndOfTurn => "at the end of your turn",
             AbilityTrigger.OnDamageHero => "whenever this deals damage to the enemy hero",
             AbilityTrigger.OnSpellCastInHand => "whenever you cast a spell while this is in your hand",
+            AbilityTrigger.OnEnemyGuyPlayed => "whenever your opponent plays a guy",
+            AbilityTrigger.OnOwnerLoseHealth => "whenever you lose health",
             _ => trigger.ToString(),
         };
 
