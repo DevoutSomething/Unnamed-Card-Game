@@ -13,7 +13,7 @@ MonoBehaviour:
   m_Name: bruiser
   m_EditorClassIdentifier: Assembly-CSharp::Game.Cards.CardBorder
   BorderId: bruiser
-  Frame: {fileID: 0}
+  Frame: {fileID: 21300000, guid: ec3129a955b75e246bd6e6a82f391c6c, type: 3}
   Unlock: 1
   RarityForDefault: 0
   RequiredArtTags: []
