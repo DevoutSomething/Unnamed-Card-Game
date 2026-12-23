@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Medic
   EnergyCost: 2
   GoldCost: 40
-  Description: Pierce.
+  Description: 
   Rarity: 0
   Archetypes: 05000000
   ArchetypeMatch: 0

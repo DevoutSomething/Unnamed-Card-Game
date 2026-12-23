@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Nurse
   EnergyCost: 1
   GoldCost: 45
-  Description: Heal 2.
+  Description: 
   Rarity: 0
   Archetypes: 05000000
   ArchetypeMatch: 0

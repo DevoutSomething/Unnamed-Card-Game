@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Bandit
   EnergyCost: 1
   GoldCost: 40
-  Description: Hero Damage 1. He steals.
+  Description: 
   Rarity: 0
   Archetypes: 03000000
   ArchetypeMatch: 0

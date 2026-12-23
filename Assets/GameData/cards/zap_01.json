@@ -7,9 +7,7 @@
   "description": "Deal 2 damage to anything.",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": [
-    "Mage"
-  ],
+  "archetypes": [],
   "tribes": [],
   "tags": [],
   "spellTarget": "AnyCharacter",

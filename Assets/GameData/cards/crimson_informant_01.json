@@ -4,7 +4,7 @@
   "displayName": "Crimson Informant",
   "energyCost": 2,
   "goldCost": 50,
-  "description": "Whenever this deals damage to the enemy hero, lose 2 health and draw a card.",
+  "description": "",
   "rarity": "Rare",
   "heroes": [],
   "archetypes": [

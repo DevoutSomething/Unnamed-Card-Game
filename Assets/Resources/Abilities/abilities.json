@@ -174,7 +174,7 @@
       "costBase": 15,
       "costPerX": 10,
       "costRamp": 0,
-      "costNote": "StartOfTurn fires on all FOUR of a player's action slots per rotation."
+      "costNote": "StartOfTurn fires once after each combat, so TWICE per rotation - not on every phase."
     },
     {
       "abilityId": "heroregen",
@@ -198,7 +198,7 @@
       "costBase": 10,
       "costPerX": 2,
       "costRamp": 0,
-      "costNote": "X is GOLD. StartOfTurn, so goldgen:10 returns 40 a rotation, not 10."
+      "costNote": "X is GOLD. StartOfTurn fires after each combat, so goldgen:10 returns 20 a rotation."
     },
     {
       "abilityId": "goldsteal",
@@ -287,7 +287,7 @@
     {
       "abilityId": "clutter",
       "displayName": "Clutter",
-      "description": "When played, shuffle {X} Clutter into the enemy player's deck.",
+      "description": "When played, shuffle {X} Clutter (2-cost 0/2) into the enemy player's deck.",
       "trigger": "OnPlay",
       "effect": "AddCardToDeck",
       "target": "EnemyPlayer",
@@ -348,7 +348,7 @@
     {
       "abilityId": "rubble",
       "displayName": "Rubble",
-      "description": "When played, put {X} Clutter into empty slot(s) of your choice on the enemy's side.",
+      "description": "When played, put {X} Clutter (2-cost 0/2) on the enemy's side, in the slot(s) you choose.",
       "trigger": "OnPlay",
       "effect": "PlaceCardOnEnemyBoard",
       "target": "EnemyPlayer",

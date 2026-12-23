@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Spellbound Colossus
   EnergyCost: 10
   GoldCost: 790
-  Description: Costs 1 less for each spell you cast while this is in your hand.
+  Description: 
   Rarity: 4
   Archetypes: 04000000
   ArchetypeMatch: 0

@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Pickpocket
   EnergyCost: 2
   GoldCost: 45
-  Description: Rob 3.
+  Description: 
   Rarity: 0
   Archetypes: 03000000
   ArchetypeMatch: 0

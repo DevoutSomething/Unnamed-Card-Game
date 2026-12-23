@@ -161,8 +161,6 @@ namespace Game.Client.View
 
         GameState _lastState;
         Player _lastPlayer;
-        static readonly System.Collections.Generic.Dictionary<string, Sprite> _packSprites =
-            new System.Collections.Generic.Dictionary<string, Sprite>();
 
         // ------------------------------------------------------------------
         // Build (once)
@@ -404,7 +402,7 @@ namespace Game.Client.View
                 r.pivot = pivot;
                 r.sizeDelta = size;
                 var img = r.gameObject.AddComponent<Image>();
-                img.sprite = FxSprite("glow");
+                img.sprite = UiSprites.Glow;
                 img.raycastTarget = false;
                 img.enabled = false;
                 UiSprites.MakeAdditive(img);
@@ -453,16 +451,13 @@ namespace Game.Client.View
             return true;
         }
 
-        static Sprite PackSprite(string packId)
+        /// <summary>A pack's picture (or one of its torn halves, "_top" / "_body"):
+        /// the art it names, else the art under its own id, else null.</summary>
+        static Sprite PackSprite(Game.Core.Packs.PackDefinition pack, string half = "")
         {
-            if (_packSprites.TryGetValue(packId, out var cached)) return cached;
-            // Loaded as a texture and wrapped at runtime, so it works however
-            // Unity happened to import the PNG (Default or Sprite).
-            var tex = Resources.Load<Texture2D>($"UI/packs/pack_{packId}");
-            var sprite = tex == null ? null
-                : Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
-            _packSprites[packId] = sprite;
-            return sprite;
+            string id = pack?.Id ?? "free";
+            var sprite = string.IsNullOrEmpty(pack?.ArtId) ? null : UiSprites.Load($"packs/pack_{pack.ArtId}{half}");
+            return sprite != null ? sprite : UiSprites.Load($"packs/pack_{id}{half}");
         }
 
         void RedrawPackShelf(GameState state, Player player, bool locked)
@@ -553,7 +548,7 @@ namespace Game.Client.View
                 art.pivot = new Vector2(0.5f, 1);
                 art.sizeDelta = new Vector2(tileW, tileH);
                 var artImage = art.gameObject.AddComponent<Image>();
-                artImage.sprite = PackSprite(pack.Id);
+                artImage.sprite = PackSprite(pack);
                 artImage.color = artImage.sprite != null ? Color.white : new Color(0.3f, 0.6f, 0.5f);
                 artImage.raycastTarget = false;
 
@@ -751,7 +746,7 @@ namespace Game.Client.View
                 if (!share.TryGetValue(rarity, out float weight) || weight <= 0f) continue;
                 float percent = weight / cardSlots * 100f;
                 string shown = percent >= 1f ? $"{percent:0}%" : $"{percent:0.#}%";
-                string hex = ColorUtility.ToHtmlStringRGB(RarityColor(rarity));
+                string hex = CardPalette.RarityHex(rarity);
                 parts.Add($"<color=#{hex}>{rarity}</color> {shown}");
             }
             if (anyUnweighted) parts.Add(parts.Count == 0 ? "any rarity" : "plus unweighted slots");
@@ -838,6 +833,7 @@ namespace Game.Client.View
             _packPanelRoot.SetActive(open);
             if (!open)
             {
+                if (_packSelectionKey != null) _preview.Unpin();   // its cards just left the screen
                 ClearChildren(_packCardsRow);
                 _packCells.Clear();
                 _packSelected.Clear();
@@ -864,7 +860,7 @@ namespace Game.Client.View
                 // selection is the truth — those cards come back flipped and picked.
                 foreach (int id in player.OpenPackSelected) { _packSelected.Add(id); _packFlipped.Add(id); }
                 BuildPackCells(player);
-                StartRip(pack?.Id ?? "free");
+                StartRip(pack);
             }
 
             string tribe = pack != null && pack.OneTribe ? SharedTribe(player) : null;
@@ -893,22 +889,23 @@ namespace Game.Client.View
         /// <summary>Puts the sealed pack up to be ripped; the cards stay hidden
         /// until it is (DealPackCards). Without the torn-half art, the whole pack
         /// image stands in and just drops away when ripped.</summary>
-        void StartRip(string packId)
+        void StartRip(Game.Core.Packs.PackDefinition pack)
         {
             _packRipped = false;
             _packCardsRow.gameObject.SetActive(false);
 
-            var top = UiSprites.Load($"packs/pack_{packId}_top");
-            var body = UiSprites.Load($"packs/pack_{packId}_body");
+            var top = PackSprite(pack, "_top");
+            var body = PackSprite(pack, "_body");
             _ripTop.sprite = top;
             _ripTop.enabled = top != null;
-            _ripBody.sprite = body ?? PackSprite(packId);
+            _ripBody.sprite = body != null ? body : PackSprite(pack);
             _ripBody.color = _ripBody.sprite != null ? Color.white : new Color(0.3f, 0.6f, 0.5f);
             _rip.Begin();
         }
 
         void BuildPackCells(Player player)
         {
+            _preview.Unpin();
             ClearChildren(_packCardsRow);
             _packCells.Clear();
 
@@ -942,7 +939,7 @@ namespace Game.Client.View
 
                 var back = AddRect(holder, "Back", Vector2.zero, Vector2.one);
                 var backImage = back.gameObject.AddComponent<Image>();
-                backImage.sprite = FxSprite("card_back");
+                backImage.sprite = UiSprites.CardBack;
                 backImage.color = backImage.sprite != null ? Color.white : new Color(0.10f, 0.12f, 0.22f);
                 backImage.raycastTarget = false;
                 front.SetActive(false);
@@ -958,7 +955,7 @@ namespace Game.Client.View
                     shine.sizeDelta = new Vector2(CardW * 0.22f, CardH * 1.6f);
                     shine.localRotation = Quaternion.Euler(0f, 0f, -22f);
                     var shineImage = shine.gameObject.AddComponent<Image>();
-                    shineImage.sprite = FxSprite("glow");
+                    shineImage.sprite = UiSprites.Glow;
                     shineImage.raycastTarget = false;
                     shine.gameObject.SetActive(false);
                 }
@@ -968,7 +965,7 @@ namespace Game.Client.View
                 ((RectTransform)rarityLabel.transform).sizeDelta = new Vector2(0, 30);
                 rarityLabel.text = rarity.ToString().ToUpperInvariant();
                 rarityLabel.fontStyle = FontStyle.Bold;
-                rarityLabel.color = RarityColor(rarity);
+                rarityLabel.color = CardPalette.OfRarity(rarity);
 
                 var tag = AddLabel(cellRect, "Tag", new Vector2(0, 0), new Vector2(1, 0), 17, TextAnchor.MiddleCenter);
                 ((RectTransform)tag.transform).pivot = new Vector2(0.5f, 0);
@@ -988,7 +985,7 @@ namespace Game.Client.View
                 fx.Shine = shine;
                 fx.Flash = flash;
                 fx.Tier = tier;
-                fx.TierColor = legendary ? new Color(1f, 0.80f, 0.22f) : RarityColor(rarity);
+                fx.TierColor = CardPalette.OfRarity(rarity);
                 fx.BaseScale = PackCardScale;
                 fx.BasePosition = new Vector2(0f, 20f);
 
@@ -1003,7 +1000,7 @@ namespace Game.Client.View
                 if (_packFlipped.Contains(card.InstanceId))
                 {
                     fx.SetFaceUp();
-                    _preview.Attach(cell, card);
+                    _preview.Attach(cell, card);   // a click picks it; right-click pins
                 }
 
                 fx.Flipped = () =>
@@ -1079,36 +1076,17 @@ namespace Game.Client.View
             rect.sizeDelta = new Vector2(w, h);
             rect.anchoredPosition = new Vector2(0f, 20f);
             var image = rect.gameObject.AddComponent<Image>();
-            image.sprite = FxSprite(sprite);
+            image.sprite = UiSprites.Load("fx/" + sprite);
             image.raycastTarget = false;
             image.enabled = false;   // PackCardFx turns it on when there's something to show
             return image;
         }
 
-        static Sprite FxSprite(string name)
-        {
-            string key = "fx/" + name;
-            if (_packSprites.TryGetValue(key, out var cached)) return cached;
-            var tex = Resources.Load<Texture2D>($"UI/fx/{name}");
-            var sprite = tex == null ? null
-                : Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
-            _packSprites[key] = sprite;
-            return sprite;
-        }
-
-        static Color RarityColor(Rarity rarity) => rarity switch
-        {
-            Rarity.Rare => new Color(0.35f, 0.62f, 1f),
-            Rarity.Epic => new Color(0.75f, 0.45f, 1f),
-            Rarity.Mythic => new Color(1f, 0.30f, 0.28f),
-            Rarity.Legendary => new Color(1f, 0.78f, 0.22f),
-            _ => new Color(0.75f, 0.77f, 0.80f),
-        };
-
         void SetDeckPanelOpen(bool open)
         {
             _deckPanelRoot.SetActive(open);
             _preview.Hide();   // the cells behind/in front of it just changed
+            _preview.Unpin();
         }
 
         void BuildHeader(Transform canvas)
@@ -1225,7 +1203,7 @@ namespace Game.Client.View
             bool wasVisible = _canvasRoot.activeSelf;
             _canvasRoot.SetActive(visible);
             if (visible && !wasVisible) SetDeckPanelOpen(false);
-            if (!visible) _preview.Hide();
+            if (!visible) { _preview.Hide(); _preview.Unpin(); }
         }
 
         // ------------------------------------------------------------------
@@ -1451,7 +1429,7 @@ namespace Game.Client.View
             rect.SetParent(parent, false);
             wrapper.GetComponent<Image>().color = new Color(0, 0, 0, 0.3f);
 
-            _preview.Attach(wrapper, card);
+            _preview.Attach(wrapper, card, pinOnClick: true);
             return wrapper;
         }
 

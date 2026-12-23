@@ -4,10 +4,12 @@
   "displayName": "Sniper",
   "energyCost": 3,
   "goldCost": 45,
-  "description": "Precision.",
+  "description": "",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": ["Assassin"],
+  "archetypes": [
+    "Assassin"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 4,

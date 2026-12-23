@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Merman
   EnergyCost: 2
   GoldCost: 35
-  Description: Precision. Aquatic.
+  Description: Aquatic.
   Rarity: 0
   Archetypes: 03000000
   ArchetypeMatch: 0

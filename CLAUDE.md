@@ -65,7 +65,8 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
 ## Content pipeline (JSON is the source of truth)
 
 - `Assets/GameData/`: `cards/<cardId>.json` (filename must equal `cardId`), `abilities.json`,
-  `heroes.json` (exactly 2 archetypes each), `augments.json`, `borders.json`.
+  `heroes.json` (exactly 2 archetypes each), `augments.json`, `borders.json` (one per rarity),
+  `skins.json`.
 - **Nothing is live until the user runs `Cards ▸ Pipeline ▸ Import All` in Unity.** Always say
   when a change needs it. (Packs don't.)
 - **Import never deletes**: a removed or renamed card leaves an orphan `.asset` that the game
@@ -80,6 +81,7 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
 ```
 python tools/card_editor.py       # Card Studio, the GUI (pip install tkinterdnd2)
 python tools/cards.py validate | list | new | set | batch | rename
+python tools/cards.py art         # which cards still need real artwork; --real lists the finished ones
 python tools/cost_check.py        # audit; --over --under --rarity --type --explain <id>
 python tools/cost_check.py --apply-gold | --apply-bounty     # preview; add --write to apply
 python tools/gen_placeholder_art.py    # only fills in missing art; --force redoes placeholders only
@@ -89,6 +91,31 @@ python tools/gen_packs.py         # packs -> C#
 
 Card Studio writes `tools/PENDING_ABILITIES.md`, the list of unwired abilities. JSON house style
 is in `tools/carddata.py`: 2-space, CRLF, canonical key order, defaults omitted.
+
+### Card art, skins and text
+- **An art = a picture + an optional entry in `skins.json`** with the same `cardId` + `artId`. It
+  changes looks and names, never rules, so it isn't in the fingerprint. Plain alt art = just
+  `art/cards/knight_01__alt.png`. All fields but the ids are optional: `hero` (a hero skin), `name`,
+  `flavor`, `layout`, `hide`, `focusX`/`focusY`. No picture yet = the base art's picture.
+- **Which art shows** (`CardSkinLibrary.PickArt`): the owner's hero skin (always on) →
+  `CardInstance.ArtId` → `base`. Only F1 sets `ArtId` today; a collection screen is meant to.
+- **The text box writes itself** (`CardText.cs`): one KEYWORD per ability ("Defend 2", "Pierce",
+  "Dodge 50%"), then the card's `description`, then the flavor text. A `description` holds ONLY
+  what abilities can't say (spell effects, a conjure, "Aquatic."). `cards.py validate` warns.
+- **What an ability does is written in one place**: the explanation that opens when it's clicked.
+  `CardPreviewLayer`: hover = big copy + stats, text and ability names; click pins it, then each
+  ability is a button. Where a left click already picks the card, a right click pins
+  (`Attach(pinOnClick: false)`). An `EffectRow.Label` is a name only, never a sentence.
+- A renamed card always shows its real name too. `hide` (`name`, `cost`, `rules`, `stats`, `frame`)
+  never hides the truth: attack/health always show in play (`Spawn(..., inPlay: true)`), and a
+  hidden number appears once it differs from the card's normal one.
+- **Layouts** (`default`, `fullart`, `fullcard`) are a table in `Editor/CardViewPrefabBuilder.cs`.
+  Never edit the card prefabs by hand: change the table, run `Cards ▸ Setup ▸ Build Card Layouts`.
+- Frame colour = rarity; class isn't drawn on the card. Rarity colours live in `CardPalette.cs`, with
+  a copy in `gen_placeholder_art.py`.
+- Real art or filler? `gen_placeholder_art.art_status()` compares pixels with `PLACEHOLDER_PRINTS`;
+  a redrawn placeholder needs its new print added. `ArtImportRules.cs` sets import settings itself.
+- Panels read over other things must be fully opaque: in linear space even 97% shows smudges.
 
 ### Costing (`tools/cost_check.py`)
 Advisory only: it never blocks, and no C# reads its dials, so retuning needs no Import All.
@@ -120,8 +147,8 @@ Writing `goldCost` / `killRewardGold` does (both are fingerprinted).
 - **New rarity**: `Common < Rare < Epic < Mythic < Legendary` is an **ordinal enum stored as
   ints in `.asset` files**. Inserting one shifts the rest: renumber the assets (card `Rarity`,
   borders' `RarityForDefault`, conjure filters) and update CardPoolRoller, PackRoller,
-  AugmentView, ShopView, DevPanelView, `tools/packs/model.py`, `cards.py`,
-  `tools/costing.json`, `borders.json`.
+  CardPalette, `tools/packs/model.py`, `cards.py`, `tools/costing.json`, `borders.json`,
+  `gen_placeholder_art.py`.
 
 ## Card packs
 
@@ -212,7 +239,8 @@ it first when a card looks off-class (an unpicked seat defaults to the first her
    `Newtonsoft.Json.dll` can drive `CommandResolver` and invoke NUnit tests by reflection (working
    directory = project root). Anything using `ScriptableObject.CreateInstance` / `JsonUtility`
    fails with "ECall" there; only Unity can run it.
-4. Shaders only compile in Unity.
+4. **Visuals**: the scratch copy can play a match and render it to PNGs in batch mode
+   (`-force-d3d11`, canvases switched to a camera; unpause every frame). Shaders only compile in Unity.
 5. Always tell the user what was **not** run (Test Runner, in-game visuals).
 
 ## Conventions

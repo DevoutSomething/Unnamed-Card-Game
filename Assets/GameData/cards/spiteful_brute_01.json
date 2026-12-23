@@ -4,10 +4,12 @@
   "displayName": "Spiteful Brute",
   "energyCost": 4,
   "goldCost": 35,
-  "description": "Has +1 attack for each card in the enemy's hand.",
+  "description": "",
   "rarity": "Mythic",
   "heroes": [],
-  "archetypes": ["Tank"],
+  "archetypes": [
+    "Tank"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 0,

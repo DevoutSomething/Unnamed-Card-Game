@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Game.Cards;
 using Game.Core.State;
 using UnityEngine;
@@ -10,25 +11,32 @@ namespace Game.Client.View
     /// CardLayout.Template points to) with its part references wired up there.
     /// Bind() is the only entry point: give it the data and it fills the visuals.
     /// Spawn these via CardViewFactory, not by hand.
+    ///
+    /// Any part may be missing — a layout decides which parts exist and where they
+    /// go, and an art can ask for some not to be printed. A label sitting on a
+    /// backing plate (full arts) is that plate's CHILD, so the pair shows and hides
+    /// together; see Show().
     /// </summary>
     public class CardView : MonoBehaviour
     {
-        [Header("Wired by the layout prefab")]
+        [Header("Wired by the layout prefab (CardViewPrefabBuilder)")]
         public Image ArtImage;
         public Image BorderImage;
         public Text NameText;
+        [Tooltip("The card's real name, under a skin's own name.")]
+        public Text OriginalNameText;
         public Text CostText;
         public Text DescriptionText;
         public Text AttackText;
         public Text HealthText;
         public Text KillGoldText;
+        [Tooltip("The SPELL plate, in the strip a guy uses for attack and health.")]
+        public Text SpellText;
 
-        /// <summary>Spells get a violet body and a "SPELL" plate in the bottom
-        /// strip a guy uses for attack/health, so the two never read alike.</summary>
+        /// <summary>Spells get a violet body, so the two never read alike.</summary>
         static readonly Color SpellBodyColor = new Color(0.25f, 0.12f, 0.38f);
-        static readonly Color SpellLabelColor = new Color(0.85f, 0.70f, 1f);
+        static readonly Color HurtColor = Color.red;
 
-        Text _spellLabel;
         Image _body;
         Color _guyBodyColor;
 
@@ -36,27 +44,40 @@ namespace Game.Client.View
         /// Fill the visuals. def may be null (unknown id — shows the raw id),
         /// inst may be null (previewing a definition outside a match), and any
         /// skin part may be null (that part just stays hidden).
+        ///
+        /// An art can hide parts, but never the truth: attack and health always
+        /// show on the board, and a hidden number appears as soon as it differs
+        /// from the card's normal one, because whatever is painted into the
+        /// picture has just become wrong.
         /// </summary>
-        public void Bind(CardDefinition def, CardInstance inst, CardSkin skin)
+        public void Bind(CardDefinition def, CardInstance inst, CardSkin skin, bool inPlay = false)
         {
-            string title = def != null ? def.DisplayName : (inst?.DefinitionId ?? "???");
-            SetText(NameText, title);
-            SetText(CostText, (inst?.CurrentCost ?? def?.EnergyCost ?? 0).ToString());
-            SetText(DescriptionText, def?.Description ?? "");
-
+            skin ??= new CardSkin();
             var guy = def as GuyCardDefinition;
             bool isGuy = guy != null;
-            SetText(AttackText, isGuy ? (inst?.CurrentAttack ?? guy.BaseAttack).ToString() : null);
-            SetText(HealthText, isGuy ? (inst?.CurrentHealth ?? guy.BaseHealth).ToString() : null);
-            HealthText.color = Color.white;
-            if(isGuy && inst?.CurrentHealth < guy.BaseHealth)
-                HealthText.color = Color.red;
 
-            int bounty = isGuy ? (inst?.KillRewardGold ?? guy.KillRewardGold) : 0;
-            SetText(EnsureKillGoldText(), bounty > 0 ? $"BOUNTY {bounty}" : null);
+            Show(NameText, skin.Hides(CardPart.Name) ? null
+                           : skin.NameFor(def) ?? inst?.DefinitionId ?? "???");
+            Show(OriginalNameText, skin.Renames(def) && !skin.Hides(CardPart.Name) ? def.DisplayName : null);
+            Show(DescriptionText, skin.Hides(CardPart.Rules) ? null : CardText.Face(def, inst, skin));
 
+            int normalCost = def != null ? def.EnergyCost : 0;
+            int cost = inst?.CurrentCost ?? normalCost;
+            Show(CostText, !skin.Hides(CardPart.Cost) || cost != normalCost ? cost.ToString() : null);
+
+            int attack = isGuy ? inst?.CurrentAttack ?? guy.BaseAttack : 0;
+            int health = isGuy ? inst?.CurrentHealth ?? guy.BaseHealth : 0;
+            bool strip = !skin.Hides(CardPart.Stats);
+            bool stats = isGuy && (strip || inPlay || attack != guy.BaseAttack || health != guy.BaseHealth);
+            Show(AttackText, stats ? attack.ToString() : null);
+            Show(HealthText, stats ? health.ToString() : null);
+            if (HealthText != null) HealthText.color = isGuy && health < guy.BaseHealth ? HurtColor : Color.white;
+
+            int bounty = isGuy ? inst?.KillRewardGold ?? guy.KillRewardGold : 0;
+            Show(KillGoldText, strip && bounty > 0 ? $"BOUNTY {bounty}" : null);
             bool isSpell = def is SpellCardDefinition;
-            SetText(EnsureSpellLabel(), isSpell ? "SPELL" : null);
+            Show(SpellText, strip && isSpell ? "SPELL" : null);
+
             if (_body == null)
             {
                 _body = GetComponent<Image>();
@@ -64,80 +85,35 @@ namespace Game.Client.View
             }
             if (_body != null) _body.color = isSpell ? SpellBodyColor : _guyBodyColor;
 
-            SetSprite(ArtImage, skin?.Art != null ? skin.Art.Image : null);
-            SetSprite(BorderImage, skin?.Border != null ? skin.Border.Frame : null);
+            if (ArtImage != null)
+            {
+                Rect window = ArtImage.rectTransform.rect;
+                SetSprite(ArtImage, window.width > 0f && window.height > 0f
+                    ? UiSprites.Crop(skin.Image, window.width / window.height, skin.Focus)
+                    : skin.Image);
+            }
+            SetSprite(BorderImage, skin.Border != null && !skin.Hides(CardPart.Frame) ? skin.Border.Frame : null);
         }
 
-        /// <summary>
-        /// The card prefab is generated (CardViewPrefabBuilder), so a prefab
-        /// saved before KillGoldText existed has it unwired — and the stat
-        /// would silently never render until someone re-ran the builder menu.
-        /// Build the label on demand instead; a rebuilt prefab supplies its own
-        /// and this never runs.
-        /// </summary>
-        Text EnsureKillGoldText()
+        /// <summary>A card's real classes, in order. Colorless means "no class".</summary>
+        public static List<Archetype> ClassesOf(CardDefinition def)
         {
-            if (KillGoldText != null) return KillGoldText;
-
-            var go = new GameObject("KillGold", typeof(RectTransform), typeof(Text));
-            var rect = (RectTransform)go.transform;
-            rect.SetParent(transform, false);
-            rect.anchorMin = new Vector2(0.22f, 0.00f);
-            rect.anchorMax = new Vector2(0.78f, 0.11f);
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-
-            var text = go.GetComponent<Text>();
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = 13;
-            text.fontStyle = FontStyle.Bold;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.color = new Color(1f, 0.85f, 0.30f);
-            text.horizontalOverflow = HorizontalWrapMode.Overflow;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
-            text.raycastTarget = false;
-
-            KillGoldText = text;
-            return text;
+            var classes = new List<Archetype>();
+            if (def?.Archetypes == null) return classes;
+            foreach (var a in def.Archetypes)
+                if (a != Archetype.Colorless && !classes.Contains(a)) classes.Add(a);
+            return classes;
         }
 
-        /// <summary>The "SPELL" plate, built on demand like the bounty label so
-        /// the generated prefab doesn't need rebuilding. Sits in the bottom
-        /// strip, which a spell never uses (no attack, health or bounty).</summary>
-        Text EnsureSpellLabel()
+        /// <summary>Prints a label, or hides it (null). A label whose parent isn't
+        /// the card itself sits on a plate, which goes with it.</summary>
+        void Show(Text label, string value)
         {
-            if (_spellLabel != null) return _spellLabel;
-
-            var go = new GameObject("SpellLabel", typeof(RectTransform), typeof(Text));
-            var rect = (RectTransform)go.transform;
-            rect.SetParent(transform, false);
-            rect.anchorMin = new Vector2(0.10f, 0.01f);
-            rect.anchorMax = new Vector2(0.90f, 0.11f);
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-
-            var text = go.GetComponent<Text>();
-            text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            text.fontSize = 18;
-            text.fontStyle = FontStyle.Bold;
-            text.alignment = TextAnchor.MiddleCenter;
-            text.color = SpellLabelColor;
-            text.horizontalOverflow = HorizontalWrapMode.Overflow;
-            text.verticalOverflow = VerticalWrapMode.Overflow;
-            text.raycastTarget = false;
-
-            // Under the border frame (the prefab's last child), like the other text.
-            if (BorderImage != null) go.transform.SetSiblingIndex(BorderImage.transform.GetSiblingIndex());
-
-            _spellLabel = text;
-            return text;
-        }
-
-        static void SetText(Text target, string value)
-        {
-            if (target == null) return;
-            target.gameObject.SetActive(value != null);
-            target.text = value ?? "";
+            if (label == null) return;
+            var parent = label.transform.parent;
+            var shown = parent != null && parent != transform ? parent.gameObject : label.gameObject;
+            shown.SetActive(value != null);
+            label.text = value ?? "";
         }
 
         static void SetSprite(Image target, Sprite sprite)

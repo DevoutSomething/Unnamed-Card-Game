@@ -16,8 +16,7 @@ MonoBehaviour:
   DisplayName: Crimson Informant
   EnergyCost: 2
   GoldCost: 50
-  Description: Whenever this deals damage to the enemy hero, lose 2 health and draw
-    a card.
+  Description: 
   Rarity: 1
   Archetypes: 03000000
   ArchetypeMatch: 0

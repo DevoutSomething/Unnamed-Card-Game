@@ -4,7 +4,7 @@
   "displayName": "Merman",
   "energyCost": 2,
   "goldCost": 35,
-  "description": "Precision. Aquatic.",
+  "description": "Aquatic.",
   "rarity": "Common",
   "heroes": [
     "oceanlord"

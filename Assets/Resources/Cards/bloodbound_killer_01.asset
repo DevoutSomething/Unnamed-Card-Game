@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Bloodbound Killer
   EnergyCost: 2
   GoldCost: 25
-  Description: 'Blood Price 5: lose 5 health to play this.'
+  Description: 
   Rarity: 1
   Archetypes: 03000000
   ArchetypeMatch: 0

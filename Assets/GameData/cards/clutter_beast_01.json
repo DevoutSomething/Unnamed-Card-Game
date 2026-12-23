@@ -4,10 +4,12 @@
   "displayName": "Clutter Beast",
   "energyCost": 5,
   "goldCost": 110,
-  "description": "When played, shuffle 2 Clutter (2-cost 0/2) into the enemy player's deck.",
+  "description": "",
   "rarity": "Rare",
   "heroes": [],
-  "archetypes": ["Tank"],
+  "archetypes": [
+    "Tank"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 3,

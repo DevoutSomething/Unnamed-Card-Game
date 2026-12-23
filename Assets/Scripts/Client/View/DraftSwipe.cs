@@ -19,6 +19,7 @@ namespace Game.Client.View
         public Text CutStamp;
         public Func<bool> CanKeep, CanCut;
         public Func<bool> Keep, Cut;   // true if the decision went through
+        public Action<bool> Dragging;  // a swipe started (true) or was let go (false)
 
         const float Threshold = 170f;   // px of swipe that decides
         const float Resist = 0.25f;     // how much a blocked direction still gives
@@ -46,6 +47,7 @@ namespace Game.Client.View
         {
             _dragging = true;
             _dragStartX = PointerX(e) - _offset;
+            Dragging?.Invoke(true);
         }
 
         public void OnDrag(PointerEventData e)
@@ -60,6 +62,7 @@ namespace Game.Client.View
         public void OnEndDrag(PointerEventData e)
         {
             _dragging = false;
+            Dragging?.Invoke(false);
             bool decided = false;
             if (_offset >= Threshold && (CanKeep?.Invoke() ?? false)) decided = Keep?.Invoke() ?? false;
             else if (_offset <= -Threshold && (CanCut?.Invoke() ?? false)) decided = Cut?.Invoke() ?? false;

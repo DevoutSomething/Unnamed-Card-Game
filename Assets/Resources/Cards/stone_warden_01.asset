@@ -16,8 +16,7 @@ MonoBehaviour:
   DisplayName: Stone Warden
   EnergyCost: 3
   GoldCost: 100
-  Description: When played both players put one card from their hand on the bottom
-    of their deck.
+  Description: 
   Rarity: 2
   Archetypes: 01000000
   ArchetypeMatch: 0

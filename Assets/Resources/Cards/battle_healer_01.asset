@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Battle Healer
   EnergyCost: 1
   GoldCost: 35
-  Description: Lifesteal 1.
+  Description: 
   Rarity: 0
   Archetypes: 
   ArchetypeMatch: 0

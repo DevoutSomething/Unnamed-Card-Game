@@ -25,8 +25,8 @@
             "baseDeck": []
         },
         {
-            "heroId": "priest",
-            "displayName": "Priest",
+            "heroId": "bloodmage",
+            "displayName": "Blood Mage",
             "archetypes": ["Mage", "Healer"],
             "baseDeck": []
         },
@@ -38,7 +38,7 @@
                 { "cardId": "basic_barbarian_01", "quantity": 2 },
                 { "cardId": "battle_healer_01", "quantity": 2 },
                 { "cardId": "lifesteal_01", "quantity": 2 },
-                { "cardId": "rend_01", "quantity": 2 },
+                { "cardId": "zap_01", "quantity": 2 },
                 { "cardId": "brawler_01", "quantity": 1 },
                 { "cardId": "rage_01", "quantity": 1 }
             ]

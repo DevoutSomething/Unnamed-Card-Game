@@ -178,7 +178,7 @@ namespace Game.Client.View
                                     new Vector2(-(PlateW * 0.5f + 18f), 12f), size, new Vector2(1f, 0f));
             }
 
-            var view = CardViewFactory.Spawn(card, holder, _db, _skins);
+            var view = CardViewFactory.Spawn(card, holder, _db, _skins, inPlay: pickable);   // the guys are on the board
             if (view != null)
             {
                 var rect = (RectTransform)view.transform;

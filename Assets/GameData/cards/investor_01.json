@@ -4,7 +4,7 @@
   "displayName": "Investor",
   "energyCost": 2,
   "goldCost": 60,
-  "description": "Gain 10 gold at the start of your turn.",
+  "description": "",
   "rarity": "Rare",
   "heroes": [],
   "archetypes": [

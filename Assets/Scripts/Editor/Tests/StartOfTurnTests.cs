@@ -1,5 +1,6 @@
 using System.Linq;
 using NUnit.Framework;
+using Game.Core.Augments;
 using Game.Core.Abilities;
 using Game.Core.Commands;
 using Game.Core.Server;
@@ -16,7 +17,11 @@ namespace Game.Core.Tests
     public class StartOfTurnTests
     {
         [TearDown]
-        public void Reset() => AbilityRuntime.Configure(null);
+        public void Reset()
+        {
+            AbilityRuntime.Configure(null);
+            AugmentCatalogRuntime.Configure(null);
+        }
 
         private static void Configure(AbilityEffect effect, AbilityTarget target)
         {
@@ -89,6 +94,11 @@ namespace Game.Core.Tests
         public void BothPlayersFireOnce_BetweenTwoCombats()
         {
             Configure(AbilityEffect.LoseHealth, AbilityTarget.Owner);
+            // One augment to offer: with none, the interlude is skipped and the
+            // next turn starts at once.
+            var augments = new AugmentDatabase();
+            augments.Register(new AugmentDefinition { AugmentId = "any" });
+            AugmentCatalogRuntime.Configure(augments);
             var state = BeforeFirstCombat();
             state.RotationIndex = System.Array.IndexOf(Rotation.InterludeCycle, SlotType.Shop);   // an augment interlude with no augments loaded is skipped
             Place(state, 0, 0);

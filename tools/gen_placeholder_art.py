@@ -3,10 +3,10 @@
 Outputs (all consumed by Cards > Pipeline > Import All in Unity):
   Assets/GameData/art/cards/{cardId}__base.png   stick-figure-in-a-field placeholder, one per card JSON
   Assets/GameData/art/borders/{borderId}.png     colored frame with a transparent center, one per borders.json entry
+  Assets/Resources/UI/packs, UI/fx               pack art and effect sprites
 
-Border colors follow the archetype pill colors (tank=orange, mage=purple,
-healer=green, assassin=dark, bruiser=blue). Swap any of these by dropping a
-real PNG over the generated file and re-running Import All.
+Swap any of these by dropping a real PNG over the generated file and re-running
+Import All.
 
 Guys get the stick figure; spells get a glowing orb on a violet sky. Only
 missing files are written — plus a spell still showing the guys' untouched
@@ -17,6 +17,8 @@ regenerates those placeholders (and the UI art) anyway.
 
 Usage:  py tools/gen_placeholder_art.py [--force]
 """
+import functools
+import hashlib
 import json
 import sys
 import math
@@ -30,17 +32,14 @@ ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 BORDER_DIR = ROOT / "Assets" / "GameData" / "art" / "borders"
 BORDERS_JSON = ROOT / "Assets" / "GameData" / "borders.json"
 
+# The frame says a card's RARITY. In step with CardPalette.cs, which colours the
+# same rarities in the shop, on augments and in the dev panel.
 BORDER_COLORS = {
-    "tank":      (232, 137, 12),    # orange
-    "bruiser":   (58, 108, 214),    # blue
-    "assassin":  (45, 45, 52),      # near-black
-    "mage":      (123, 47, 190),    # purple
-    "healer":    (52, 168, 83),     # green
     "common":    (140, 140, 140),
     "rare":      (64, 140, 230),
     "epic":      (153, 76, 217),
     "mythic":    (215, 45, 55),
-    "legendary": (242, 153, 38),
+    "legendary": (255, 199, 56),    # gold
 }
 
 
@@ -150,7 +149,7 @@ PACK_DIR = ROOT / "Assets" / "Resources" / "UI" / "packs"
 PACK_THEMES = {
     "free": ((60, 200, 140), (18, 105, 75), (255, 255, 255), False),
     "cheap": ((205, 140, 90), (100, 58, 30), (255, 235, 205), False),       # bronze
-    "rare": ((150, 70, 220), (55, 18, 105), (255, 205, 60), True),
+    "rare": ((72, 150, 240), (16, 52, 122), (255, 205, 60), True),
     "all_rare": ((70, 145, 245), (16, 45, 120), (255, 255, 255), False),    # the Rare blue
     "spell": ((235, 85, 175), (95, 15, 75), (255, 230, 250), True),         # magenta
     "tribal": ((165, 195, 60), (65, 88, 18), (255, 245, 185), False),       # moss
@@ -398,43 +397,109 @@ def border_frame(color, width=480, height=672, edge=26) -> Canvas:
     return c
 
 
-import hashlib
+# ------------------------------------------------------- telling art from filler
 
-# Stick figures written by an older run of this script (different zlib build,
-# so different bytes for the same picture) — still placeholders, safe to replace.
-LEGACY_PLACEHOLDER_MD5 = {"5d380f083208c144617f5b35baf993ba"}
+def decode_png(data: bytes):
+    """(width, height, RGBA bytes), or None if it can't be read here.
+
+    Files this script wrote (8-bit RGBA, no row filters) are read with the
+    standard library. Anything else goes through Pillow; without Pillow the
+    answer is None, which every caller treats as "might be real art".
+    """
+    try:
+        width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", data[16:29])
+        if data[:8] == b"\x89PNG\r\n\x1a\n" and (depth, colour, interlace) == (8, 6, 0):
+            idat, at = b"", 8
+            while at < len(data):
+                size = struct.unpack(">I", data[at:at + 4])[0]
+                if data[at + 4:at + 8] == b"IDAT":
+                    idat += data[at + 8:at + 8 + size]
+                at += size + 12
+            raw, row = zlib.decompress(idat), width * 4 + 1
+            if len(raw) == row * height and not any(raw[::row]):
+                return width, height, b"".join(raw[y * row + 1:(y + 1) * row] for y in range(height))
+    except (struct.error, zlib.error):
+        pass
+    try:
+        import io
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as img:
+            img = img.convert("RGBA")
+            return img.width, img.height, img.tobytes()
+    except Exception:
+        return None
 
 
-def is_placeholder(data: bytes, *current: bytes) -> bool:
-    """True only for art this script generated — anything else is real art."""
-    return data in current or hashlib.md5(data).hexdigest() in LEGACY_PLACEHOLDER_MD5
+# Fingerprints of every filler picture this script has ever drawn. Looking one up
+# is instant; drawing both pictures again to compare takes three seconds. ADD to
+# this when the drawings change (write_placeholder tells you to), so cards still
+# carrying the old filler aren't mistaken for finished ones.
+PLACEHOLDER_PRINTS = {
+    "c8fa9e45c417c55e39ebb644ff1e3578": "guy",
+    "9214f42413493c4acedd447ed0ca4d76": "spell",
+}
+
+
+@functools.lru_cache(maxsize=None)
+def _placeholder_pixels(kind: str) -> bytes:
+    return bytes((spell_art() if kind == "spell" else stick_figure_art()).px)
+
+
+def write_placeholder(path: Path, kind: str) -> None:
+    """The filler picture for a "guy" or a "spell"."""
+    pixels = _placeholder_pixels(kind)
+    print_ = hashlib.md5(pixels).hexdigest()
+    if PLACEHOLDER_PRINTS.get(print_) != kind:
+        raise RuntimeError(f'the {kind} placeholder has been redrawn: add "{print_}": "{kind}" to '
+                           f"PLACEHOLDER_PRINTS, or it will be mistaken for real art")
+    write_png(path, 512, 512, pixels)
+
+
+def placeholder_kind(data: bytes) -> str | None:
+    """"guy", "spell" or "flat" for filler, None for real art.
+
+    Compares the PICTURE, not the file: another zlib build, or re-saving the
+    same image, gives different bytes for identical pixels. "flat" is a single
+    solid colour, which is what Unity's old placeholder menu used to write.
+    """
+    decoded = decode_png(data)
+    if decoded is None:
+        return None
+    width, height, pixels = decoded
+    if pixels == pixels[:4] * (width * height):
+        return "flat"
+    return PLACEHOLDER_PRINTS.get(hashlib.md5(pixels).hexdigest())
+
+
+def is_placeholder(data: bytes) -> bool:
+    """True only for filler; anything this can't recognise counts as real art."""
+    return placeholder_kind(data) is not None
+
+
+def art_status(path: Path) -> str:
+    """"missing", "placeholder" or "real": the one answer every tool shares."""
+    if not path.exists():
+        return "missing"
+    return "placeholder" if is_placeholder(path.read_bytes()) else "real"
 
 
 def main() -> None:
     force = "--force" in sys.argv[1:]
-    guy = stick_figure_art()
-    spell = spell_art()
-    guy_png = encode_png(guy.w, guy.h, guy.px)
-    spell_png = encode_png(spell.w, spell.h, spell.px)
     made = 0
     for card_json in sorted(CARDS_DIR.glob("*.json")):
         card = json.loads(card_json.read_text(encoding="utf-8"))
-        want = spell_png if card.get("type") == "spell" else guy_png
-        other = guy_png if want is spell_png else spell_png
+        want = "spell" if card.get("type") == "spell" else "guy"
         out = ART_DIR / f"{card['cardId']}__base.png"
         if out.exists():
-            existing = out.read_bytes()
-            # Real art is NEVER touched — not even with --force. Only a file this
-            # script recognises as one of its own placeholders can be replaced.
-            if not is_placeholder(existing, guy_png, spell_png):
+            have = placeholder_kind(out.read_bytes())
+            # Real art is NEVER touched, not even with --force. Only a picture
+            # this script recognises as filler can be replaced.
+            if have is None:
                 continue
-            # Without --force, only fix a card showing the OTHER type's placeholder.
-            if not force and existing != other:
+            # Without --force, only fix filler that's wrong for the card's type.
+            if have == want and not force:
                 continue
-        if out.exists() and out.read_bytes() == want:
-            continue
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_bytes(want)
+        write_placeholder(out, want)
         print(f"  {out.name}")
         made += 1
     print(f"wrote {made} card art PNG(s) to {ART_DIR}")

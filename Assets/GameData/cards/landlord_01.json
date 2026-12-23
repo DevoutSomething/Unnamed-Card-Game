@@ -4,7 +4,7 @@
   "displayName": "Landlord",
   "energyCost": 4,
   "goldCost": 160,
-  "description": "Steals 15 gold at the start of your turn.",
+  "description": "",
   "rarity": "Epic",
   "heroes": [],
   "archetypes": [

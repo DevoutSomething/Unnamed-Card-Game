@@ -4,10 +4,12 @@
   "displayName": "Bastion",
   "energyCost": 2,
   "goldCost": 40,
-  "description": "Thorns 1.",
+  "description": "",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": ["Tank"],
+  "archetypes": [
+    "Tank"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 0,

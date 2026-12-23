@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Bastion
   EnergyCost: 2
   GoldCost: 40
-  Description: Thorns 1.
+  Description: 
   Rarity: 0
   Archetypes: 01000000
   ArchetypeMatch: 0

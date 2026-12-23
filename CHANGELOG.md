@@ -92,3 +92,22 @@ Oldest first. For how things work today, see `CLAUDE.md`.
 - Ritual Dagger asks which of your guys to sacrifice after you pick its target. Esc, right click
   or CANCEL backs out for free.
 - Needs **Import All**. `NetProtocol.Version` 19: both players need this build.
+
+## Unreleased — card art: skins, full arts, readable cards
+
+- Cards show their abilities as keywords ("Defend 1", "Pierce"), then any other text, then flavor
+  text in italics. They write themselves from the ability data, so they can't be out of date.
+- Hovering a card shows its stats, text and ability names beside it. Click it to keep that open,
+  then click an ability to see what it does. Right-click where a click already picks the card.
+- **Skins** (`skins.json`): an art can change a card's name and flavor text, belong to one hero,
+  use another layout, and leave out text painted into the picture. The real name always shows
+  too, and rules never change. First one: a Berserker's Zap is called **Rend**.
+- Two full-art layouts: `fullart` (tall picture) and `fullcard` (the picture is the whole card).
+- Art is cropped around a focus point, never stretched.
+- Frame colour always means rarity (Legendary is gold); the five class frames are gone. The Rare
+  Pack is blue.
+- Card Studio edits skins, previews the crop and asks before replacing real art. `cards.py art`
+  lists what still needs drawing.
+- The Priest is the Blood Mage again. The Rend card is gone (a copy of Zap); the Berserker starts
+  with Zap, which every hero can now get.
+- Needs **Import All** on both machines. `NetProtocol.Version` is unchanged.

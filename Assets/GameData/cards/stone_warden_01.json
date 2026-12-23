@@ -4,10 +4,12 @@
   "displayName": "Stone Warden",
   "energyCost": 3,
   "goldCost": 100,
-  "description": "When played both players put one card from their hand on the bottom of their deck.",
+  "description": "",
   "rarity": "Epic",
   "heroes": [],
-  "archetypes": ["Tank"],
+  "archetypes": [
+    "Tank"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 2,

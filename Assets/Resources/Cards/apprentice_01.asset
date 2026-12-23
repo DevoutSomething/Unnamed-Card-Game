@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Apprentice
   EnergyCost: 1
   GoldCost: 40
-  Description: Guy Damage 1.
+  Description: 
   Rarity: 0
   Archetypes: 04000000
   ArchetypeMatch: 0

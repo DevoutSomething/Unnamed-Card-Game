@@ -4,7 +4,7 @@
   "displayName": "Shadow Broker",
   "energyCost": 3,
   "goldCost": 90,
-  "description": "At the start of your turn, draw a card and lose health equal to its cost.",
+  "description": "",
   "rarity": "Mythic",
   "heroes": [],
   "archetypes": [

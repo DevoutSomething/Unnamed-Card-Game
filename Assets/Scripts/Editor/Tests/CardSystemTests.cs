@@ -1,7 +1,11 @@
 using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using Game.Cards;
+using Game.Cards.EditorTools;
+using Game.Client.View;
 using Game.Core.Abilities;
+using Game.Core.Commands;
 using Game.Core.Events;
 using Game.Core.Server;
 using Game.Core.State;
@@ -20,7 +24,12 @@ namespace Game.Core.Tests
         }
 
         [TearDown]
-        public void ResetAbilities() => AbilityRuntime.Configure(null);
+        public void ResetAbilities()
+        {
+            AbilityRuntime.Configure(null);
+            foreach (var card in _spawned) Object.DestroyImmediate(card);
+            _spawned.Clear();
+        }
 
         // ---------- helpers ----------
 
@@ -219,6 +228,332 @@ namespace Game.Core.Tests
 
             var skin = new CardSkin { Border = border };
             Assert.IsTrue(skin.IsValidFor(card, out string error), error);
+        }
+
+        // ---------- Which art shows ----------
+
+        private static readonly Sprite Picture = MakePicture(100, 100);
+        private static readonly Sprite OtherPicture = MakePicture(100, 100);
+
+        private static Sprite MakePicture(int width, int height) =>
+            Sprite.Create(new Texture2D(width, height), new Rect(0, 0, width, height), new Vector2(0.5f, 0.5f));
+
+        private static CardArt Art(string artId, string hero = null, string name = null, string layout = null,
+                                   CardPart hide = CardPart.None, bool painted = true, string cardId = "test_guy")
+        {
+            var art = ScriptableObject.CreateInstance<CardArt>();
+            art.ArtId = artId;
+            art.CardId = cardId;
+            art.HeroId = hero;
+            art.DisplayName = name;
+            art.LayoutId = layout;
+            art.Hide = hide;
+            art.Image = painted ? (artId == CardArt.BaseId ? Picture : OtherPicture) : null;
+            return art;
+        }
+
+        private static CardLayout Layout(string id)
+        {
+            var layout = ScriptableObject.CreateInstance<CardLayout>();
+            layout.LayoutId = id;
+            return layout;
+        }
+
+        /// <summary>A library holding exactly these arts. Player 0 is the Berserker,
+        /// player 1 the Blood Mage.</summary>
+        private static CardSkinLibrary Library(params CardArt[] arts)
+        {
+            var library = new CardSkinLibrary { HeroOfPlayer = id => id == 0 ? "berserker" : "bloodmage" };
+            library.Use(arts, new CardBorder[0], new[] { Layout("default"), Layout("fullart") });
+            return library;
+        }
+
+        private static CardInstance Copy(CardDefinition def, int owner = 0, string artId = null)
+        {
+            var card = CardFactory.Create(new GameState(seed: 1), def, owner);
+            card.ArtId = artId;
+            return card;
+        }
+
+        [Test]
+        public void Art_BaseBeatsOtherArtsThatAreAlsoDefault()
+        {
+            // The importer marks every art Default, and used to hand back whichever
+            // loaded first: adding "alt" would have replaced the normal art.
+            var library = Library(Art("alt"), Art("base"), Art("winter"));
+
+            Assert.AreEqual("base", library.Resolve(Guy()).Art.ArtId);
+            Assert.AreEqual("base", library.Resolve(Guy(), Copy(Guy())).Art.ArtId);
+        }
+
+        [Test]
+        public void Art_ACopyCanAskForAnotherArt_AndABadRequestGetsTheNormalOne()
+        {
+            var library = Library(Art("base"), Art("alt"));
+
+            Assert.AreEqual("alt", library.Resolve(Guy(), Copy(Guy(), artId: "alt")).Art.ArtId);
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning,
+                new System.Text.RegularExpressions.Regex("no art 'gone'"));
+            Assert.AreEqual("base", library.Resolve(Guy(), Copy(Guy(), artId: "gone")).Art.ArtId);
+        }
+
+        [Test]
+        public void Art_HeroSkinFollowsTheOwnersHero_AndBeatsTheChosenArt()
+        {
+            var library = Library(Art("base"), Art("alt"), Art("berserker", hero: "berserker", name: "Rend"));
+            var def = Guy();
+
+            Assert.AreEqual("Rend", library.Resolve(def, Copy(def, owner: 0)).NameFor(def));
+            Assert.AreEqual("Rend", library.Resolve(def, Copy(def, owner: 0, artId: "alt")).NameFor(def));
+            Assert.AreEqual("Test Guy", library.Resolve(def, Copy(def, owner: 1)).NameFor(def), "another hero's skin");
+            Assert.AreEqual("Test Guy", library.Resolve(def).NameFor(def), "no owner, no hero");
+        }
+
+        [Test]
+        public void Art_WithNoPictureYet_BorrowsTheNormalOneButKeepsItsName()
+        {
+            var library = Library(Art("base"), Art("berserker", hero: "berserker", name: "Rend", layout: "fullart",
+                                                   hide: CardPart.Cost, painted: false));
+            var def = Guy();
+            var skin = library.Resolve(def, Copy(def));
+
+            Assert.AreSame(Picture, skin.Image);
+            Assert.AreEqual("Rend", skin.NameFor(def));
+            Assert.AreEqual("default", skin.Layout.LayoutId, "the normal picture, drawn the normal way");
+            Assert.IsFalse(skin.Hides(CardPart.Cost), "nobody painted a cost into the normal picture");
+        }
+
+        [Test]
+        public void Art_PicksItsLayout_AndAMissingLayoutFallsBack()
+        {
+            var library = Library(Art("base"), Art("full", layout: "fullart"), Art("typo", layout: "fulart"));
+
+            Assert.AreEqual("default", library.Resolve(Guy()).Layout.LayoutId);
+            Assert.AreEqual("fullart", library.Resolve(Guy(), Copy(Guy(), artId: "full")).Layout.LayoutId);
+
+            UnityEngine.TestTools.LogAssert.Expect(LogType.Warning,
+                new System.Text.RegularExpressions.Regex("wants layout 'fulart'"));
+            Assert.AreEqual("default", library.Resolve(Guy(), Copy(Guy(), artId: "typo")).Layout.LayoutId);
+        }
+
+        [Test]
+        public void Resolve_NeverReturnsNull()
+        {
+            var library = Library();
+
+            Assert.IsNotNull(library.Resolve(null));
+            Assert.IsNotNull(library.Resolve(Guy()));
+            Assert.IsNull(library.Resolve(Guy()).Image);
+        }
+
+        [Test]
+        public void ShippedSkins_ZapIsRendForTheBerserkerOnly()
+        {
+            var file = JsonUtility.FromJson<CardPipeline.SkinsFile>(
+                System.IO.File.ReadAllText("Assets/GameData/skins.json"));
+            var rend = file.skins.Single(s => s.cardId == "zap_01" && s.hero == "berserker");
+
+            Assert.AreEqual("Rend", rend.name);
+            Assert.AreEqual(1, file.skins.Count(s => s.cardId == "zap_01" && s.name == "Rend"));
+        }
+
+        [Test]
+        public void DevGive_CanDealACardInAParticularArt()
+        {
+            CardCatalogRuntime.Configure(new List<CardDefinition> { Guy() });
+            try
+            {
+                var state = new GameState(seed: 1) { TestMode = true };
+                CommandResolver.Resolve(state, new DevCommand(0, "give", 0, "test_guy:alt"));
+                CommandResolver.Resolve(state, new DevCommand(0, "give", 0, "test_guy"));
+
+                CollectionAssert.AreEqual(new[] { "alt", null },
+                                          state.Players[0].cardsInHand.Select(c => c.ArtId).ToArray());
+            }
+            finally { CardCatalogRuntime.Configure(null); }
+        }
+
+        // ---------- What gets printed on the card ----------
+
+        private readonly List<GameObject> _spawned = new();
+
+        /// <summary>A real card of this layout, bound to these.</summary>
+        private CardView Bind(CardDefinition def, CardInstance inst, CardArt art, bool inPlay = false,
+                              string layout = "default")
+        {
+            var root = CardViewPrefabBuilder.BuildCard(layout);
+            _spawned.Add(root);
+            var view = root.GetComponent<CardView>();
+            view.Bind(def, inst, new CardSkin { Art = art }, inPlay);
+            return view;
+        }
+
+        private static bool Printed(UnityEngine.UI.Text label) => label.gameObject.activeInHierarchy && label.text != "";
+
+        private const CardPart Everything = CardPart.Name | CardPart.Cost | CardPart.Rules | CardPart.Stats
+                                            | CardPart.Frame;
+
+        [Test]
+        public void Card_PrintsEverythingByDefault([Values("default", "fullart", "fullcard")] string layout)
+        {
+            var def = Guy();
+            def.Description = "{name} says hello.";
+            def.Archetypes.Add(Archetype.Tank);
+            var view = Bind(def, null, Art("base"), layout: layout);
+
+            Assert.AreEqual("Test Guy", view.NameText.text);
+            Assert.AreEqual("Test Guy says hello.", view.DescriptionText.text);
+            Assert.AreEqual("1", view.CostText.text);
+            Assert.AreEqual("2", view.AttackText.text);
+            Assert.AreEqual("3", view.HealthText.text);
+            Assert.AreEqual("BOUNTY 5", view.KillGoldText.text);
+            Assert.IsTrue(new[] { view.NameText, view.DescriptionText, view.CostText, view.AttackText,
+                                  view.HealthText, view.KillGoldText }.All(Printed));
+            Assert.IsFalse(Printed(view.OriginalNameText), "it has its own name");
+            Assert.IsFalse(Printed(view.SpellText), "it's not a spell");
+        }
+
+        [Test]
+        public void Card_TextFreeArt_StillShowsAttackAndHealthInPlay(
+            [Values("default", "fullart", "fullcard")] string layout)
+        {
+            var def = Guy();
+            def.Description = "Words.";
+            def.Archetypes.Add(Archetype.Mage);
+            var art = Art("full", hide: Everything);
+
+            var inHand = Bind(def, Copy(def), art, layout: layout);
+            Assert.IsFalse(new[] { inHand.NameText, inHand.DescriptionText, inHand.CostText, inHand.AttackText,
+                                   inHand.HealthText, inHand.KillGoldText, inHand.SpellText }.Any(Printed));
+
+            var inPlay = Bind(def, Copy(def), art, inPlay: true, layout: layout);
+            Assert.IsTrue(Printed(inPlay.AttackText) && Printed(inPlay.HealthText));
+            Assert.IsFalse(Printed(inPlay.DescriptionText));
+        }
+
+        [Test]
+        public void Card_HiddenNumbersAppearOnceTheyAreNoLongerWhatIsPainted()
+        {
+            var def = Guy(cost: 3);
+            var art = Art("full", hide: Everything);
+
+            var card = Copy(def);
+            Assert.IsFalse(Printed(Bind(def, card, art).CostText));
+
+            card.CurrentCost = 2;
+            Assert.AreEqual("2", Bind(def, card, art).CostText.text);
+            Assert.IsTrue(Printed(Bind(def, card, art).CostText));
+
+            card.CurrentAttack += 1;
+            Assert.IsTrue(Printed(Bind(def, card, art).AttackText));
+        }
+
+        [Test]
+        public void Card_RenamedByItsArt_ShowsTheOriginalNameToo()
+        {
+            var def = Guy();
+            def.Description = "{name} attacks.";
+            var view = Bind(def, null, Art("alt", name: "Fancy Guy"));
+
+            Assert.AreEqual("Fancy Guy", view.NameText.text);
+            Assert.AreEqual("Test Guy", view.OriginalNameText.text);
+            Assert.IsTrue(Printed(view.OriginalNameText));
+            Assert.AreEqual("Fancy Guy attacks.", view.DescriptionText.text);
+        }
+
+        /// <summary>What a label says, without its colour and bold tags.</summary>
+        private static string Plain(UnityEngine.UI.Text label) =>
+            System.Text.RegularExpressions.Regex.Replace(label.text, "<[^>]+>", "");
+
+        [Test]
+        public void Card_PrintsItsAbilities_ThenItsOtherText_ThenFlavor(
+            [Values("default", "fullart", "fullcard")] string layout)
+        {
+            var def = Guy();
+            def.Abilities.Add(new AbilityRef { Id = "defend", X = 2 });
+            var art = Art("base");
+
+            Assert.AreEqual("Defend 2",
+                            Plain(Bind(def, null, art, layout: layout).DescriptionText), "no description needed");
+
+            def.Description = "Aquatic.";
+            art.FlavorText = "A guy.";
+            var view = Bind(def, null, art, layout: layout);
+            Assert.AreEqual("Defend 2\nAquatic.\n\nA guy.", Plain(view.DescriptionText));
+            Assert.IsTrue(Printed(view.DescriptionText));
+        }
+
+        [Test]
+        public void Card_FlavorTextAloneStillPrints()
+        {
+            var art = Art("base");
+            art.FlavorText = "A guy.";
+
+            Assert.AreEqual("A guy.", Plain(Bind(Guy(), null, art).DescriptionText));
+            Assert.IsFalse(Printed(Bind(Guy(), null, Art("base")).DescriptionText), "nothing to say at all");
+        }
+
+        [Test]
+        public void Card_PrintsAbilitiesItGainedDuringTheMatch()
+        {
+            var def = Guy();
+            var card = Copy(def);
+            card.Abilities.Add(new AbilityRef { Id = "lifesteal", X = 1 });
+
+            Assert.AreEqual("Lifesteal 1", Plain(Bind(def, card, Art("base"), inPlay: true).DescriptionText));
+        }
+
+        [TestCase("defend", 2, "Defend 2")]
+        [TestCase("pierce", 1, "Pierce", Description = "its number means nothing")]
+        [TestCase("dodge", 5, "Dodge 50%", Description = "it counts in tens of percent")]
+        public void AbilityKeyword_IsItsNameAndNumber_NeverItsRules(string id, int x, string expected)
+        {
+            Assert.AreEqual(CardText.Highlight(expected), CardText.Keyword(id, x));
+        }
+
+        [Test]
+        public void AbilityText_MatchesItsNumber()
+        {
+            Assert.AreEqual("When played, draw 1 card.", AbilityRuntime.Database.Get("draw").Describe(1));
+            Assert.AreEqual("When played, draw 2 cards.", AbilityRuntime.Database.Get("draw").Describe(2));
+        }
+
+        [Test]
+        public void Card_BindsWithEveryPartMissing()
+        {
+            var root = new GameObject("bare", typeof(RectTransform), typeof(CardView));
+            _spawned.Add(root);
+            var view = root.GetComponent<CardView>();
+
+            Assert.DoesNotThrow(() => view.Bind(Guy(), null, null));
+            Assert.DoesNotThrow(() => view.Bind(Spell(), null, new CardSkin()));
+            Assert.DoesNotThrow(() => view.Bind(null, null, null));
+            Assert.DoesNotThrow(() => view.Bind(Guy(), Copy(Guy()), new CardSkin { Art = Art("base") }, inPlay: true));
+        }
+
+        // ---------- Cropping ----------
+
+        [Test]
+        public void CropRect_FillsTheWindowWithoutStretching()
+        {
+            var middle = new Vector2(0.5f, 0.5f);
+
+            // A square picture in a window twice as wide as tall: full width, half the height.
+            Assert.AreEqual(new Rect(0, 25, 100, 50), UiSprites.CropRect(new Vector2(100, 100), 2f, middle));
+            // A wide one in a square window: full height, the middle.
+            Assert.AreEqual(new Rect(150, 0, 100, 100), UiSprites.CropRect(new Vector2(400, 100), 1f, middle));
+            // The right shape already: all of it.
+            Assert.AreEqual(new Rect(0, 0, 200, 100), UiSprites.CropRect(new Vector2(200, 100), 2f, middle));
+        }
+
+        [Test]
+        public void CropRect_FollowsTheFocusPoint_ButStaysOnThePicture()
+        {
+            // Focus counts down from the TOP; texture rects count up from the bottom.
+            Assert.AreEqual(new Rect(0, 200, 100, 100), UiSprites.CropRect(new Vector2(100, 300), 1f, new Vector2(0.5f, 0f)));
+            Assert.AreEqual(new Rect(0, 0, 100, 100), UiSprites.CropRect(new Vector2(100, 300), 1f, new Vector2(0.5f, 1f)));
+            Assert.AreEqual(new Rect(300, 0, 100, 100), UiSprites.CropRect(new Vector2(400, 100), 1f, new Vector2(1f, 0.5f)));
         }
 
         // ---------- CardZones ----------

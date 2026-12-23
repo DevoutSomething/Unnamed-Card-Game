@@ -287,7 +287,7 @@
     {
       "abilityId": "clutter",
       "displayName": "Clutter",
-      "description": "When played, shuffle {X} Clutter into the enemy player's deck.",
+      "description": "When played, shuffle {X} Clutter (2-cost 0/2) into the enemy player's deck.",
       "trigger": "OnPlay",
       "effect": "AddCardToDeck",
       "target": "EnemyPlayer",
@@ -348,7 +348,7 @@
     {
       "abilityId": "rubble",
       "displayName": "Rubble",
-      "description": "When played, put {X} Clutter into empty slot(s) of your choice on the enemy's side.",
+      "description": "When played, put {X} Clutter (2-cost 0/2) on the enemy's side, in the slot(s) you choose.",
       "trigger": "OnPlay",
       "effect": "PlaceCardOnEnemyBoard",
       "target": "EnemyPlayer",

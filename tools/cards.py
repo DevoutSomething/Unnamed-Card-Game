@@ -9,6 +9,7 @@ Examples:
     python tools/cards.py batch --filter rarity=Common type=guy --set baseHealth+=1
     python tools/cards.py list --filter type=guy
     python tools/cards.py validate
+    python tools/cards.py art              # which cards still need artwork
     python tools/cards.py rename goblin_02 goblin_big_01
 
 Costing moved out: run `python tools/cost_check.py` for the power-budget
@@ -25,6 +26,7 @@ CARDS_DIR = ROOT / "Assets" / "GameData" / "cards"
 ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 ABILITIES_PATH = ROOT / "Assets" / "GameData" / "abilities.json"
 HEROES_PATH = ROOT / "Assets" / "GameData" / "heroes.json"
+SKINS_PATH = ROOT / "Assets" / "GameData" / "skins.json"
 
 RARITIES = ["Common", "Rare", "Epic", "Mythic", "Legendary"]
 ARCHETYPES = ["Colorless", "Tank", "Bruiser", "Assassin", "Mage", "Healer"]
@@ -252,7 +254,12 @@ def cmd_rename(args):
         for png in ART_DIR.glob(f"{old}__*.png"):
             png.rename(ART_DIR / png.name.replace(f"{old}__", f"{new}__", 1))
             moved += 1
-    print(f"renamed {old} -> {new} ({moved} art file(s) moved)")
+    import carddata as cd
+    skins = cd.skins_of(old)
+    if skins:
+        cd.save_skins_of(new, skins)
+        cd.save_skins_of(old, {})
+    print(f"renamed {old} -> {new} ({moved} art file(s) moved, {len(skins)} skin(s) updated)")
     print("note: any saved decks/instances referencing the old id will break; "
           "in Unity, delete the old .asset via Cards > Pipeline > Import All (it flags orphans).")
 
@@ -287,6 +294,9 @@ def card_problems(card, ability_ids=None):
                         f"got '{card.get('archetypeMatch')}'")
     if not card.get("displayName"):
         problems.append("displayName is empty")
+    for marker in re.findall(r"\{[^}]*\}?", card.get("description") or ""):
+        if marker != "{name}":
+            problems.append(f"description has '{marker}'; the only marker the game fills in is {{name}}")
     for f in ("energyCost", "goldCost", "baseAttack", "baseHealth", "killRewardGold"):
         if isinstance(card.get(f), int) and card[f] < 0:
             problems.append(f"{f} is negative")
@@ -400,9 +410,118 @@ def pool_problems(card, heroes):
     return errors, warnings
 
 
+def text_warnings(card, abilities):
+    """The card prints its abilities by itself, so a description that lists them
+    too says everything twice; and an effect that isn't an ability only gets
+    mentioned if the description does it. `abilities` is id -> definition."""
+    warnings = []
+    text = card.get("description") or ""
+    for ref in card.get("abilities") or []:
+        name = (abilities.get(ref.get("id")) or {}).get("displayName")
+        if name and re.search(rf"\b{re.escape(name)}\b", text):
+            warnings.append(f"description repeats '{name}', which the card already prints by itself")
+    if not text.strip():
+        if card.get("type") == "spell":
+            warnings.append("no description, so the card doesn't say what the spell does")
+        elif (card.get("conjure") or {}).get("count"):
+            warnings.append("no description, so the card doesn't mention its conjure")
+    return warnings
+
+
+def starter_deck_problems(heroes, card_ids):
+    """Starter decks naming a card that doesn't exist. The game skips an unknown
+    id without a word, so that hero would just start with a short deck."""
+    problems = []
+    for hero in heroes:
+        for entry in hero.get("baseDeck") or []:
+            if entry.get("cardId") not in card_ids:
+                problems.append(f"heroes.json: {hero['heroId']}'s starter deck has "
+                                f"'{entry.get('cardId')}', which is not a card")
+    return problems
+
+
+def skin_problems(card_ids, heroes, skins=None):
+    """Problems in skins.json (or in `skins`, which is how Card Studio checks ones
+    it hasn't saved). The importer would mostly shrug and use the normal art, so a
+    typo here would look like the skin simply not working."""
+    import carddata as cd
+
+    problems, seen, hero_skins = [], set(), {}
+    hero_ids = {h["heroId"] for h in heroes}
+    layouts = cd.layout_windows()
+    for skin in cd.load_skins() if skins is None else skins:
+        card_id, art_id = skin.get("cardId"), skin.get("artId")
+        where = f"skins.json: {card_id}/{art_id}:"
+        if card_id not in card_ids:
+            problems.append(f"{where} no card with id '{card_id}'")
+        if not CARD_ID_RE.match(art_id or ""):
+            problems.append(f"{where} artId must be lowercase letters, digits, and underscores")
+        if (card_id, art_id) in seen:
+            problems.append(f"{where} listed twice")
+        seen.add((card_id, art_id))
+        for key in skin:
+            if key not in cd.SKIN_KEY_ORDER:
+                problems.append(f"{where} unknown field '{key}' (valid: {', '.join(cd.SKIN_KEY_ORDER)})")
+        hero = skin.get("hero")
+        if hero:
+            if hero not in hero_ids:
+                problems.append(f"{where} no hero with id '{hero}'")
+            if art_id == cd.BASE_ART:
+                problems.append(f"{where} the base art can't belong to a hero; give the skin its own artId")
+            if (card_id, hero) in hero_skins:
+                problems.append(f"{where} {hero} already has '{hero_skins[card_id, hero]}' for this card")
+            hero_skins[card_id, hero] = art_id
+        if skin.get("layout") and skin["layout"] not in layouts:
+            problems.append(f"{where} no layout '{skin['layout']}' (valid: {', '.join(layouts)})")
+        for part in skin.get("hide") or []:
+            if part not in cd.HIDEABLE:
+                problems.append(f"{where} can't hide '{part}' (valid: {', '.join(cd.HIDEABLE)})")
+        for axis in ("focusX", "focusY"):
+            if not 0 <= skin.get(axis, 0.5) <= 1:
+                problems.append(f"{where} {axis} must be between 0 and 1")
+    return problems
+
+
+def cmd_art(args):
+    """Which cards have real artwork, and which are still showing filler — then the
+    alternate arts, and the ones whose picture can go out of date."""
+    import carddata as cd
+
+    cards = list(load_all().values())
+    groups = {"real": [], "placeholder": [], "missing": []}
+    for card in cards:
+        groups[cd.art_status(card["cardId"])].append(card)
+    for status in ("real",) if args.real else ("placeholder", "missing"):
+        for card in groups[status]:
+            print(f"  {status:<12} {card['cardId']:<26} {card['displayName']:<24} "
+                  f"{card['rarity']} {card['type']}")
+    print(f"{len(groups['real'])} real, {len(groups['placeholder'])} placeholder, "
+          f"{len(groups['missing'])} missing")
+
+    alternates, painted = [], []
+    for card in cards:
+        card_id, skins = card["cardId"], cd.skins_of(card["cardId"])
+        for art_id in cd.art_ids(card_id):
+            skin = skins.get(art_id, cd.SKIN_DEFAULTS)
+            if art_id != cd.BASE_ART:
+                owner = f"  ({skin['hero']} only)" if skin["hero"] else ""
+                alternates.append(f"  {cd.art_status(card_id, art_id):<12} {card_id:<26} {art_id:<16} "
+                                  f"{skin['name'] or card['displayName']}{owner}")
+            # Hidden usually means "painted into the picture", and paint doesn't
+            # follow a balance change.
+            unprinted = [p for p in ("cost", "rules", "stats") if p in skin["hide"]]
+            if unprinted:
+                painted.append(f"  {card_id:<26} {art_id:<16} {', '.join(unprinted)}")
+    if alternates:
+        print("\nalternate arts:", *alternates, sep="\n")
+    if painted:
+        print("\nnot printed by the game; check the picture after a rebalance:", *painted, sep="\n")
+
+
 def cmd_validate(_args):
     cards = load_all()
-    ability_ids = set(load_ability_defs())
+    abilities = load_ability_defs()
+    ability_ids = set(abilities)
     heroes = load_heroes()
     errors = warnings = 0
     seen = {}
@@ -415,7 +534,7 @@ def cmd_validate(_args):
         for p in pool_errors:
             print(f"{path.name}: {p}")
             errors += 1
-        for p in pool_warnings:
+        for p in pool_warnings + text_warnings(card, abilities):
             print(f"{path.name}: WARNING {p}")
             warnings += 1
         if path.stem != cid:
@@ -437,6 +556,9 @@ def cmd_validate(_args):
         if problem:
             print(f"{path.name}: {problem}")
             errors += 1
+    for problem in starter_deck_problems(heroes, seen) + skin_problems(set(seen), heroes):
+        print(problem)
+        errors += 1
     if ART_DIR.exists():
         for png in ART_DIR.glob("*.png"):
             m = re.match(r"^([a-z0-9_]+)__([a-z0-9_]+)$", png.stem)
@@ -486,6 +608,10 @@ def main():
 
     v = sub.add_parser("validate", help="check every card + art filenames")
     v.set_defaults(fn=cmd_validate)
+
+    a = sub.add_parser("art", help="which cards still need artwork")
+    a.add_argument("--real", action="store_true", help="list the finished ones instead")
+    a.set_defaults(fn=cmd_art)
 
     r = sub.add_parser("rename", help="rename a cardId (json + art files)")
     r.add_argument("old")

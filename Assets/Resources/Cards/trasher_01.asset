@@ -16,9 +16,7 @@ MonoBehaviour:
   DisplayName: Trasher
   EnergyCost: 6
   GoldCost: 95
-  Description: Whenever Trasher deals damage to a hero, that player puts a card from
-    their hand on the bottom of their deck. Trasher gets +1/+1 for each card in the
-    opponent's deck.
+  Description: 
   Rarity: 4
   Archetypes: 01000000
   ArchetypeMatch: 0

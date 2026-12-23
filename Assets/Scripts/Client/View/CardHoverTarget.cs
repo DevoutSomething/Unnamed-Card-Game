@@ -27,13 +27,18 @@ namespace Game.Client.View
         public Action HoverExit;
 
         /// <summary>Raised on a plain click (never at the end of a drag — the
-        /// EventSystem drops the click once a drag starts). Null = clicking
-        /// this cell does nothing, e.g. a shop cell whose click buys.</summary>
-        public Action<CardInstance> Click;
+        /// EventSystem drops the click once a drag starts), with the card and its
+        /// cell like HoverEnter. Either mouse button counts, unless LeftClickTaken.</summary>
+        public Action<CardInstance, RectTransform> Click;
+
+        /// <summary>A left click on this cell already does something else (picks the
+        /// card, say), so only a right click raises Click.</summary>
+        public bool LeftClickTaken;
 
         public void OnPointerClick(PointerEventData eventData)
         {
-            if (Card != null) Click?.Invoke(Card);
+            if (LeftClickTaken && eventData.button == PointerEventData.InputButton.Left) return;
+            if (Card != null) Click?.Invoke(Card, (RectTransform)transform);
         }
 
         public void OnPointerEnter(PointerEventData eventData) =>

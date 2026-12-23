@@ -16,7 +16,7 @@ MonoBehaviour:
   DisplayName: Sneaky Little Guy
   EnergyCost: 3
   GoldCost: 75
-  Description: Precision. Rob 10.
+  Description: 
   Rarity: 2
   Archetypes: 00000000
   ArchetypeMatch: 0

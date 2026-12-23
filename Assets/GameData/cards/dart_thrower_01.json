@@ -4,7 +4,7 @@
   "displayName": "Dart Thrower",
   "energyCost": 2,
   "goldCost": 75,
-  "description": "At the start of combat, deals 4 damage to the enemy hero.",
+  "description": "",
   "rarity": "Rare",
   "heroes": [],
   "archetypes": [
