@@ -61,9 +61,11 @@ jobs:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          # Coverage is slower and nothing reads the report. Set here because the action's own
+          # `coverageEnabled: false` input crashes it (game-ci/unity-test-runner issue 347).
+          GAME_CI_COVERAGE_ENABLED: "false"
         with:
           testMode: editmode
-          coverageEnabled: false # slower, and nothing reads the report
           checkName: EditMode test results
 
       - name: Upload results and logs

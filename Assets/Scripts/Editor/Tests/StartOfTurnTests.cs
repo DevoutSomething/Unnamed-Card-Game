@@ -100,6 +100,7 @@ namespace Game.Core.Tests
             augments.Register(new AugmentDefinition { AugmentId = "any" });
             AugmentCatalogRuntime.Configure(augments);
             var state = BeforeFirstCombat();
+            state.RotationIndex = System.Array.IndexOf(Rotation.InterludeCycle, SlotType.Shop);   // an augment interlude with no augments loaded is skipped
             Place(state, 0, 0);
             Place(state, 1, 1);
             int[] start = state.Players.Select(p => p.Health).ToArray();
