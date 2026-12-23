@@ -1,0 +1,76 @@
+# Runs every C# test (the NUnit EditMode suites in Assets/Scripts/Editor/Tests) on each push.
+#
+# Needs three repository secrets (Settings > Secrets and variables > Actions):
+#   UNITY_LICENSE   the full contents of C:\ProgramData\Unity\Unity_lic.ulf
+#   UNITY_EMAIL     the Unity account's email
+#   UNITY_PASSWORD  the Unity account's password
+name: Tests
+
+on:
+  push:
+    branches: ["**"] # every branch, but not tags
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+# A newer push to the same branch replaces the run still going for the older one.
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: write # lets the test runner post the per-test results on the commit
+
+jobs:
+  editmode:
+    name: EditMode tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check the Unity secrets are set
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          missing=0
+          for name in UNITY_LICENSE UNITY_EMAIL UNITY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set. See the top of .github/workflows/tests.yml."
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - uses: actions/checkout@v7
+        with:
+          lfs: true # card art and borders are stored in LFS
+
+      # Library is Unity's import cache. Keyed on packages and editor version, the slow part to
+      # rebuild; Unity re-imports whatever else changed by itself.
+      - uses: actions/cache@v6
+        with:
+          path: Library
+          key: Library-${{ runner.os }}-${{ hashFiles('Packages/packages-lock.json', 'ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: Library-${{ runner.os }}-
+
+      # The Unity version comes from ProjectSettings/ProjectVersion.txt.
+      - name: Run EditMode tests
+        id: tests
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          testMode: editmode
+          coverageEnabled: false # slower, and nothing reads the report
+          checkName: EditMode test results
+
+      - name: Upload results and logs
+        if: always() && steps.tests.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: ${{ steps.tests.outputs.artifactsPath || 'artifacts' }}
+          if-no-files-found: warn
+          retention-days: 14
