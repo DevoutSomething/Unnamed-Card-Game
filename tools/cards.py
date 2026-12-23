@@ -26,6 +26,7 @@ CARDS_DIR = ROOT / "Assets" / "GameData" / "cards"
 ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 ABILITIES_PATH = ROOT / "Assets" / "GameData" / "abilities.json"
 HEROES_PATH = ROOT / "Assets" / "GameData" / "heroes.json"
+PORTRAIT_DIR = ROOT / "Assets" / "Resources" / "UI" / "heroes"   # {heroId}__{skinId}.png
 SKINS_PATH = ROOT / "Assets" / "GameData" / "skins.json"
 
 RARITIES = ["Common", "Rare", "Epic", "Mythic", "Legendary"]
@@ -482,6 +483,32 @@ def skin_problems(card_ids, heroes, skins=None):
     return problems
 
 
+def hero_skin_warnings(heroes, portrait_dir=PORTRAIT_DIR):
+    """Hero skins in heroes.json that won't show up the way they were meant to.
+    The game says nothing about any of these: a skin with no picture looks like
+    the hero's normal one, and one with no id (or the normal look's own id,
+    "base") is left out of the list."""
+    warnings = []
+    for hero in heroes:
+        hero_id, seen = hero.get("heroId"), set()
+        for skin in hero.get("skins") or []:
+            skin_id = (skin.get("skinId") or "").strip()
+            where = f"heroes.json: {hero_id}'s skin '{skin_id}'"
+            if not skin_id:
+                warnings.append(f"heroes.json: {hero_id} has a skin with no skinId, so the game leaves it out")
+                continue
+            if skin_id in seen:
+                warnings.append(f"{where} is listed twice")
+                continue
+            seen.add(skin_id)
+            if skin_id == "base":
+                warnings.append(f"{where} is the normal look, which every hero already has; don't list it")
+            elif not (portrait_dir / f"{hero_id}__{skin_id}.png").exists():
+                warnings.append(f"{where} has no picture (expected {hero_id}__{skin_id}.png in "
+                                f"Assets/Resources/UI/heroes), so it shows the normal look")
+    return warnings
+
+
 def cmd_art(args):
     """Which cards have real artwork, and which are still showing filler — then the
     alternate arts, and the ones whose picture can go out of date."""
@@ -559,6 +586,9 @@ def cmd_validate(_args):
     for problem in starter_deck_problems(heroes, seen) + skin_problems(set(seen), heroes):
         print(problem)
         errors += 1
+    for warning in hero_skin_warnings(heroes):
+        print(f"WARNING {warning}")
+        warnings += 1
     if ART_DIR.exists():
         for png in ART_DIR.glob("*.png"):
             m = re.match(r"^([a-z0-9_]+)__([a-z0-9_]+)$", png.stem)

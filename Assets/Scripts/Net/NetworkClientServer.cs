@@ -51,6 +51,7 @@ namespace Game.Net
 
         private readonly string _playerName;
         private readonly string _heroId;
+        private readonly PlayerLook _look;
         private readonly string _fingerprint;
         private readonly string _rejoinToken;
         private readonly ClockSkew _clock = new ClockSkew();
@@ -71,10 +72,11 @@ namespace Game.Net
         /// <param name="rejoinToken">Coming back after a drop: the SessionToken
         /// of the connection that dropped.</param>
         public NetworkClientServer(Task<INetLink> connect, string playerName, string heroId = null,
-                                   string fingerprint = null, string rejoinToken = null)
+                                   string fingerprint = null, string rejoinToken = null, PlayerLook look = null)
         {
             _playerName = string.IsNullOrWhiteSpace(playerName) ? "Player" : playerName;
             _heroId = heroId;
+            _look = look;
             _fingerprint = fingerprint;
             _rejoinToken = rejoinToken;
             _connecting = connect;
@@ -99,6 +101,7 @@ namespace Game.Net
             {
                 PlayerName = _playerName,
                 HeroId = _heroId,
+                Look = _look,
                 Fingerprint = _fingerprint,
                 RejoinToken = _rejoinToken,
             });
@@ -192,7 +195,8 @@ namespace Game.Net
         // Room actions (the host decides; its next RoomState shows the result)
         // ------------------------------------------------------------------
 
-        public void SendHero(string heroId) => Send(new RoomHeroMessage { HeroId = heroId });
+        public void SendHero(string heroId, PlayerLook look = null) =>
+            Send(new RoomHeroMessage { HeroId = heroId, Look = look });
         public void SendName(string name) => Send(new RoomNameMessage { Name = name });
         public void SendReady(bool ready) => Send(new RoomReadyMessage { Ready = ready });
         public void SendChat(string text) => Send(new RoomChatMessage { Text = text });

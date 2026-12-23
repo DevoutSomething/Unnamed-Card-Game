@@ -19,6 +19,10 @@ namespace Game.Core.State {
         // deck (see CommandResolver.BuildStarterDeck). Null = no pick (fallback).
         public string HeroId;
 
+        /// <summary>The hero skin and card arts this player equipped. Cosmetic:
+        /// no rule may read it. Never null in a match.</summary>
+        public PlayerLook Look = new PlayerLook();
+
         public int TurnNumber;
         public int SlotIndex;
 

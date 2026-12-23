@@ -19,7 +19,10 @@ can be offered. `CHANGELOG.md` is the history; this file is the working guide.
   - `State/MatchEventCatalog.cs`, `State/LaneCatalog.cs` — hardcoded catalogs.
 - **`Assets/Scripts/Client/`** — `GameController` (entry point; online flow in
   `GameController.Online.cs`, sacrifice picking in `GameController.Sacrifice.cs`) and `View/*`
-  (all UI built from code). Views never contain rules.
+  (all UI built from code). Views never contain rules. Screens: `LobbyView` (main menu, Play, Play
+  Online), `LocalLobbyView`, `RoomView`, `CollectionView`, `HeroesView`, `BoardView` (the match).
+  `GameController` owns moving between them. Shared parts: `UiKit`, `UiDropdown`, `HeroSeatView`
+  (a seat in either lobby), `EnergyOrb`. `CollectionFilter` is plain logic, so it's unit-tested.
 - **`Assets/Scripts/Net/`** — online play. **`ScriptableObjects/`** — `CardDefinition`
   (+ Guy/Spell) and loaders. **`Editor/`** — pipelines, and NUnit EditMode tests in `Editor/Tests/`.
 
@@ -40,7 +43,7 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
 - **The guest rebuilds state from JSON, so two lists never share a `CardInstance`**: compare
   by `InstanceId`, never by reference or `Contains`.
 - **Fingerprint** (`NetProtocol`): hashes `Version` + all content; a mismatch can't join. **Bump
-  `NetProtocol.Version`** (now **19**) when adding a command/event/message/state field an older
+  `NetProtocol.Version`** (now **20**) when adding a command/event/message/state field an older
   build couldn't follow. Content hashes itself, so both players need the same Import All. A new
   card field must be added to the hash.
 - **Timers** are `DateTime` stamps from the **host's** clock, rebased on the guest. Deadlines are
@@ -97,8 +100,17 @@ is in `tools/carddata.py`: 2-space, CRLF, canonical key order, defaults omitted.
   changes looks and names, never rules, so it isn't in the fingerprint. Plain alt art = just
   `art/cards/knight_01__alt.png`. All fields but the ids are optional: `hero` (a hero skin), `name`,
   `flavor`, `layout`, `hide`, `focusX`/`focusY`. No picture yet = the base art's picture.
-- **Which art shows** (`CardSkinLibrary.PickArt`): the owner's hero skin (always on) →
-  `CardInstance.ArtId` → `base`. Only F1 sets `ArtId` today; a collection screen is meant to.
+- **Which art shows**, first match wins: the player's pick for that hero → the hero's own version →
+  their pick for all heroes → `CardInstance.ArtId` (only F1 sets it) → `base`. So a hero version is
+  on by default and picking `base` for that hero turns it off.
+- **Picks live in `CosmeticLoadout`** (PlayerPrefs, this machine only; local P1 and P2 share it).
+  Everything counts as unlocked. At match start `LookFor(hero)` flattens it into `Player.Look`
+  (`PlayerLook`: hero skin + cardId → artId), which is public state, so both online players see
+  each other's. Never put an art on a card as it's created: the look covers every card by itself.
+- **To draw a card outside a match**: `CardFactory.Preview(def, artId)`.
+- **Heroes** (`heroes.json`): `summary`, `tags` and `skins: [{skinId, name}]` are display only (not in
+  the fingerprint). Pictures are `Assets/Resources/UI/heroes/<heroId>__<skinId>.png`, `base` for the
+  normal look; a missing one falls back (`HeroPortraits`). `base` is never listed in `skins`.
 - **The text box writes itself** (`CardText.cs`): one KEYWORD per ability ("Defend 2", "Pierce",
   "Dodge 50%"), then the card's `description`, then the flavor text. A `description` holds ONLY
   what abilities can't say (spell effects, a conjure, "Aquatic."). `cards.py validate` warns.

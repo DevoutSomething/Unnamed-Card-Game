@@ -4,36 +4,56 @@
             "heroId": "thief",
             "displayName": "Thief",
             "archetypes": ["Assassin", "Bruiser"],
+            "summary": "Hits the enemy hero from the first turns with guys like Bandit and Dart Thrower, and steals gold with Pickpocket and Landlord to buy more packs. Most of its guys are fragile, so it wants to win before the fight drags on.",
+            "tags": ["aggressive", "gold", "direct damage"],
+            "skins": [],
             "baseDeck": []
         },
         {
             "heroId": "oceanlord",
             "displayName": "Oceanlord",
             "archetypes": ["Tank", "Mage"],
+            "summary": "Holds the lanes with sturdy guys like Bastion and ShieldBearer while spells such as Incinerate clear the way. It is the only hero that gets the sea creatures, topped by the 5/6 Kraken.",
+            "tags": ["defensive", "spells", "sea creatures"],
+            "skins": [],
             "baseDeck": []
         },
         {
             "heroId": "headmaster",
             "displayName": "Headmaster",
             "archetypes": ["Assassin", "Mage"],
+            "summary": "Keeps its hand full with Professor, Conjurer and Arcane Surge, and makes its spells cheaper with Arcane Familiar. It wins by removing blockers with spells while guys like Sniper hit the enemy hero.",
+            "tags": ["spells", "card draw", "tricky"],
+            "skins": [],
             "baseDeck": []
         },
         {
             "heroId": "king",
             "displayName": "King",
             "archetypes": ["Tank", "Bruiser"],
+            "summary": "Fills the lanes with guys that are hard to kill, then finishes with heavy hitters like Giant Ape. Clutterer clogs the enemy's deck with weak cards while Monk grows every combat.",
+            "tags": ["big guys", "defensive", "disruption"],
+            "skins": [],
             "baseDeck": []
         },
         {
             "heroId": "bloodmage",
             "displayName": "Blood Mage",
             "archetypes": ["Mage", "Healer"],
+            "summary": "Keeps its guys alive with Nurse, and turns that healing into permanent stats on Patient. Incinerate and other spells remove the biggest threats while card draw keeps the options coming.",
+            "tags": ["healing", "spells", "card draw"],
+            "skins": [],
             "baseDeck": []
         },
         {
             "heroId": "berserker",
             "displayName": "Berserker",
             "archetypes": ["Bruiser", "Healer"],
+            "summary": "Pays its own health for cheap attackers like Basic Barbarian, and hits hard enough with Brawler for the extra damage to reach the enemy hero. Lifesteal keeps those attackers in the fight for longer.",
+            "tags": ["aggressive", "healing", "overkill"],
+            "skins": [
+                { "skinId": "ember", "name": "Ember Berserker" }
+            ],
             "baseDeck": [
                 { "cardId": "basic_barbarian_01", "quantity": 2 },
                 { "cardId": "battle_healer_01", "quantity": 2 },

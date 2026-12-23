@@ -1,3 +1,5 @@
+using Game.Core.State;
+
 namespace Game.Core.Commands
 {
 
@@ -9,9 +11,10 @@ public abstract record Command(int PlayerId);
 /// opening ceremony before the first turn. TestMode (local hot-seat only, see
 /// GameController.StartLocalMatch) unlocks testing aids like the Test Pack.</summary>
 /// <summary>SimultaneousDraft: both players make their keep/cut picks at once on
-/// one shared timer (online, two screens); false = one after the other (hot-seat).</summary>
+/// one shared timer (online, two screens); false = one after the other (hot-seat).
+/// Looks: each player's equipped arts and hero skin, by player id (cosmetic).</summary>
 public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = false, bool TestMode = false,
-                               bool SimultaneousDraft = false) : Command(-1);
+                               bool SimultaneousDraft = false, PlayerLook[] Looks = null) : Command(-1);
 
 /// <summary>
 /// Plays a card from hand. Guys use LaneIndex/SlotIndex to pick where they

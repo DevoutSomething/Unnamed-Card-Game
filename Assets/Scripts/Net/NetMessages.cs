@@ -46,6 +46,9 @@ namespace Game.Net
         /// change it in the room). Null = the host's default.</summary>
         public string HeroId;
 
+        /// <summary>Their hero skin and equipped card arts, for that hero.</summary>
+        public PlayerLook Look;
+
         /// <summary>NetProtocol.Fingerprint of the joining player's build. The
         /// host refuses a join whose fingerprint differs from its own (or is
         /// missing — an older build), since the two would play differently.</summary>
@@ -71,6 +74,9 @@ namespace Game.Net
     public class RoomHeroMessage : NetMessage
     {
         public string HeroId;
+
+        /// <summary>Equipped looks depend on the hero, so they come along with it.</summary>
+        public PlayerLook Look;
     }
 
     /// <summary>Room: the guest renamed themselves (the host cleans it up and broadcasts it).</summary>

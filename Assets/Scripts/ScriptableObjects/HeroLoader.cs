@@ -23,6 +23,16 @@ namespace Game.Cards {
             public string displayName;
             public List<string> archetypes = new();
             public List<BaseDeckEntryJson> baseDeck = new();
+            public string summary = "";
+            public List<string> tags = new();
+            public List<HeroSkinJson> skins = new();
+        }
+
+        /// <summary>An alternate look: the id is in its picture's file name.</summary>
+        [Serializable]
+        class HeroSkinJson {
+            public string skinId;
+            public string name;
         }
 
         /// <summary>One base-deck line: a card id and how many copies of it.</summary>
@@ -84,6 +94,14 @@ namespace Game.Cards {
                     DisplayName = dto.displayName,
                     Archetypes = archetypes,
                     BaseDeck = baseDeck,
+                    Summary = dto.summary ?? "",
+                    Tags = (dto.tags ?? new List<string>()).Where(t => !string.IsNullOrWhiteSpace(t)).ToList(),
+                    Skins = (dto.skins ?? new List<HeroSkinJson>())
+                        .Where(s => s != null && !string.IsNullOrWhiteSpace(s.skinId) && s.skinId != HeroSkin.BaseId)
+                        .Select(s => new HeroSkin {
+                            SkinId = s.skinId,
+                            Name = string.IsNullOrWhiteSpace(s.name) ? s.skinId : s.name,
+                        }).ToList(),
                 });
             }
             return db;

@@ -94,6 +94,14 @@ namespace Game.Client.View
         const float HeroPanelW = 150f;
         const float PortraitSize = 108f;
         const float HealthTextH = 40f;     // the red HP number at the bottom of the panel
+        const float HeroPanelH = 201f + HealthTextH;
+        const float HeroPanelInset = 20f;  // from the side of the screen
+
+        // ---- energy (easily changeable) ---------------------------------
+        // Yours fills the corner between your hero panel and the hand; a full
+        // 9-card hand starts about 395 px in, so it never reaches the orb.
+        const float EnergyOrbSize = 170f;
+        const float OpponentOrbSize = 84f;
         static readonly Color HealthNumberColor = new Color(1f, 0.28f, 0.26f);
 
         GameController _controller;
@@ -375,10 +383,19 @@ namespace Game.Client.View
             // the spell-targeting code lights up.
             _heroPanels[0] = BuildHeroPanel(canvas, "YouHeroPanel",
                 anchor: new Vector2(0f, 0f), pivot: new Vector2(0f, 0f),
-                offset: new Vector2(20f, 200f));
+                offset: new Vector2(HeroPanelInset, 200f));
             _heroPanels[1] = BuildHeroPanel(canvas, "OpponentHeroPanel",
                 anchor: new Vector2(1f, 1f), pivot: new Vector2(1f, 1f),
-                offset: new Vector2(-20f, -(PhaseBarH + StatBarH + 14f)));
+                offset: new Vector2(-HeroPanelInset, -(PhaseBarH + StatBarH + 14f)));
+
+            // Each orb is centred on its own hero panel, just below it.
+            float orbX = HeroPanelInset + HeroPanelW * 0.5f;
+            _heroPanels[0].Energy = EnergyOrb.Create(canvas, "YouEnergy", new Vector2(0f, 0f),
+                new Vector2(orbX, 100f), EnergyOrbSize);
+            _heroPanels[1].Energy = EnergyOrb.Create(canvas, "OpponentEnergy", new Vector2(1f, 1f),
+                new Vector2(-orbX, -(PhaseBarH + StatBarH + 14f + HeroPanelH + 10f + OpponentOrbSize * 0.5f)),
+                OpponentOrbSize);
+
             for (int i = 0; i < 2; i++)
             {
                 _heroDropTargets[i] = _heroPanels[i].DropTarget;
@@ -2346,20 +2363,18 @@ namespace Game.Client.View
             public Text HeroName;
             public Text HealthText;
             public Text GoldText;
-            public Text EnergyText;
+            public EnergyOrb Energy;       // sits outside the panel, see BuildStatBar
             public RectTransform Portrait;
+            public Image PortraitImage;
             public HeroDropTarget DropTarget;
             public GameObject Highlight;
             public UiShaker HealthShaker;
         }
 
-        static Sprite _heroSprite;
-        static Sprite HeroSprite() => _heroSprite != null ? _heroSprite : (_heroSprite = Resources.Load<Sprite>("UI/hero_default"));
-
         /// <summary>
         /// Builds one corner readout: player name, portrait (which is also the
-        /// spell drop target for aiming at this hero), hero name, energy, gold,
-        /// and the health total in red.
+        /// spell drop target for aiming at this hero), hero name, gold, and the
+        /// health total in red. Energy has its own orb (EnergyOrb).
         /// Stacked top-to-bottom by a VerticalLayoutGroup so the pieces keep
         /// their order whichever corner the panel is pinned to.
         /// </summary>
@@ -2370,7 +2385,7 @@ namespace Game.Client.View
             var root = AddRect(canvas, name, anchor, anchor);
             root.pivot = pivot;
             root.anchoredPosition = offset;
-            root.sizeDelta = new Vector2(HeroPanelW, 224f + HealthTextH);
+            root.sizeDelta = new Vector2(HeroPanelW, HeroPanelH);
 
             var col = root.gameObject.AddComponent<VerticalLayoutGroup>();
             col.childAlignment = TextAnchor.UpperCenter;
@@ -2390,7 +2405,8 @@ namespace Game.Client.View
             portrait.sizeDelta = new Vector2(PortraitSize, PortraitSize);
             refs.Portrait = portrait;
             var pImg = portrait.gameObject.AddComponent<Image>();
-            pImg.sprite = HeroSprite();
+            pImg.sprite = HeroPortraits.For(null);
+            refs.PortraitImage = pImg;
             pImg.preserveAspect = true;
             pImg.raycastTarget = true;   // catches spell drops aimed at this hero
             refs.DropTarget = portrait.gameObject.AddComponent<HeroDropTarget>();
@@ -2400,13 +2416,10 @@ namespace Game.Client.View
             // 3. hero name
             refs.HeroName = AddPanelLabel(root, "HeroName", 15, FontStyle.Normal, TextDim, 20f);
 
-            // 4. energy as text
-            refs.EnergyText = AddPanelLabel(root, "EnergyText", 15, FontStyle.Bold, AccentBlue, 20f);
-
-            // 5. gold
+            // 4. gold
             refs.GoldText = AddPanelLabel(root, "Gold", 15, FontStyle.Bold, AccentGold, 20f);
 
-            // 6. health total in red, shaken when this hero is hurt
+            // 5. health total in red, shaken when this hero is hurt
             var healthSlot = AddRect(root, "HealthSlot", Vector2.zero, Vector2.one);
             AddLayoutHeight(healthSlot, HealthTextH);
             var shake = AddRect(healthSlot, "Shake", Vector2.zero, Vector2.one);
@@ -2427,9 +2440,10 @@ namespace Game.Client.View
             if (!string.IsNullOrEmpty(p.HeroId) && HeroRuntime.Database.TryGet(p.HeroId, out var hero))
                 heroName = hero.DisplayName;
             refs.HeroName.text = heroName;
+            refs.PortraitImage.sprite = HeroPortraits.For(p.HeroId, p.Look?.HeroSkinId);
 
             refs.HealthText.text = $"{p.Health}/{p.MaxHealth}";
-            refs.EnergyText.text = $"Energy {p.CurrentEnergy}/{p.EnergyPerTurn}";
+            refs.Energy.Show(playerId, p.CurrentEnergy, p.EnergyPerTurn);
             refs.GoldText.text = $"Gold {p.Gold}";
         }
 

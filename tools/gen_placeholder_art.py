@@ -4,6 +4,7 @@ Outputs (all consumed by Cards > Pipeline > Import All in Unity):
   Assets/GameData/art/cards/{cardId}__base.png   stick-figure-in-a-field placeholder, one per card JSON
   Assets/GameData/art/borders/{borderId}.png     colored frame with a transparent center, one per borders.json entry
   Assets/Resources/UI/packs, UI/fx               pack art and effect sprites
+  Assets/Resources/UI/heroes/{heroId}__{skinId}.png   a bust per hero ("base") and per skin in heroes.json
 
 Swap any of these by dropping a real PNG over the generated file and re-running
 Import All.
@@ -14,6 +15,9 @@ stick figure (or vice versa) is swapped to the right placeholder. Real card art
 (e.g. Giant Ape) is NEVER overwritten, even with --force: only images this
 script recognises as its own placeholders are ever replaced. --force
 regenerates those placeholders (and the UI art) anyway.
+
+Hero portraits and the spare Knight art are only ever written when missing, not
+even --force redoes them. To get a fresh one, delete the file first.
 
 Usage:  py tools/gen_placeholder_art.py [--force]
 """
@@ -31,6 +35,9 @@ CARDS_DIR = ROOT / "Assets" / "GameData" / "cards"
 ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 BORDER_DIR = ROOT / "Assets" / "GameData" / "art" / "borders"
 BORDERS_JSON = ROOT / "Assets" / "GameData" / "borders.json"
+HEROES_JSON = ROOT / "Assets" / "GameData" / "heroes.json"
+SKINS_JSON = ROOT / "Assets" / "GameData" / "skins.json"
+PORTRAIT_DIR = ROOT / "Assets" / "Resources" / "UI" / "heroes"
 
 # The frame says a card's RARITY. In step with CardPalette.cs, which colours the
 # same rarities in the shop, on augments and in the dev panel.
@@ -143,6 +150,32 @@ def spell_art() -> Canvas:
     return c
 
 
+def alternate_guy_art() -> Canvas:
+    """The spare art that lets equipping be tried out: the same stick figure,
+    armed, at dusk. Unmistakably not the normal placeholder."""
+    c = Canvas(512, 512)
+    for y in range(400):                                     # sunset, orange at the horizon
+        t = y / 399
+        c.rect(0, y, 512, y + 1, (int(62 + 185 * t), int(38 + 104 * t), int(98 - 12 * t)))
+    c.disc(384, 330, 58, (255, 214, 120))                    # low sun
+    c.rect(0, 400, 512, 512, (58, 48, 78))                   # ground in shadow
+    ink, steel, gold = (18, 14, 28), (206, 212, 226), (255, 205, 84)
+    c.line(256, 194, 256, 330, 9, ink)                       # body
+    c.line(256, 235, 176, 286, 9, ink)                       # arms
+    c.line(256, 235, 334, 270, 9, ink)
+    c.line(256, 330, 198, 436, 9, ink)                       # legs
+    c.line(256, 330, 314, 436, 9, ink)
+    c.disc(256, 150, 48, steel)                              # helmet
+    c.rect(222, 142, 290, 156, ink)                          # visor
+    c.rect(252, 156, 260, 186, ink)
+    fill_polygon(c, [(250, 104), (262, 104), (296, 60), (236, 74)], (214, 58, 62))   # plume
+    fill_polygon(c, [(118, 232), (210, 232), (210, 300), (164, 356), (118, 300)], gold)   # shield
+    fill_polygon(c, [(128, 242), (200, 242), (200, 296), (164, 340), (128, 296)], (52, 84, 160))
+    c.line(334, 270, 398, 134, 11, steel)                    # sword
+    c.line(322, 246, 362, 264, 9, gold)
+    return c
+
+
 PACK_DIR = ROOT / "Assets" / "Resources" / "UI" / "packs"
 
 # pack id -> (body top color, body bottom color, emblem color, sparkles?)
@@ -228,6 +261,138 @@ def pack_art(top, bottom, emblem, sparkles) -> Canvas:
             c.line(sx - s, sy, sx + s, sy, 4, (255, 240, 170))
             c.line(sx, sy - s, sx, sy + s, 4, (255, 240, 170))
     return c
+
+
+# Only the placeholder portraits use these; the game doesn't colour-code classes.
+CLASS_COLORS = {
+    "Tank":     (70, 112, 168),
+    "Bruiser":  (196, 92, 48),
+    "Assassin": (112, 66, 158),
+    "Mage":     (38, 150, 178),
+    "Healer":   (74, 158, 96),
+}
+
+# (hero id, skin id) -> the two background colours, for a skin whose look isn't
+# simply its hero's classes. A skin not listed gets its classes' colours, darker.
+SKIN_COLORS = {
+    ("berserker", "ember"): ((255, 142, 38), (92, 14, 18)),
+}
+
+PORTRAIT_SIZE = 384
+
+
+def hero_portrait(hero: dict, skin_id: str) -> Canvas:
+    """A hero's stand-in portrait: a dark bust on its two class colours, wearing
+    something only that hero wears, so they can be told apart by shape alone. A
+    hero this doesn't know yet gets the bare bust."""
+    size, zoom = PORTRAIT_SIZE, 2                            # drawn double size, then shrunk: smooth edges
+    c = Canvas(size * zoom, size * zoom)
+
+    def poly(pts, color):
+        fill_polygon(c, [(x * zoom, y * zoom) for x, y in pts], color)
+
+    def disc(x, y, r, color):
+        c.disc(x * zoom, y * zoom, r * zoom, color)
+
+    def line(x0, y0, x1, y1, thick, color):
+        c.line(x0 * zoom, y0 * zoom, x1 * zoom, y1 * zoom, thick * zoom, color)
+
+    hero_id, is_skin = hero["heroId"], skin_id != "base"
+    classes = [CLASS_COLORS[a] for a in hero.get("archetypes", []) if a in CLASS_COLORS] or [(110, 116, 130)]
+    first, second = SKIN_COLORS.get((hero_id, skin_id)) or (classes[0], classes[-1])
+    if is_skin and (hero_id, skin_id) not in SKIN_COLORS:
+        first, second = (tuple(v // 2 for v in col) for col in (first, second))
+
+    side = size * zoom
+    for y in range(side):                                    # first colour top left, second bottom right
+        for x in range(side):
+            t = min(1.0, max(0.0, ((x + y) / (2 * side) - 0.5) * 1.8 + 0.5))
+            light = 1.12 - 0.5 * math.hypot(x / side - 0.5, y / side - 0.42)
+            i = (y * side + x) * 4
+            c.px[i:i + 4] = bytes([*(min(255, int((a + (b - a) * t) * light)) for a, b in zip(first, second)), 255])
+
+    if is_skin:                                              # drifting sparks behind the bust
+        for x, y, r in [(48, 300, 7), (74, 196, 5), (40, 110, 4), (112, 66, 5), (330, 250, 7),
+                        (346, 150, 5), (300, 74, 4), (356, 330, 6), (92, 262, 4), (318, 196, 3)]:
+            disc(x, y, r + 3, second)
+            disc(x, y, r, (255, 214, 110))
+
+    ink = (24, 26, 38)
+    trim = (255, 186, 74) if is_skin else (238, 232, 214)
+    # Worn behind the head.
+    if hero_id == "berserker":                               # long horns
+        for s in (-1, 1):
+            poly([(192 + s * 40, 128), (192 + s * 96, 112), (192 + s * 122, 48),
+                  (192 + s * 134, 124), (192 + s * 104, 160), (192 + s * 46, 164)], trim)
+    elif hero_id == "oceanlord":                             # trident over the shoulder
+        line(312, 384, 312, 86, 9, trim)
+        line(276, 112, 348, 112, 9, trim)
+        for x in (276, 312, 348):
+            line(x, 112, x, 66, 9, trim)
+            poly([(x - 12, 72), (x + 12, 72), (x, 44)], trim)
+
+    shoulders = [(192 + 146 * math.cos(math.radians(a)), 384 - 122 * math.sin(math.radians(a)))
+                 for a in range(0, 181, 5)]
+    poly(shoulders, ink)
+    poly([(164, 200), (220, 200), (228, 290), (156, 290)], ink)
+    disc(192, 168, 62, ink)
+
+    if hero_id == "thief":                                   # pointed hood and a mask
+        poly([(192, 60), (258, 128), (276, 216), (244, 290), (140, 290), (108, 216), (126, 128)], ink)
+        poly([(192, 104), (232, 146), (238, 200), (192, 238), (146, 200), (152, 146)], (62, 56, 84))
+        poly([(150, 192), (234, 192), (226, 214), (192, 240), (158, 214)], trim)
+    elif hero_id == "oceanlord":                             # finned crest and a scaled collar
+        poly([(136, 142), (150, 92), (170, 112), (192, 66), (214, 112), (234, 92), (248, 142)], ink)
+        line(138, 138, 246, 138, 7, trim)
+        for x in range(112, 281, 28):
+            disc(x, 318 - (1 - ((x - 192) / 100) ** 2) * 14, 11, trim)
+    elif hero_id == "headmaster":                            # square cap, tassel and glasses
+        poly([(140, 112), (244, 112), (250, 148), (134, 148)], ink)
+        poly([(192, 62), (296, 100), (192, 138), (88, 100)], ink)
+        line(192, 100, 278, 106, 4, trim)
+        line(278, 106, 278, 158, 4, trim)
+        disc(278, 164, 9, trim)
+    elif hero_id == "king":                                  # crown and a fur collar
+        poly([(126, 136), (116, 58), (156, 96), (192, 44), (228, 96), (268, 58), (258, 136)], (255, 205, 84))
+        for x, y in ((116, 58), (192, 44), (268, 58)):
+            disc(x, y, 9, (255, 205, 84))
+        disc(192, 112, 10, (196, 48, 58))
+        for x in range(92, 293, 25):
+            disc(x, 322 - (1 - ((x - 192) / 112) ** 2) * 24, 17, trim)
+    elif hero_id == "bloodmage":                             # high collar and a drop of blood
+        poly([(192, 300), (84, 196), (104, 330), (192, 384)], ink)
+        poly([(192, 300), (300, 196), (280, 330), (192, 384)], ink)
+        line(84, 196, 186, 296, 5, (214, 44, 58))
+        line(300, 196, 198, 296, 5, (214, 44, 58))
+        disc(192, 338, 19, (214, 44, 58))
+        poly([(175, 330), (209, 330), (192, 292)], (214, 44, 58))
+        poly([(134, 158), (142, 104), (192, 84), (242, 104), (250, 158), (192, 124)], (120, 24, 40))
+    elif hero_id == "berserker":                             # iron cap, war paint and a beard
+        poly([(130, 150), (136, 112), (164, 88), (192, 80), (220, 88), (248, 112), (254, 150)], (96, 100, 116))
+        line(130, 150, 254, 150, 8, trim)
+        poly([(140, 196), (244, 196), (230, 252), (192, 296), (154, 252)], (128, 52, 30))
+        disc(192, 214, 14, ink)
+
+    eyes = (255, 236, 150) if is_skin else (246, 248, 255)
+    for x in (168, 216):
+        disc(x, 174, 7, eyes)
+        if hero_id == "headmaster":
+            for a in range(0, 360, 4):
+                disc(x + 17 * math.cos(math.radians(a)), 174 + 17 * math.sin(math.radians(a)), 2, trim)
+    if hero_id == "headmaster":
+        line(185, 174, 199, 174, 4, trim)
+    if hero_id == "berserker":
+        for x in (156, 168):
+            line(x, 184, x - 6, 200, 4, (214, 44, 58))
+
+    small = Canvas(size, size)
+    row = side * 4
+    for y in range(size):
+        for x in range(size):
+            i = y * zoom * row + x * zoom * 4
+            small.set(x, y, [(c.px[i + k] + c.px[i + 4 + k] + c.px[i + row + k] + c.px[i + row + 4 + k]) // 4
+                             for k in range(3)])
+    return small
 
 
 FX_DIR = ROOT / "Assets" / "Resources" / "UI" / "fx"
@@ -437,16 +602,18 @@ def decode_png(data: bytes):
 PLACEHOLDER_PRINTS = {
     "c8fa9e45c417c55e39ebb644ff1e3578": "guy",
     "9214f42413493c4acedd447ed0ca4d76": "spell",
+    "cb2c5c8dc6b8f83d7f1873d38cdcd863": "alternate",
 }
 
 
 @functools.lru_cache(maxsize=None)
 def _placeholder_pixels(kind: str) -> bytes:
-    return bytes((spell_art() if kind == "spell" else stick_figure_art()).px)
+    draw = {"guy": stick_figure_art, "spell": spell_art, "alternate": alternate_guy_art}[kind]
+    return bytes(draw().px)
 
 
 def write_placeholder(path: Path, kind: str) -> None:
-    """The filler picture for a "guy" or a "spell"."""
+    """The filler picture for a "guy" or a "spell", or the spare "alternate" one."""
     pixels = _placeholder_pixels(kind)
     print_ = hashlib.md5(pixels).hexdigest()
     if PLACEHOLDER_PRINTS.get(print_) != kind:
@@ -456,7 +623,7 @@ def write_placeholder(path: Path, kind: str) -> None:
 
 
 def placeholder_kind(data: bytes) -> str | None:
-    """"guy", "spell" or "flat" for filler, None for real art.
+    """"guy", "spell", "alternate" or "flat" for filler, None for real art.
 
     Compares the PICTURE, not the file: another zlib build, or re-saving the
     same image, gives different bytes for identical pixels. "flat" is a single
@@ -502,7 +669,28 @@ def main() -> None:
         write_placeholder(out, want)
         print(f"  {out.name}")
         made += 1
+    # The spare Knight art, for as long as skins.json lists it: delete the picture
+    # and that entry together and it stays gone.
+    spare = ART_DIR / "knight_01__alt.png"
+    skins = json.loads(SKINS_JSON.read_text(encoding="utf-8"))["skins"]
+    if not spare.exists() and any(s.get("cardId") == "knight_01" and s.get("artId") == "alt" for s in skins):
+        write_placeholder(spare, "alternate")
+        print(f"  {spare.name}")
+        made += 1
     print(f"wrote {made} card art PNG(s) to {ART_DIR}")
+
+    made = 0
+    for hero in json.loads(HEROES_JSON.read_text(encoding="utf-8"))["heroes"]:
+        listed = [(s.get("skinId") or "").strip() for s in hero.get("skins") or []]
+        for skin_id in dict.fromkeys(["base", *filter(None, listed)]):
+            out = PORTRAIT_DIR / f"{hero['heroId']}__{skin_id}.png"
+            if out.exists():                                 # may be painted by hand: never replaced
+                continue
+            art = hero_portrait(hero, skin_id)
+            write_png(out, art.w, art.h, art.px)
+            print(f"  {out.name}")
+            made += 1
+    print(f"wrote {made} hero portrait(s) to {PORTRAIT_DIR}")
 
     borders = json.loads(BORDERS_JSON.read_text(encoding="utf-8"))["borders"]
     made = 0
