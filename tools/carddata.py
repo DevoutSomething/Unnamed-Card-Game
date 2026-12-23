@@ -6,7 +6,8 @@ Everything here is about the SOURCES OF TRUTH:
 
     Assets/GameData/cards/<cardId>.json   one file per card
     Assets/GameData/abilities.json        every ability keyword + its cost dials
-    Assets/GameData/art/cards/<id>__base.png   512x512 artwork
+    Assets/GameData/art/cards/<id>__<art>.png  artwork, any shape ("base" = the normal one)
+    Assets/GameData/skins.json            what an art is called, who it's for, how it's laid out
 
 Nothing here reads the Resources/ copies except `resources_drift()`, whose whole
 job is to notice when they have gone stale — the game only ever loads those
@@ -49,8 +50,10 @@ CARDS_DIR = ROOT / "Assets" / "GameData" / "cards"
 ART_DIR = ROOT / "Assets" / "GameData" / "art" / "cards"
 ABILITIES_PATH = ROOT / "Assets" / "GameData" / "abilities.json"
 HEROES_PATH = ROOT / "Assets" / "GameData" / "heroes.json"
+SKINS_PATH = ROOT / "Assets" / "GameData" / "skins.json"
 SCRIPTS_DIR = ROOT / "Assets" / "Scripts"
 ABILITY_ENUMS_CS = SCRIPTS_DIR / "Core" / "Abilities" / "AbilityDefinition.cs"
+LAYOUTS_CS = SCRIPTS_DIR / "Editor" / "CardViewPrefabBuilder.cs"
 PENDING_PATH = TOOLS_DIR / "PENDING_ABILITIES.md"
 
 # The copies Import All stamps out; the running game reads ONLY these.
@@ -58,7 +61,7 @@ RES_ABILITIES_PATH = ROOT / "Assets" / "Resources" / "Abilities" / "abilities.js
 RES_CARDS_DIR = ROOT / "Assets" / "Resources" / "Cards"
 
 # ------------------------------------------------------- easily changeable
-ART_SIZE = 512                 # card art is square; the pipeline makes a Sprite of whatever it finds
+ART_MAX_SIDE = 1024            # px; bigger pictures are shrunk to this. A card fills ~870px at most, on 4K
 INDENT = 2                     # house style for every JSON file this writes
 NEWLINE = "\r\n"               # every GameData JSON on disk is CRLF
 
@@ -874,28 +877,100 @@ def conjure_matches(spec: dict, cards: list[dict] | None = None,
 
 
 # --------------------------------------------------------------------- art
-def art_path(card_id: str, art_id: str = "base") -> Path:
+BASE_ART = "base"
+
+
+def art_path(card_id: str, art_id: str = BASE_ART) -> Path:
     return ART_DIR / f"{card_id}__{art_id}.png"
 
 
-def import_art(card_id: str, source: Path, art_id: str = "base") -> Path:
-    """Copy an image in as this card's art: centre-cropped to square, resized to
-    ART_SIZE, saved as PNG under the {cardId}__{artId}.png name the pipeline
-    requires. Needs Pillow — imported lazily so the rest of this module doesn't."""
-    from PIL import Image
+def art_status(card_id: str, art_id: str = BASE_ART) -> str:
+    """"missing", "placeholder" or "real"."""
+    from gen_placeholder_art import art_status as status
+    return status(art_path(card_id, art_id))
+
+
+def import_art(card_id: str, source: Path, art_id: str = BASE_ART) -> Path:
+    """Copy an image in as this card's art, under the {cardId}__{artId}.png name
+    the pipeline requires. The WHOLE picture is kept, whatever its shape: the game
+    crops it to the card's window itself, so the same file works in a normal card
+    and in a full art. Only very large ones are shrunk. Needs Pillow — imported
+    lazily so the rest of this module doesn't."""
+    from PIL import Image, ImageOps
 
     with Image.open(source) as img:
-        img = img.convert("RGBA")
-        side = min(img.size)
-        left = (img.width - side) // 2
-        top = (img.height - side) // 2
-        img = img.crop((left, top, left + side, top + side))
-        if side != ART_SIZE:
-            img = img.resize((ART_SIZE, ART_SIZE), Image.LANCZOS)
+        img = ImageOps.exif_transpose(img).convert("RGBA")      # phone photos carry their rotation as a note
+        img.thumbnail((ART_MAX_SIDE, ART_MAX_SIDE), Image.LANCZOS)
         out = art_path(card_id, art_id)
         out.parent.mkdir(parents=True, exist_ok=True)
         img.save(out, "PNG")
     return out
+
+
+def crop_box(size, aspect: float, focus=(0.5, 0.5)):
+    """(left, top, right, bottom) of the part of a picture that shows through a
+    window of this shape (width / height). A mirror of UiSprites.CropRect, so
+    Card Studio's preview is what the game will do."""
+    width, height = size
+    w, h = (height * aspect, height) if width > height * aspect else (width, width / aspect)
+    left = min(max(focus[0] * width - w / 2, 0), width - w)
+    top = min(max(focus[1] * height - h / 2, 0), height - h)
+    return left, top, left + w, top + h
+
+
+_LAYOUT_RE = re.compile(r'Id = "(\w+)", Art = new Rect\(([\d.]+)f, ([\d.]+)f, ([\d.]+)f, ([\d.]+)f\)')
+
+
+def layout_windows() -> dict[str, float]:
+    """Every card layout and the shape (width / height) of its picture window, read
+    straight out of the C# table that builds them."""
+    text = LAYOUTS_CS.read_text(encoding="utf-8")
+    return {m[1]: float(m[4]) / float(m[5]) for m in _LAYOUT_RE.finditer(text)}
+
+
+# ------------------------------------------------------------------- skins
+# What the game can be told not to print over an art. Matches C#'s CardPart.
+HIDEABLE = ["name", "cost", "rules", "stats", "frame"]
+SKIN_DEFAULTS = {"hero": "", "name": "", "flavor": "", "layout": "", "hide": [],
+                 "focusX": 0.5, "focusY": 0.5}
+SKIN_KEY_ORDER = ["cardId", "artId", *SKIN_DEFAULTS]
+
+
+def load_skins() -> list[dict]:
+    return _read(SKINS_PATH).get("skins", []) if SKINS_PATH.exists() else []
+
+
+def skins_of(card_id: str) -> dict[str, dict]:
+    """This card's entries, by art id, with every field filled in."""
+    return {s["artId"]: {**{k: s.get(k, default) for k, default in SKIN_DEFAULTS.items()},
+                         "hide": list(s.get("hide") or [])}
+            for s in load_skins() if s.get("cardId") == card_id and s.get("artId")}
+
+
+def _trim_skin(card_id: str, art_id: str, skin: dict) -> dict | None:
+    """House style: canonical order, defaults left out. None if nothing is left,
+    because then the picture alone says it all."""
+    out = {k: skin[k] for k in SKIN_DEFAULTS if skin.get(k, SKIN_DEFAULTS[k]) != SKIN_DEFAULTS[k]}
+    return {"cardId": card_id, "artId": art_id, **out} if out else None
+
+
+def save_skins_of(card_id: str, skins: dict[str, dict]) -> bool:
+    """Replace this card's entries and leave everyone else's alone. Returns whether
+    the file changed, so an ordinary card save doesn't touch it."""
+    before = load_skins()
+    kept = [s for s in before if s.get("cardId") != card_id]
+    mine = [_trim_skin(card_id, art_id, skin) for art_id, skin in skins.items()]
+    after = sorted(kept + [s for s in mine if s], key=lambda s: (s["cardId"], s["artId"]))
+    if after == before:
+        return False
+    _write(SKINS_PATH, {"skins": after})
+    return True
+
+
+def art_ids(card_id: str) -> list[str]:
+    """Every art this card has a picture or an entry for, the normal one first."""
+    found = {p.stem.split("__", 1)[1] for p in ART_DIR.glob(f"{card_id}__*.png")} | set(skins_of(card_id))
+    return [BASE_ART, *sorted(found - {BASE_ART})]
 
 
 # ------------------------------------------------------------- self-check
@@ -914,6 +989,8 @@ def self_check() -> list[str]:
     if len(wired) < 20:
         issues.append(f"only {len(wired)} wired behaviours found — the scanner's "
                       f"patterns probably no longer match the C#")
+    if "default" not in layout_windows():
+        issues.append(f"couldn't read the card layouts from {LAYOUTS_CS.name}")
     return issues
 
 

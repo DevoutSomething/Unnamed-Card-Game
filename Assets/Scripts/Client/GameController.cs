@@ -189,7 +189,7 @@ namespace Game.Client
             HeroLoader.Bootstrap();
             AugmentLoader.Bootstrap();
             _db = new CardDatabase();
-            _skins = new CardSkinLibrary();
+            _skins = new CardSkinLibrary { HeroOfPlayer = HeroIdOf };   // a card shows as its owner's version of it
             CardCatalogRuntime.Configure(_db.All);
             if (_db.All.Count == 0)
                 Debug.LogWarning("GameController: no cards found — run Cards > Pipeline > Import All. " +
@@ -233,6 +233,18 @@ namespace Game.Client
         /// <summary>Every card in the game (for the dev panel's add-card list).</summary>
         public IReadOnlyCollection<CardDefinition> AllCards =>
             _db?.All ?? (IReadOnlyCollection<CardDefinition>)Array.Empty<CardDefinition>();
+
+        /// <summary>Every art a card has (for the dev panel's add-card list).</summary>
+        public IReadOnlyList<CardArt> ArtsOf(CardDefinition def) =>
+            _skins?.ArtsFor(def?.CardId) ?? Array.Empty<CardArt>();
+
+        /// <summary>The hero a player is in the current match, or null.</summary>
+        private string HeroIdOf(int playerId)
+        {
+            var players = _server?.State?.Players;
+            return players != null && playerId >= 0 && playerId < players.Length ? players[playerId].HeroId : null;
+        }
+
         public string DevStartLabel => DevStarts[_devStart].Label;
         public void CycleDevStart() => _devStart = (_devStart + 1) % DevStarts.Length;
 

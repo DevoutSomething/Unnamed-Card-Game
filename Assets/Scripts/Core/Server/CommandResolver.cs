@@ -1684,16 +1684,19 @@ namespace Game.Core.Server
 
                 case "give":
                 {
-                    var def = FindDefinition(cmd.Arg);
+                    // "cardId", or "cardId:artId" for a copy in a particular art.
+                    var parts = (cmd.Arg ?? "").Split(':');
+                    var def = FindDefinition(parts[0]);
+                    string artId = parts.Length > 1 ? parts[1] : null;
                     if (def == null)
                     {
-                        events.Add(new CommandRejectedEvent(cmd, $"no card with id '{cmd.Arg}'"));
+                        events.Add(new CommandRejectedEvent(cmd, $"no card with id '{parts[0]}'"));
                         return;
                     }
                     foreach (var p in targets)
                     {
                         if (p.cardsInHand.Count >= MaxHandSize) continue;
-                        if (CardFactory.TryCreate(state, def, p.Id, out var card, out _))
+                        if (CardFactory.TryCreate(state, def, p.Id, out var card, out _, artId))
                             CardZones.TryAdd(state, card, CardZone.Hand, events, out _);
                     }
                     events.Add(new DevActionEvent($"Gave {def.DisplayName} to {who}"));

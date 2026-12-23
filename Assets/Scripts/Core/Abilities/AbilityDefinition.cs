@@ -87,9 +87,11 @@ namespace Game.Core.Abilities
         public string StatusId;              // only for Effect == ApplyStatus
         public string CardId;                // only for Effect == AddCardToDeck / PlaceCardOnEnemyBoard
 
+        /// <summary>What it does at this size: {X} is the number, and "card(s)"
+        /// becomes "card" or "cards" to match it.</summary>
         public string Describe(int x) =>
             string.IsNullOrEmpty(DescriptionTemplate) ? DisplayName
-                : DescriptionTemplate.Replace("{X}", x.ToString());
+                : DescriptionTemplate.Replace("{X}", x.ToString()).Replace("(s)", x == 1 ? "" : "s");
     }
 
     /// <summary>

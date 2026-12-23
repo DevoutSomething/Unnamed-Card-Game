@@ -4,10 +4,12 @@
   "displayName": "Silence Imp",
   "energyCost": 2,
   "goldCost": 65,
-  "description": "While this is on the board, your opponent's spells cost 1 more.",
+  "description": "",
   "rarity": "Mythic",
   "heroes": [],
-  "archetypes": ["Assassin"],
+  "archetypes": [
+    "Assassin"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 1,

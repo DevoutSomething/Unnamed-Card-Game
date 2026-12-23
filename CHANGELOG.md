@@ -283,3 +283,35 @@ only express one kind of two-class card.
   a card looks off-class.
 - The build fingerprint hashes the match mode, so two builds can't disagree about pools.
   `NetProtocol.Version` is unchanged — no new state crosses the wire.
+
+## Unreleased — card art: skins, full arts, readable cards
+
+- **Cards can be read without squinting.** Hovering a card shows its stats, text and ability
+  names in a panel beside it. Clicking it keeps that panel open, and clicking an ability in it
+  shows what the ability does, with the board still visible. Right-click does the same where
+  a click already picks the card (packs, tutoring, discarding). This replaces the full-screen
+  view.
+- **Cards print their own ability keywords** ("Defend 1", "Pierce"), straight from the ability
+  data, with flavor text in italics under them. Cards with no hand-written text used to be blank, and written text could
+  be wrong (Basic Barbarian said Blood Price 1; it charges 3). The 37 descriptions that only
+  repeated abilities were cleared or trimmed, and "Hes a Guy.", "big ape" and "He steals."
+  became flavor text.
+- **Skins** (`Assets/GameData/skins.json`): an art can now change a card's name and flavor
+  text, belong to one hero, use a different layout, and leave out text that's painted into
+  the picture. The original name always stays visible, attack and health always show in play,
+  and rules never change. First one: a Berserker's Zap is called **Rend**.
+- **Full arts**: two new layouts, `fullart` (tall picture, text over it) and `fullcard` (the
+  picture is the whole card).
+- **Art is never stretched.** Pictures of any shape are cropped around a focus point.
+- **Frame colour = rarity, always.** The five class frames are gone; Legendary is gold and
+  the Rare Pack is blue, matching the rest of the game.
+- **Real art is protected.** Card Studio asks before replacing it, `cards.py art` lists what
+  still needs drawing, and Unity's placeholder-art menu (which the tools couldn't tell from
+  real art) is gone. Card Studio's Artwork box edits skins and previews the crop.
+- **Fixes:** adding an alternate art could replace a card's normal one; packs ignored their
+  `art` field; Card Studio's and Pack Studio's dropdowns listed only the value already picked.
+- **Content:** the Priest is the Blood Mage again. The Rend card is gone (it was a copy of
+  Zap, and still in the Berserker's starter deck as a card that didn't exist); the Berserker
+  starts with Zap, which every hero can now get. `cards.py validate` checks starter decks.
+- `NetProtocol.Version` is unchanged, but the cards and heroes did change: **both players
+  need this build and an Import All** to play online.

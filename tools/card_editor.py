@@ -7,7 +7,8 @@ Three tabs:
 
   Cards       every field of a card in its own section, with the gold each one
               spends shown beside it and the running COST vs BUDGET in the
-              header. Drop an image on the art box to set the card's artwork.
+              header. Drop an image on the art box to set the card's artwork;
+              the same box holds its alternate arts and hero skins (skins.json).
   Abilities   the same treatment for abilities.json, led by a picker of the
               behaviours the engine can actually run, plus the costBase /
               costPerX / costRamp dials that price them.
@@ -58,7 +59,9 @@ except ImportError:                                           # pragma: no cover
 # ------------------------------------------------------- easily changeable
 WINDOW = "1520x960"
 LIST_WIDTH = 430            # the card/ability list pane
-ART_PREVIEW = 190           # px
+ART_PREVIEW = 230           # px
+ART_BACKING = (38, 38, 46)  # the card body, which shows through see-through art
+ART_DIMMED = 0.35           # brightness of the part of a picture the card crops off
 OVER_BUDGET_PCT = 25        # same default as cost_check's threshold
 
 PALETTE = {
@@ -67,6 +70,10 @@ PALETTE = {
     "ok": "#1a7f37", "warn": "#b45309", "bad": "#b42318", "accent": "#3b5bdb",
     "gold": "#8a6d1f", "drop": "#eef1fb",
 }
+
+NEEDS_ART = "needs art"
+ANY_HERO = "(any hero)"
+DEFAULT_LAYOUT = "default"
 
 MONO = ("Consolas", 9)
 H1 = ("Segoe UI Semibold", 15)
@@ -84,6 +91,14 @@ def to_int(value, default=0) -> int:
 
 def csv_list(text: str) -> list[str]:
     return [p.strip() for p in str(text).split(",") if p.strip()]
+
+
+def to_fraction(value) -> float:
+    """0..1, and the middle for anything that isn't a number."""
+    try:
+        return round(min(max(float(value), 0.0), 1.0), 2)
+    except (TypeError, ValueError):
+        return 0.5
 
 
 def gold_text(amount) -> str:
@@ -186,6 +201,10 @@ class CardsTab(ttk.Frame):
         self.loading = False          # suppress change events while populating
         self.dirty = False
         self.ability_rows: list[dict] = []
+        self.skins: dict[str, dict] = {}   # this card's arts: art id -> its skins.json fields
+        self.art_id = cd.BASE_ART     # the one on the form
+        self.art_state = "missing"    # its picture: missing / placeholder / real
+        self._art_source = None       # that picture, shrunk to the box
         self._art_image = None        # PhotoImage must outlive the function
 
         panes = ttk.PanedWindow(self, orient="horizontal")
@@ -216,6 +235,11 @@ class CardsTab(ttk.Frame):
         self.filter_rarity = tk.StringVar(value="all")
         SearchCombo(bar, ["all", *cd.RARITIES], textvariable=self.filter_rarity,
                     allow_blank=False, width=10,
+                    on_change=self.refresh_list).pack(side="left", padx=2)
+
+        self.filter_art = tk.StringVar(value="all")
+        SearchCombo(bar, ["all", NEEDS_ART], textvariable=self.filter_art,
+                    allow_blank=False, width=9,
                     on_change=self.refresh_list).pack(side="left", padx=2)
 
         columns = ("type", "energy", "rarity", "cost", "budget", "pct")
@@ -255,6 +279,8 @@ class CardsTab(ttk.Frame):
                 continue
             if needle and needle not in card["cardId"].lower() \
                     and needle not in card.get("displayName", "").lower():
+                continue
+            if self.filter_art.get() == NEEDS_ART and cd.art_status(card["cardId"]) == "real":
                 continue
             result = self.app.evaluate(card)
             tags = []
@@ -370,6 +396,10 @@ class CardsTab(ttk.Frame):
         self.description = tk.Text(frame, height=3, width=60, wrap="word", font=("Segoe UI", 9))
         self.description.grid(row=row, column=1, columnspan=3, sticky="we", pady=2)
         self.description.bind("<KeyRelease>", lambda e: self.changed())
+        ttk.Label(frame, text="Abilities print themselves on the card. Only write what they don't say; "
+                              "flavor text goes in the Artwork section.",
+                  foreground=PALETTE["dim"], font=SMALL) \
+            .grid(row=row + 1, column=1, columnspan=3, sticky="w")
 
     def _build_costs(self, body):
         frame = section(body, "Costs")
@@ -586,23 +616,65 @@ class CardsTab(ttk.Frame):
         self.conjure_preview.grid(row=row, column=0, columnspan=4, sticky="w", pady=(8, 0))
 
     def _build_art(self, body):
+        """One art at a time: pick it at the top, everything under it is about that
+        one. "base" is the normal art; every other one is an alternate or a hero's."""
         frame = self.art_frame = section(body, "Artwork")
-        self.art_box = tk.Label(frame, text="", width=26, height=11, bg=PALETTE["drop"],
-                                relief="solid", bd=1, fg=PALETTE["dim"],
-                                font=("Segoe UI", 9), wraplength=ART_PREVIEW)
-        self.art_box.grid(row=0, column=0, rowspan=4, padx=(0, 12))
+        self.art_box = tk.Canvas(frame, width=ART_PREVIEW, height=ART_PREVIEW, bg=PALETTE["drop"],
+                                 highlightthickness=1, highlightbackground=PALETTE["line"],
+                                 cursor="crosshair")
+        self.art_box.grid(row=0, column=0, sticky="n", padx=(0, 14))
         self.art_box.drop_target_register(DND_FILES)
         self.art_box.dnd_bind("<<Drop>>", self._on_drop_art)
+        self.art_box.bind("<Button-1>", self._on_art_click)
+        self.art_box.bind("<B1-Motion>", self._on_art_click)
 
-        ttk.Button(frame, text="Choose image…", command=self._choose_art) \
-            .grid(row=0, column=1, sticky="w")
-        ttk.Button(frame, text="Paste from clipboard", command=self._paste_art) \
-            .grid(row=1, column=1, sticky="w", pady=2)
-        ttk.Button(frame, text="Generate placeholder", command=self._placeholder_art) \
-            .grid(row=2, column=1, sticky="w")
-        self.art_note = ttk.Label(frame, text="", foreground=PALETTE["dim"], font=SMALL,
-                                  wraplength=420, justify="left")
-        self.art_note.grid(row=3, column=1, sticky="w", pady=(4, 0))
+        side = ttk.Frame(frame)
+        side.grid(row=0, column=1, sticky="nw")
+        self.layouts = cd.layout_windows()
+
+        which = ttk.Frame(side)
+        self.art_picker_var = tk.StringVar(value=cd.BASE_ART)   # picking an art isn't an edit
+        self.art_picker = SearchCombo(which, [cd.BASE_ART], textvariable=self.art_picker_var,
+                                      allow_blank=False, width=18, on_change=self._on_pick_art)
+        self.art_picker.pack(side="left")
+        ttk.Button(which, text="New art…", command=self._new_art).pack(side="left", padx=6)
+        row = grid_row(side, 0, "Art", which,
+                       hint="base = the normal one")
+
+        source = ttk.Frame(side)
+        for text, command in (("Choose image…", self._choose_art), ("Paste", self._paste_art),
+                              ("Generate placeholder", self._placeholder_art)):
+            ttk.Button(source, text=text, command=command).pack(side="left", padx=(0, 6))
+        row = grid_row(side, row, "Picture", source)
+
+        hero = SearchCombo(side, [ANY_HERO, *(h["heroId"] for h in cd.load_heroes())],
+                           textvariable=self._var("skin.hero"), allow_blank=False, width=18)
+        row = grid_row(side, row, "Hero", hero,
+                       hint="that hero ALWAYS sees this version of the card")
+        row = grid_row(side, row, "Name",
+                       ttk.Entry(side, textvariable=self._var("skin.name"), width=30),
+                       hint="blank = the card's own name")
+        row = grid_row(side, row, "Flavor text",
+                       ttk.Entry(side, textvariable=self._var("skin.flavor"), width=42),
+                       hint="in italics under the card's rules")
+        layout = SearchCombo(side, list(self.layouts), textvariable=self._var("skin.layout"),
+                             allow_blank=False, width=18)
+        row = grid_row(side, row, "Layout", layout, hint="how much of the card the picture covers")
+        self.hidden_parts = CheckGroup(side, cd.HIDEABLE, self.changed)
+        row = grid_row(side, row, "Don't print", self.hidden_parts,
+                       hint="painted into the picture, or not wanted")
+
+        focus = ttk.Frame(side)
+        for axis in ("focusX", "focusY"):
+            ttk.Spinbox(focus, textvariable=self._var(f"skin.{axis}"), from_=0, to=1,
+                        increment=0.05, width=5).pack(side="left", padx=(0, 6))
+        ttk.Button(focus, text="Centre", command=lambda: self._set_focus(0.5, 0.5)).pack(side="left")
+        row = grid_row(side, row, "Keep in view", focus,
+                       hint="across, down — or just click the picture")
+
+        self.art_note = ttk.Label(side, text="", foreground=PALETTE["dim"], font=SMALL,
+                                  wraplength=620, justify="left")
+        self.art_note.grid(row=row, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
     def _build_problems(self, body):
         self.problems_frame = section(body, "Checks")
@@ -661,6 +733,10 @@ class CardsTab(ttk.Frame):
         self._load_ability_rows(card.get("abilities") or [])
         self._refresh_pickers()
 
+        self.skins = cd.skins_of(card_id)
+        self._list_arts()
+        self._show_art(cd.BASE_ART)
+
         # A card already priced off the model stays synced; one priced by hand
         # keeps its hand-set number until you tick the box.
         result = self.app.evaluate(card)
@@ -671,7 +747,6 @@ class CardsTab(ttk.Frame):
         self.loading = False
         self.dirty = False
         self._apply_type_visibility()
-        self._refresh_art()
         self.recost()
 
     def collect(self) -> dict:
@@ -781,6 +856,8 @@ class CardsTab(ttk.Frame):
         if self.loading:
             return
         self.dirty = True
+        if self.card and self._read_skin():
+            self._draw_art()
         self.recost()
 
     def _on_type_change(self, _event=None):
@@ -1010,38 +1087,169 @@ class CardsTab(ttk.Frame):
     def _update_problems(self, card, result):
         problems = cards_cli.card_problems(card, set(self.app.ability_index))
         problems += self.app.extra_card_problems(card)
+        problems += cards_cli.text_warnings(card, self.app.ability_index)
         if result.unknown:
             problems.append(f"unpriced, counted as 0: {', '.join(sorted(set(result.unknown)))}")
-        if not cd.art_path(card["cardId"]).exists():
-            problems.append("no artwork yet — the card renders with a flat placeholder tint")
+        problems += cards_cli.skin_problems(
+            set(cd.card_ids()), cd.load_heroes(),
+            [{"cardId": card["cardId"], "artId": art_id, **skin} for art_id, skin in self.skins.items()])
+        if self.art_state != "real" and self.art_id == cd.BASE_ART:
+            problems.append("no artwork yet — the picture window is empty" if self.art_state == "missing"
+                            else "still on placeholder artwork")
         if problems:
             self.problems_label.config(text="\n".join(f"•  {p}" for p in problems),
                                        foreground=PALETTE["warn"])
         else:
             self.problems_label.config(text="✓  nothing to flag", foreground=PALETTE["ok"])
 
-    # ----------------------------------------------------------- art drop
+    # ------------------------------------------------------- which art is shown
+    def _list_arts(self):
+        """The picker's choices: every art with a picture or an entry, plus any
+        just added here that has neither yet."""
+        ids = cd.art_ids(self.card["cardId"])
+        self.art_picker.set_values(ids + [a for a in self.skins if a not in ids])
+
+    def _show_art(self, art_id):
+        """Put one art on the form."""
+        skin = self.skins.setdefault(art_id, {**cd.SKIN_DEFAULTS, "hide": []})
+        was_loading, self.loading = self.loading, True
+        self.art_id = art_id
+        self.art_picker_var.set(art_id)
+        self.vars["skin.hero"].set(skin["hero"] or ANY_HERO)
+        self.vars["skin.name"].set(skin["name"])
+        self.vars["skin.flavor"].set(skin["flavor"])
+        self.vars["skin.layout"].set(skin["layout"] or DEFAULT_LAYOUT)
+        self.hidden_parts.set(skin["hide"])
+        self.vars["skin.focusX"].set(f"{skin['focusX']:g}")
+        self.vars["skin.focusY"].set(f"{skin['focusY']:g}")
+        self.loading = was_loading
+        self._refresh_art()
+
+    def _read_skin(self) -> bool:
+        """The art's fields, back into self.skins — on every edit, so switching to
+        another art loses nothing. Returns whether anything changed."""
+        hero, layout = self.vars["skin.hero"].get().strip(), self.vars["skin.layout"].get().strip()
+        skin = {
+            "hero": "" if hero == ANY_HERO else hero,
+            "name": self.vars["skin.name"].get().strip(),
+            "flavor": self.vars["skin.flavor"].get().strip(),
+            "layout": "" if layout == DEFAULT_LAYOUT else layout,
+            "hide": self.hidden_parts.get(),
+            "focusX": to_fraction(self.vars["skin.focusX"].get()),
+            "focusY": to_fraction(self.vars["skin.focusY"].get()),
+        }
+        if skin == self.skins.get(self.art_id):
+            return False
+        self.skins[self.art_id] = skin
+        return True
+
+    def _on_pick_art(self):
+        # The dropdown also reports losing focus, so "picked" can be the same one.
+        picked = self.art_picker_var.get()
+        if self.card and picked != self.art_id:
+            self._show_art(picked)
+            self.recost()
+
+    def _new_art(self):
+        if not self.card:
+            return
+        value = self.app.ask_text("New art", "Art id (lowercase, digits, underscores).\n"
+                                             "For a hero's own version, the hero's id is a good one:")
+        art_id = (value or "").strip().lower()
+        if not art_id:
+            return
+        # Two underscores separate the card from the art in the picture's filename.
+        if not cd.CARD_ID_RE.match(art_id) or "__" in art_id:
+            messagebox.showerror("New art", "Use lowercase letters, digits and single underscores "
+                                            "(e.g. winter).", parent=self)
+            return
+        self._show_art(art_id)
+        self._list_arts()
+        self.recost()
+
+    # ------------------------------------------------------------ the picture
     def _refresh_art(self):
-        path = cd.art_path(self.card["cardId"]) if self.card else None
-        if path and path.exists():
+        """Re-read this art's picture from disk, and draw it."""
+        card_id = self.card["cardId"]
+        path = cd.art_path(card_id, self.art_id)
+        self.art_state = cd.art_status(card_id, self.art_id)
+        self._art_source = None
+        note = {"real": f"{path.name}: real artwork.",
+                "placeholder": f"{path.name}: placeholder artwork.",
+                "missing": f"No picture yet; it will be saved as {path.name}."}[self.art_state]
+        if self.art_state == "missing" and self.art_id != cd.BASE_ART:
+            note += " Until then the game draws the normal art, which is what you see here."
+            path = cd.art_path(card_id)
+        if path.exists():
             try:
-                from PIL import Image, ImageTk
+                from PIL import Image
                 with Image.open(path) as img:
-                    img = img.convert("RGB").resize((ART_PREVIEW, ART_PREVIEW))
-                    self._art_image = ImageTk.PhotoImage(img)
-                self.art_box.config(image=self._art_image, text="", width=ART_PREVIEW,
-                                    height=ART_PREVIEW)
-                self.art_note.config(text=f"{path.name} — drop an image here to replace it. "
-                                          f"Unity imports it on its next focus.")
-                return
+                    if self.art_state != "missing":
+                        note += f" {img.width}×{img.height}."
+                    img = img.convert("RGBA")
+                    img.thumbnail((ART_PREVIEW, ART_PREVIEW))
+                    self._art_source = Image.new("RGB", img.size, ART_BACKING)
+                    self._art_source.paste(img, mask=img)
             except Exception as error:                      # a corrupt png shouldn't kill the tab
-                self.art_note.config(text=f"couldn't preview {path.name}: {error}")
-        self.art_box.config(image="", text="drop an image here", width=26, height=11)
-        self._art_image = None
-        if self.card:
-            self.art_note.config(
-                text=f"saves as {cd.art_path(self.card['cardId']).name}, centre-cropped "
-                     f"to {cd.ART_SIZE}×{cd.ART_SIZE}")
+                note = f"couldn't preview {path.name}: {error}"
+        self.art_note.config(text=note + " Drop an image on the box to set it. The whole picture is kept, "
+                                         "whatever its shape; the bright part is what shows on the card.")
+        self._draw_art()
+
+    def _draw_art(self):
+        """The whole picture, dimmed outside the part the chosen layout shows."""
+        self.art_box.delete("all")
+        self._art_at = None
+        if self._art_source is None:
+            self.art_box.create_text(ART_PREVIEW // 2, ART_PREVIEW // 2, text="drop an image here",
+                                     fill=PALETTE["dim"], font=("Segoe UI", 9))
+            return
+        from PIL import ImageEnhance, ImageTk
+        picture = self._art_source
+        # An art with no picture yet is drawn exactly like the normal one.
+        skin = self.skins.get(cd.BASE_ART if self.art_state == "missing" else self.art_id, cd.SKIN_DEFAULTS)
+        window = self.layouts.get(skin["layout"], self.layouts[DEFAULT_LAYOUT])
+        crop = tuple(round(v) for v in cd.crop_box(picture.size, window, (skin["focusX"], skin["focusY"])))
+        shown = ImageEnhance.Brightness(picture).enhance(ART_DIMMED)
+        shown.paste(picture.crop(crop), crop)
+        self._art_image = ImageTk.PhotoImage(shown)
+        left, top = (ART_PREVIEW - shown.width) // 2, (ART_PREVIEW - shown.height) // 2
+        self._art_at = (left, top, shown.width, shown.height)
+        self.art_box.create_image(left, top, image=self._art_image, anchor="nw")
+        self.art_box.create_rectangle(left + crop[0], top + crop[1], left + crop[2] - 1, top + crop[3] - 1,
+                                      outline=PALETTE["accent"], width=2)
+
+    def _on_art_click(self, event):
+        if self._art_at and self.art_state != "missing":
+            left, top, width, height = self._art_at
+            self._set_focus((event.x - left) / width, (event.y - top) / height)
+
+    def _set_focus(self, x, y):
+        was_loading, self.loading = self.loading, True      # two fields, one edit
+        self.vars["skin.focusX"].set(f"{to_fraction(x):g}")
+        self.vars["skin.focusY"].set(f"{to_fraction(y):g}")
+        self.loading = was_loading
+        self.changed()
+
+    # ------------------------------------------------------------ setting it
+    def _may_replace_art(self) -> bool:
+        """Overwriting has no undo, so real art asks first. Filler and empty slots
+        don't, or the question would stop being read."""
+        if cd.art_status(self.card["cardId"], self.art_id) != "real":
+            return True
+        name = cd.art_path(self.card["cardId"], self.art_id).name
+        return messagebox.askyesno(
+            "Replace this artwork?",
+            f"{name} is real artwork, not a placeholder, and Card Studio can't bring it back "
+            f"once it's replaced.\n\nReplace it?",
+            icon="warning", default="no", parent=self)
+
+    def _art_written(self):
+        self.app.note_write(f"wrote {cd.art_path(self.card['cardId'], self.art_id).name}")
+        self._refresh_art()
+        self.recost()
+        if self.filter_art.get() == NEEDS_ART:
+            self.refresh_list()
 
     def _on_drop_art(self, event):
         paths = self.winfo_toplevel().tk.splitlist(event.data)
@@ -1076,31 +1284,27 @@ class CardsTab(ttk.Frame):
             scratch.unlink(missing_ok=True)
 
     def _import_art(self, source: Path):
-        if not self.card:
+        if not self.card or not self._may_replace_art():
             return
         try:
-            written = cd.import_art(self.card["cardId"], source)
+            cd.import_art(self.card["cardId"], source, self.art_id)
         except Exception as error:
             messagebox.showerror("Artwork", f"Couldn't import that image:\n{error}", parent=self)
             return
-        self.app.note_write(f"wrote {written.name}")
-        self._refresh_art()
-        self.recost()
+        self._art_written()
 
     def _placeholder_art(self):
-        if not self.card:
+        if not self.card or not self._may_replace_art():
             return
         try:
             import gen_placeholder_art as placeholder
-            art = (placeholder.stick_figure_art() if self.vars["type"].get() == "guy"
-                   else placeholder.spell_art())
-            placeholder.write_png(cd.art_path(self.card["cardId"]), art.w, art.h, art.px)
+            placeholder.write_placeholder(cd.art_path(self.card["cardId"], self.art_id),
+                                          self.vars["type"].get())
         except Exception as error:
             messagebox.showerror("Artwork", f"Couldn't generate placeholder art:\n{error}",
                                  parent=self)
             return
-        self.app.note_write(f"wrote {cd.art_path(self.card['cardId']).name}")
-        self._refresh_art()
+        self._art_written()
 
     # ---------------------------------------------------------- new / save
     def _new(self, card_type):
@@ -1139,9 +1343,10 @@ class CardsTab(ttk.Frame):
             messagebox.showwarning("Save", "Give the card a name first.", parent=self)
             return
         cd.save_card(card)
+        wrote_skins = cd.save_skins_of(card["cardId"], self.skins)
         self.card = card
         self.dirty = False
-        self.app.note_write(f"saved {card['cardId']}.json")
+        self.app.note_write(f"saved {card['cardId']}.json" + (" and skins.json" if wrote_skins else ""))
         self.refresh_list(select=card["cardId"])
         self.recost()
 
@@ -1646,7 +1851,8 @@ class CardStudio(TkinterDnD.Tk):
         if not ability:
             return "unknown ability — not in abilities.json" if ability_id else ""
         status, why = cd.ability_status(ability, self.wired, self.enums)
-        text = (ability.get("description") or ability.get("displayName", "")).replace("{X}", str(x))
+        text = (ability.get("description") or ability.get("displayName", "")).replace("{X}", str(x)) \
+            .replace("(s)", "" if str(x) == "1" else "s")      # as the game does (AbilityDefinition.Describe)
         return text if status == cd.OK else f"{text}   ⚠ {why}"
 
     def ability_colour(self, ability_id):

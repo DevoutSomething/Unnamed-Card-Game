@@ -12,8 +12,10 @@ namespace Game.Client.View
     /// </summary>
     public static class CardViewFactory
     {
+        /// <param name="inPlay">The card is on the board. Attack and health always
+        /// show there, even on an art that leaves them off.</param>
         public static CardView Spawn(CardInstance inst, Transform parent,
-                                     CardDatabase db, CardSkinLibrary skins)
+                                     CardDatabase db, CardSkinLibrary skins, bool inPlay = false)
         {
             if (inst == null)
             {
@@ -25,12 +27,13 @@ namespace Game.Client.View
             if (def == null)
                 Debug.LogWarning($"CardViewFactory: no definition for '{inst.DefinitionId}' — rendering raw id.");
 
-            CardSkin skin = ResolveSkin(def, inst, skins);
+            CardSkin skin = skins != null ? skins.Resolve(def, inst) : new CardSkin();
 
-            var template = skin?.Layout != null ? skin.Layout.Template : skins?.DefaultLayout?.Template;
+            var layout = skin.Layout != null ? skin.Layout : skins?.DefaultLayout;
+            var template = layout != null ? layout.Template : null;
             if (template == null)
             {
-                Debug.LogError("CardViewFactory: no card layout prefab. Run Cards > Setup > Build Default Card Prefab, " +
+                Debug.LogError("CardViewFactory: no card layout prefab. Run Cards > Setup > Build Card Layouts, " +
                                "then Cards > Pipeline > Import All.");
                 return null;
             }
@@ -41,30 +44,8 @@ namespace Game.Client.View
                 Debug.LogError($"CardViewFactory: layout prefab '{template.name}' has no CardView component.");
                 return null;
             }
-            view.Bind(def, inst, skin);
+            view.Bind(def, inst, skin, inPlay);
             return view;
-        }
-
-        /// <summary>Default skin for the card, overridden by the instance's ArtId when set and valid.</summary>
-        static CardSkin ResolveSkin(CardDefinition def, CardInstance inst, CardSkinLibrary skins)
-        {
-            if (skins == null || def == null) return null;
-
-            var skin = skins.ResolveDefault(def);
-            if (string.IsNullOrEmpty(inst.ArtId)) return skin;
-
-            var alt = skins.ArtsFor(def.CardId).Find(a => a.ArtId == inst.ArtId);
-            if (alt == null)
-            {
-                Debug.LogWarning($"CardViewFactory: card '{def.CardId}' has no art '{inst.ArtId}', using default.");
-                return skin;
-            }
-
-            var custom = new CardSkin { Art = alt, Border = skin.Border, Layout = skin.Layout };
-            if (custom.IsValidFor(def, out string error)) return custom;
-
-            Debug.LogWarning($"CardViewFactory: art '{inst.ArtId}' on '{def.CardId}' is invalid ({error}), using default.");
-            return skin;
         }
     }
 }

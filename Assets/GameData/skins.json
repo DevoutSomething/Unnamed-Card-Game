@@ -1,0 +1,25 @@
+{
+  "skins": [
+    {
+      "cardId": "bandit_01",
+      "artId": "base",
+      "flavor": "He steals."
+    },
+    {
+      "cardId": "giantape_01",
+      "artId": "base",
+      "flavor": "big ape"
+    },
+    {
+      "cardId": "knight_01",
+      "artId": "base",
+      "flavor": "Hes a Guy."
+    },
+    {
+      "cardId": "zap_01",
+      "artId": "berserker",
+      "hero": "berserker",
+      "name": "Rend"
+    }
+  ]
+}

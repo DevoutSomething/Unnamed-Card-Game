@@ -166,15 +166,6 @@ namespace Game.Client.View
             }
         }
 
-        static readonly Color[] RarityColors =
-        {
-            new Color(0.78f, 0.80f, 0.85f),   // Common
-            new Color(0.40f, 0.65f, 1f),      // Rare
-            new Color(0.75f, 0.48f, 1f),      // Epic
-            new Color(1f, 0.38f, 0.35f),      // Mythic
-            new Color(1f, 0.78f, 0.25f),      // Legendary
-        };
-
         /// <summary>Rebuilds the add-card list for the current filter: every card
         /// (tokens and test cards included — it's a dev tool), sorted by name.</summary>
         void RefreshCardList()
@@ -188,17 +179,27 @@ namespace Game.Client.View
                 string hay = $"{def.DisplayName} {def.CardId} {def.Rarity} {(def is SpellCardDefinition ? "spell" : "guy")}".ToLowerInvariant();
                 if (filter.Length > 0 && !hay.Contains(filter)) continue;
 
-                string id = def.CardId;
-                var button = Button(_cardList, $"{def.DisplayName}", new Color(0.13f, 0.15f, 0.21f), () => Send("give", 0, id));
-                button.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
-                var label = button.GetComponentInChildren<Text>();
-                label.alignment = TextAnchor.MiddleLeft;
-                label.rectTransform.offsetMin = new Vector2(10f, 0f);
-                label.supportRichText = true;
-                int r = Mathf.Clamp((int)def.Rarity, 0, RarityColors.Length - 1);
-                label.text = $"<color=#{ColorUtility.ToHtmlStringRGB(RarityColors[r])}>{def.DisplayName}</color>" +
-                             $"  <size=12><color=#7A8090>{def.Rarity} · {def.CardId}</color></size>";
+                AddGiveButton(def, def.DisplayName, $"{def.Rarity} · {def.CardId}", def.CardId);
+
+                // One more row per alternate art, so a skin can be looked at in a
+                // match before anything in the game hands it out.
+                foreach (var art in _controller.ArtsOf(def))
+                    if (art.ArtId != CardArt.BaseId)
+                        AddGiveButton(def, "    " + (string.IsNullOrEmpty(art.DisplayName) ? def.DisplayName : art.DisplayName),
+                                      $"art: {art.ArtId}", $"{def.CardId}:{art.ArtId}");
             }
+        }
+
+        void AddGiveButton(CardDefinition def, string name, string detail, string arg)
+        {
+            var button = Button(_cardList, name, new Color(0.13f, 0.15f, 0.21f), () => Send("give", 0, arg));
+            button.gameObject.AddComponent<LayoutElement>().preferredHeight = 30f;
+            var label = button.GetComponentInChildren<Text>();
+            label.alignment = TextAnchor.MiddleLeft;
+            label.rectTransform.offsetMin = new Vector2(10f, 0f);
+            label.supportRichText = true;
+            label.text = $"<color=#{CardPalette.RarityHex(def.Rarity)}>{name}</color>" +
+                         $"  <size=12><color=#7A8090>{detail}</color></size>";
         }
 
         /// <summary>A scrollable column for the add-card list (a fixed-height

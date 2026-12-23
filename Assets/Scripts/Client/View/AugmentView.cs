@@ -31,24 +31,6 @@ namespace Game.Client.View
         static readonly Color TextDim = new Color(0.62f, 0.66f, 0.76f);
         static readonly Color AccentGold = new Color(1f, 0.82f, 0.35f);
 
-        // Arena-style rarity framing: the frame and the little banner above each
-        // option are what make three panels read as three *choices* rather than
-        // three paragraphs.
-        static readonly Color CommonColor = new Color(0.62f, 0.66f, 0.76f);
-        static readonly Color RareColor = new Color(0.36f, 0.66f, 1f);
-        static readonly Color EpicColor = new Color(0.72f, 0.45f, 1f);
-        static readonly Color MythicColor = new Color(1f, 0.32f, 0.30f);
-        static readonly Color LegendaryColor = new Color(1f, 0.72f, 0.28f);
-
-        internal static Color RarityColor(Rarity rarity) => rarity switch
-        {
-            Rarity.Rare => RareColor,
-            Rarity.Epic => EpicColor,
-            Rarity.Mythic => MythicColor,
-            Rarity.Legendary => LegendaryColor,
-            _ => CommonColor,
-        };
-
         GameController _controller;
 
         GameObject _canvasRoot;
@@ -176,7 +158,7 @@ namespace Game.Client.View
                 button.colors = colors;
                 _optionButtons[i] = button;
 
-                _optionEdges[i] = AddOutline(panel, "Edge", 3f, CommonColor);
+                _optionEdges[i] = AddOutline(panel, "Edge", 3f, CardPalette.OfRarity(Rarity.Common));
 
                 // Rarity banner across the top — the Arena tell for how big a
                 // pick this is, before you read a word of it.
@@ -271,7 +253,10 @@ namespace Game.Client.View
                 var def = AugmentCatalogRuntime.Get(augmentId);
 
                 var rarity = def?.Rarity ?? Rarity.Common;
-                Color frame = RarityColor(rarity);
+                // Arena-style rarity framing: the frame and the little banner above
+                // each option are what make three panels read as three *choices*
+                // rather than three paragraphs.
+                Color frame = CardPalette.OfRarity(rarity);
                 // Already-picked options go grey and quiet; the pick is done.
                 if (player.AugmentPicked) frame *= 0.45f;
 

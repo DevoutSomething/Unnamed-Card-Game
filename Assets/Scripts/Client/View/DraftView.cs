@@ -62,6 +62,7 @@ namespace Game.Client.View
         /// act on whatever is currently centered.</summary>
         CardInstance _current;
         bool _canKeep, _canCut;
+        int _lastViewer = -1;
 
         readonly CardPreviewLayer _preview = new CardPreviewLayer();
 
@@ -112,6 +113,7 @@ namespace Game.Client.View
             _swipe.CanCut = () => _canCut;
             _swipe.Keep = TryKeep;
             _swipe.Cut = TryCut;
+            _swipe.Dragging = _preview.SetSuppressed;   // the card's text would stay behind as it moves
 
             _waitingLabel = AddLabel(canvasGo.transform, "Waiting",
                 new Vector2(0.29f, 0.26f), new Vector2(0.71f, 0.88f), 30, TextAnchor.MiddleCenter);
@@ -207,7 +209,7 @@ namespace Game.Client.View
         public void SetVisible(bool visible)
         {
             _canvasRoot.SetActive(visible);
-            if (!visible) _preview.Hide();
+            if (!visible) { _preview.Hide(); _preview.Unpin(); }
         }
 
         /// <summary>Called every frame while the Draft phase is active so the
@@ -252,6 +254,9 @@ namespace Game.Client.View
             bool myTurn = !player.DraftReady && (state.SimultaneousDraft || viewer == state.DraftingPlayerId);
 
             _preview.Hide();
+            // The draft passing to the other player (hot-seat): not theirs to read.
+            if (viewer != _lastViewer) _preview.Unpin();
+            _lastViewer = viewer;
             UpdateTimerLabel(state);
             ClearChildren(_swipe.Card);
             _swipe.ResetCard();
@@ -283,7 +288,15 @@ namespace Game.Client.View
                 if (hasCard)
                 {
                     var view = CardViewFactory.Spawn(_current, _swipe.Card, _db, _skins);
-                    if (view != null) PlaceCardView(view, CenterScale);
+                    if (view != null)
+                    {
+                        PlaceCardView(view, CenterScale);
+                        // Big enough to look at already, so hovering adds only its
+                        // text — which an art may have left off. The card takes the
+                        // pointer for that; a swipe still reaches the area around it.
+                        view.GetComponent<Image>().raycastTarget = true;
+                        _preview.Attach(view.gameObject, _current, pinOnClick: true, textOnly: true);
+                    }
                 }
 
                 _canKeep = hasCard && player.DraftKeepsRemaining > 0;
@@ -328,7 +341,7 @@ namespace Game.Client.View
         }
 
         /// <summary>One slot per pick: filled slots show the card (hover to
-        /// enlarge, click to inspect); empty ones are numbered wells, the next one
+        /// read, click to pin); empty ones are numbered wells, the next one
         /// to fill brighter so you can see where the card will land.</summary>
         void RedrawSlots(RectTransform grid, List<CardInstance> cards, int total, Color color)
         {
@@ -343,7 +356,7 @@ namespace Game.Client.View
                 if (i < cards.Count)
                 {
                     UiSprites.MakeRounded(image, new Color(color.r, color.g, color.b, 0.55f), 1.4f);
-                    _preview.Attach(cell, cards[i], inspectOnClick: true);
+                    _preview.Attach(cell, cards[i], pinOnClick: true);
                     var view = CardViewFactory.Spawn(cards[i], rect, _db, _skins);
                     if (view != null) PlaceCardView(view, SlotScale * 0.94f);
                 }
@@ -364,6 +377,7 @@ namespace Game.Client.View
         public bool TryKeep()
         {
             if (_current == null || !_canKeep) return false;
+            _preview.Unpin();   // that card is dealt with
             _controller.KeepDraftCard(_current);
             return true;
         }
@@ -372,6 +386,7 @@ namespace Game.Client.View
         public bool TryCut()
         {
             if (_current == null || !_canCut) return false;
+            _preview.Unpin();
             _controller.CutDraftCard(_current);
             return true;
         }

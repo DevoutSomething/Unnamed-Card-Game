@@ -23,6 +23,7 @@ namespace Game.Cards.EditorTools {
         public const string CardArtDir = "Assets/GameData/art/cards";
         public const string BorderArtDir = "Assets/GameData/art/borders";
         public const string BordersJsonPath = "Assets/GameData/borders.json";
+        public const string SkinsJsonPath = "Assets/GameData/skins.json";
         public const string AbilitiesJsonPath = "Assets/GameData/abilities.json";
         public const string HeroesJsonPath = "Assets/GameData/heroes.json";
         public const string CardAssetDir = "Assets/Resources/Cards";
@@ -133,6 +134,26 @@ namespace Game.Cards.EditorTools {
             public List<BorderJson> borders = new();
         }
 
+        /// <summary>One art's extras: whose it is, what it's called, how it's laid
+        /// out. Only cardId and artId are required; see CLAUDE.md, "Skins".</summary>
+        [Serializable]
+        public class SkinJson {
+            public string cardId;
+            public string artId;
+            public string hero = "";
+            public string name = "";
+            public string flavor = "";
+            public string layout = "";
+            public List<string> hide = new();
+            public float focusX = 0.5f;
+            public float focusY = 0.5f;
+        }
+
+        [Serializable]
+        public class SkinsFile {
+            public List<SkinJson> skins = new();
+        }
+
         // ---------------------------------------------------------------- Import
 
         [MenuItem("Cards/Pipeline/Import All (JSON to Assets)")]
@@ -143,6 +164,7 @@ namespace Game.Cards.EditorTools {
             int cards = ImportCardJson();
             int arts = ImportCardArt();
             int borders = ImportBorders();
+            CardViewPrefabBuilder.BuildMissing();
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
             Debug.Log($"[CardPipeline] Import done: {cards} card(s), {abilities} abilities, {heroes} hero(es), " +
@@ -304,12 +326,16 @@ namespace Game.Cards.EditorTools {
             return fallback;
         }
 
-        /// <summary>PNGs named {cardId}__{artId}.png become Sprite + CardArt assets.
-        /// On update only the sprite link is refreshed, so tags/unlock hand-edited
-        /// on an existing CardArt asset survive re-imports.</summary>
+        /// <summary>
+        /// Bakes one CardArt per PNG named {cardId}__{artId}.png and per skins.json
+        /// entry (usually both describe the same art). An entry with no PNG is kept,
+        /// so a skin can be named before it's drawn; a PNG with no entry is a plain
+        /// alternate art. Tags and unlock set by hand on an existing asset survive;
+        /// everything skins.json owns is rewritten every time.
+        /// </summary>
         static int ImportCardArt() {
             Directory.CreateDirectory(Abs(ArtAssetDir));
-            int count = 0;
+            var pictures = new SortedDictionary<string, string>(StringComparer.Ordinal);   // "card__art" -> png
             foreach (string pngPath in FindFiles(Abs(CardArtDir), "*.png")) {
                 string stem = Path.GetFileNameWithoutExtension(pngPath);
                 int sep = stem.IndexOf("__", StringComparison.Ordinal);
@@ -317,11 +343,17 @@ namespace Game.Cards.EditorTools {
                     Debug.LogError($"[CardPipeline] {pngPath}: name must be {{cardId}}__{{artId}}.png, skipped.");
                     continue;
                 }
-                string cardId = stem.Substring(0, sep);
-                string artId = stem.Substring(sep + 2);
+                pictures[stem] = pngPath;
+            }
 
-                var sprite = LoadAsSprite(pngPath);
-                if (sprite == null) continue;
+            var skins = LoadSkins();
+            var stems = new SortedSet<string>(pictures.Keys, StringComparer.Ordinal);
+            stems.UnionWith(skins.Keys);
+
+            foreach (string stem in stems) {
+                int sep = stem.IndexOf("__", StringComparison.Ordinal);
+                var sprite = pictures.TryGetValue(stem, out string png) ? LoadAsSprite(png) : null;
+                var skin = skins.TryGetValue(stem, out var entry) ? entry : new SkinJson();
 
                 string assetPath = $"{ArtAssetDir}/{stem}.asset";
                 var art = AssetDatabase.LoadAssetAtPath<CardArt>(assetPath);
@@ -331,13 +363,56 @@ namespace Game.Cards.EditorTools {
                     AssetDatabase.CreateAsset(art, assetPath);
                 }
                 art.name = stem;
-                art.ArtId = artId;
-                art.CardId = cardId;
+                art.CardId = stem.Substring(0, sep);
+                art.ArtId = stem.Substring(sep + 2);
                 art.Image = sprite;
+                art.HeroId = skin.hero;
+                art.DisplayName = skin.name;
+                art.FlavorText = skin.flavor;
+                art.LayoutId = skin.layout;
+                art.Hide = ParseHide(skin.hide, stem);
+                art.Focus = new Vector2(skin.focusX, skin.focusY);
                 EditorUtility.SetDirty(art);
-                count++;
             }
-            return count;
+
+            // The game loads every baked art it finds, so one whose source is gone
+            // keeps showing. Say so; never delete someone's data for them.
+            foreach (string guid in AssetDatabase.FindAssets("t:CardArt", new[] { ArtAssetDir })) {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                if (!stems.Contains(Path.GetFileNameWithoutExtension(path)))
+                    Debug.LogWarning($"[CardPipeline] ORPHAN: {path} has no picture and no skins.json entry. " +
+                                     "Delete the asset if that art is gone for good.");
+            }
+            return stems.Count;
+        }
+
+        /// <summary>skins.json by "cardId__artId". Missing file = no skins, which is fine.</summary>
+        static Dictionary<string, SkinJson> LoadSkins() {
+            var byStem = new Dictionary<string, SkinJson>(StringComparer.Ordinal);
+            if (!File.Exists(Abs(SkinsJsonPath))) return byStem;
+            var file = JsonUtility.FromJson<SkinsFile>(File.ReadAllText(Abs(SkinsJsonPath)));
+            if (file?.skins == null) {
+                Debug.LogError($"[CardPipeline] {SkinsJsonPath} is malformed (expected {{ \"skins\": [...] }}).");
+                return byStem;
+            }
+            foreach (var skin in file.skins) {
+                if (string.IsNullOrWhiteSpace(skin.cardId) || string.IsNullOrWhiteSpace(skin.artId)) {
+                    Debug.LogError($"[CardPipeline] {SkinsJsonPath}: an entry is missing its cardId or artId, skipped.");
+                    continue;
+                }
+                byStem[$"{skin.cardId}__{skin.artId}"] = skin;
+            }
+            return byStem;
+        }
+
+        static CardPart ParseHide(List<string> parts, string stem) {
+            var hide = CardPart.None;
+            foreach (string part in parts ?? new List<string>()) {
+                if (Enum.TryParse(part, ignoreCase: true, out CardPart flag)) hide |= flag;
+                else Debug.LogError($"[CardPipeline] skin '{stem}': can't hide '{part}' " +
+                                    "(use name, cost, rules, stats or frame).");
+            }
+            return hide;
         }
 
         static int ImportBorders() {
@@ -355,7 +430,7 @@ namespace Game.Cards.EditorTools {
                 Sprite frame = File.Exists(Abs(pngPath)) ? LoadAsSprite(pngPath) : null;
                 if (frame == null)
                     Debug.LogWarning($"[CardPipeline] border '{dto.borderId}': no PNG at {pngPath} " +
-                                     "(run Cards/Setup/Build Default Card Prefab to generate placeholders).");
+                                     "(run tools/gen_placeholder_art.py to generate a placeholder).");
 
                 string assetPath = $"{BorderAssetDir}/{dto.borderId}.asset";
                 var border = AssetDatabase.LoadAssetAtPath<CardBorder>(assetPath);
@@ -479,7 +554,8 @@ namespace Game.Cards.EditorTools {
             foreach (string guid in AssetDatabase.FindAssets("t:CardArt", new[] { ArtAssetDir })) {
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 var art = AssetDatabase.LoadAssetAtPath<CardArt>(path);
-                if (art.Image == null) { Debug.LogError($"[Validate] {path}: missing sprite"); problems++; }
+                // A skin may be written before it's drawn; a normal art may not.
+                if (art.Image == null && art.ArtId == CardArt.BaseId) { Debug.LogError($"[Validate] {path}: missing sprite"); problems++; }
                 if (!ids.ContainsKey(art.CardId)) { Debug.LogWarning($"[Validate] {path}: art for unknown card '{art.CardId}'"); problems++; }
             }
 
@@ -492,34 +568,12 @@ namespace Game.Cards.EditorTools {
                 .Select(g => AssetDatabase.LoadAssetAtPath<CardLayout>(AssetDatabase.GUIDToAssetPath(g)))
                 .Any(l => l != null && l.LayoutId == CardSkinLibrary.DefaultLayoutId);
             if (!hasDefaultLayout) {
-                Debug.LogError("[Validate] no CardLayout with id 'default' — run Cards/Setup/Build Default Card Prefab.");
+                Debug.LogError("[Validate] no CardLayout with id 'default' — run Cards/Setup/Build Card Layouts.");
                 problems++;
             }
 
             Debug.Log($"[Validate] {ids.Count} card(s): {problems} problem(s), {missingArt} without base art " +
-                      "(use Cards/Pipeline/Create Placeholder Art).");
-        }
-
-        // ---------------------------------------------------------------- Placeholder art
-
-        [MenuItem("Cards/Pipeline/Create Placeholder Art")]
-        public static void CreatePlaceholderArt() {
-            Directory.CreateDirectory(Abs(CardArtDir));
-            int made = 0;
-            foreach (string jsonPath in FindFiles(Abs(CardJsonDir), "*.json")) {
-                var dto = JsonUtility.FromJson<CardJson>(File.ReadAllText(jsonPath));
-                if (dto == null || string.IsNullOrWhiteSpace(dto.cardId)) continue;
-                string pngPath = Abs($"{CardArtDir}/{dto.cardId}__base.png");
-                if (File.Exists(pngPath)) continue;
-
-                // Deterministic color per card so placeholders are telling-apart-able.
-                float hue = (StableHash(dto.cardId) % 360) / 360f;
-                WriteSolidPng(pngPath, Color.HSVToRGB(hue, 0.45f, 0.75f), 512, 512);
-                made++;
-            }
-            AssetDatabase.Refresh();
-            if (made > 0) ImportAll();
-            Debug.Log($"[CardPipeline] Created {made} placeholder art PNG(s).");
+                      "(run tools/gen_placeholder_art.py for a placeholder).");
         }
 
         // ---------------------------------------------------------------- helpers
@@ -547,21 +601,6 @@ namespace Game.Cards.EditorTools {
             return AssetDatabase.LoadAssetAtPath<Sprite>(pngPath);
         }
 
-        internal static void WriteSolidPng(string path, Color color, int width, int height) {
-            var tex = new Texture2D(width, height, TextureFormat.RGBA32, false);
-            var pixels = new Color[width * height];
-            for (int i = 0; i < pixels.Length; i++) pixels[i] = color;
-            tex.SetPixels(pixels);
-            tex.Apply();
-            File.WriteAllBytes(path, tex.EncodeToPNG());
-            UnityEngine.Object.DestroyImmediate(tex);
-        }
-
-        static uint StableHash(string s) {
-            uint h = 5381;
-            foreach (char c in s) h = h * 33 + c;
-            return h;
-        }
     }
 }
 #endif

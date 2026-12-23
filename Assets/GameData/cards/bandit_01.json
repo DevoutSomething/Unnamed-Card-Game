@@ -4,7 +4,7 @@
   "displayName": "Bandit",
   "energyCost": 1,
   "goldCost": 40,
-  "description": "Hero Damage 1. He steals.",
+  "description": "",
   "rarity": "Common",
   "heroes": [],
   "archetypes": [

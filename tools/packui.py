@@ -146,8 +146,9 @@ class DropdownList:
     def items(self) -> list[str]:
         return list(self._items)
 
-    def show(self, items: Sequence[str]):
-        """Show exactly these items, or hide if there are none."""
+    def show(self, items: Sequence[str], current: str | None = None):
+        """Show exactly these items, or hide if there are none. `current` starts
+        highlighted (the first one does otherwise)."""
         items = list(items)
         self._items = items
         if not items:
@@ -158,9 +159,11 @@ class DropdownList:
         self.listbox.delete(0, "end")
         for item in items:
             self.listbox.insert("end", item)
+        at = items.index(current) if current in items else 0
         self.listbox.selection_clear(0, "end")
-        self.listbox.selection_set(0)
-        self.listbox.activate(0)
+        self.listbox.selection_set(at)
+        self.listbox.activate(at)
+        self.listbox.see(at)
         self._place()
 
     def _build(self):
@@ -311,7 +314,9 @@ class SearchCombo(ttk.Frame):
             self.entry.focus_set()
 
     def _open_all(self):
-        self.drop.show(self.matching(self.var.get()))
+        """Every choice, not just the ones matching what's already picked:
+        opening the list is browsing, and typing is what narrows it."""
+        self.drop.show(self._choices(), current=self.var.get().strip())
 
     def _on_key(self, event):
         # Navigation is handled by its own bindings; re-filtering here would

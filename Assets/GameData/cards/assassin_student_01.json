@@ -4,10 +4,12 @@
   "displayName": "Assassin Student",
   "energyCost": 3,
   "goldCost": 40,
-  "description": "Hero Damage 2.",
+  "description": "",
   "rarity": "Rare",
   "heroes": [],
-  "archetypes": ["Assassin"],
+  "archetypes": [
+    "Assassin"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 4,

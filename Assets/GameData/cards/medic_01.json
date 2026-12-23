@@ -4,7 +4,7 @@
   "displayName": "Medic",
   "energyCost": 2,
   "goldCost": 40,
-  "description": "Pierce.",
+  "description": "",
   "rarity": "Common",
   "heroes": [],
   "archetypes": [

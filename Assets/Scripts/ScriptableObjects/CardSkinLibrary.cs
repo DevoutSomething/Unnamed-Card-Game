@@ -1,12 +1,13 @@
 using System.Collections.Generic;
+using Game.Core.State;
 using UnityEngine;
 
 namespace Game.Cards {
 
     /// <summary>
-    /// Runtime registry of every cosmetic part. Resolves the default skin for a
-    /// card (from its id + rarity) and assembles arbitrary combos with validation,
-    /// so combos never have to be hand-authored one by one.
+    /// Runtime registry of every cosmetic part. Resolves how a given copy of a
+    /// card looks (Resolve) and assembles arbitrary combos with validation, so
+    /// combos never have to be hand-authored one by one.
     ///
     /// Like CardDatabase, parts are NOT hand-registered: every CardArt / CardBorder
     /// / CardLayout / CardBack asset under a Resources/<see cref="ResourcesPath"/>
@@ -31,7 +32,14 @@ namespace Game.Cards {
         readonly List<CardBorder> _borders = new();
         readonly List<CardLayout> _layouts = new();
         readonly List<CardBack> _backs = new();
+        readonly Dictionary<string, List<CardArt>> _artsByCard = new();
+        readonly HashSet<string> _warned = new();   // one line per bad art, not one per redraw
         bool _loaded;
+
+        /// <summary>Which hero a player is, by player id (null = none / not in a
+        /// match). Set once by GameController; it's what turns a card into its
+        /// owner's version of it.</summary>
+        public System.Func<int, string> HeroOfPlayer;
 
         /// <summary>Fallback layout (the CardLayout whose id is <see cref="DefaultLayoutId"/>).</summary>
         public CardLayout DefaultLayout {
@@ -47,42 +55,123 @@ namespace Game.Cards {
         /// explicitly from a bootstrap to control when the load hitch happens.
         /// </summary>
         public void Load() {
+            Use(Resources.LoadAll<CardArt>(ResourcesPath),
+                Resources.LoadAll<CardBorder>(ResourcesPath),
+                Resources.LoadAll<CardLayout>(ResourcesPath),
+                Resources.LoadAll<CardBack>(ResourcesPath));
+        }
+
+        /// <summary>Uses exactly these parts instead of what's on disk (Load does
+        /// this with everything it finds; tests do it with parts they made up).</summary>
+        public void Use(IEnumerable<CardArt> arts, IEnumerable<CardBorder> borders,
+                        IEnumerable<CardLayout> layouts, IEnumerable<CardBack> backs = null) {
             _arts.Clear();
             _borders.Clear();
             _layouts.Clear();
             _backs.Clear();
-            _arts.AddRange(Resources.LoadAll<CardArt>(ResourcesPath));
-            _borders.AddRange(Resources.LoadAll<CardBorder>(ResourcesPath));
-            _layouts.AddRange(Resources.LoadAll<CardLayout>(ResourcesPath));
-            _backs.AddRange(Resources.LoadAll<CardBack>(ResourcesPath));
+            _artsByCard.Clear();
+            _warned.Clear();
+            _arts.AddRange(arts);
+            _borders.AddRange(borders);
+            _layouts.AddRange(layouts);
+            if (backs != null) _backs.AddRange(backs);
+            foreach (var art in _arts) {
+                if (art == null || string.IsNullOrEmpty(art.CardId)) continue;
+                if (!_artsByCard.TryGetValue(art.CardId, out var list))
+                    _artsByCard[art.CardId] = list = new List<CardArt>();
+                list.Add(art);
+            }
             _loaded = true;
         }
 
+        static readonly List<CardArt> NoArts = new();
+
         /// <summary>All arts authored for a given card.</summary>
-        public List<CardArt> ArtsFor(string cardId) {
+        public IReadOnlyList<CardArt> ArtsFor(string cardId) {
             EnsureLoaded();
-            var result = new List<CardArt>();
-            foreach (var art in _arts)
-                if (art != null && art.CardId == cardId)
-                    result.Add(art);
-            return result;
+            return cardId != null && _artsByCard.TryGetValue(cardId, out var list) ? list : NoArts;
         }
 
         /// <summary>
-        /// The default skin for a card: its base art, the border tied to its
-        /// rarity, and the default layout. Returns a best-effort skin even if some
-        /// parts are missing (renderer can decide how to handle nulls).
+        /// How this copy of the card looks: its art (see <see cref="PickArt"/>), the
+        /// layout that art asks for, and the frame of the card's rarity. Never
+        /// null, and best-effort when parts are missing. inst may be null (a card
+        /// outside a match), which simply means the normal art.
         /// </summary>
-        public CardSkin ResolveDefault(CardDefinition card) {
+        public CardSkin Resolve(CardDefinition card, CardInstance inst = null) {
             if (card == null) return new CardSkin();
             EnsureLoaded();
 
-            CardArt baseArt = DefaultArtFor(card.CardId);
+            var arts = ArtsFor(card.CardId);
+            string hero = inst != null ? HeroOfPlayer?.Invoke(inst.OwnerId) : null;
+            string wanted = inst?.ArtId;
+            var art = PickArt(arts, hero, wanted);
+            if (!string.IsNullOrEmpty(wanted) && !HasArt(arts, wanted))
+                WarnOnce($"card '{card.CardId}' has no art '{wanted}', using the normal one.");
+
+            var skin = Compose(card, art, arts);
+            if (skin.IsValidFor(card, out string error)) return skin;
+
+            WarnOnce($"art '{art?.ArtId}' on '{card.CardId}' is invalid ({error}), using the normal one.");
+            return Compose(card, PickArt(arts, null, null), arts);
+        }
+
+        /// <summary>
+        /// Which of a card's arts to show, most specific first:
+        ///   1. the owner's hero has their own version (always on);
+        ///   2. the art this copy asked for (CardInstance.ArtId);
+        ///   3. "base", the card's normal art.
+        /// With none of those (a card whose only art is an alternate one) it takes
+        /// any art that isn't another hero's.
+        /// </summary>
+        public static CardArt PickArt(IReadOnlyList<CardArt> arts, string heroId, string artId) {
+            CardArt asked = null, normal = null, any = null;
+            foreach (var art in arts) {
+                if (art == null) continue;
+                bool isHeroes = !string.IsNullOrEmpty(art.HeroId);
+                if (isHeroes && art.HeroId == heroId) return art;
+                if (!string.IsNullOrEmpty(artId) && art.ArtId == artId) asked = art;
+                if (art.ArtId == CardArt.BaseId) normal = art;
+                if (!isHeroes && any == null) any = art;
+            }
+            return asked != null ? asked : normal != null ? normal : any;
+        }
+
+        CardSkin Compose(CardDefinition card, CardArt art, IReadOnlyList<CardArt> arts) {
+            // No picture yet: borrow the normal one, drawn the normal way. The
+            // name and flavor text still apply, so a skin can be written first
+            // and painted later.
+            CardArt standIn = null;
+            if (art != null && art.Image == null) {
+                var normal = PickArt(arts, null, null);
+                if (normal != null && normal != art && normal.Image != null) standIn = normal;
+            }
+
+            var drawn = standIn != null ? standIn : art;
+            CardLayout layout = null;
+            if (drawn != null && !string.IsNullOrEmpty(drawn.LayoutId)) {
+                layout = FindById(_layouts, l => l.LayoutId, drawn.LayoutId);
+                if (layout == null)
+                    WarnOnce($"art '{drawn.ArtId}' on '{card.CardId}' wants layout '{drawn.LayoutId}', " +
+                             "which doesn't exist; using the default.");
+            }
+
             return new CardSkin {
-                Art = baseArt,
+                Art = art,
+                StandIn = standIn,
                 Border = DefaultBorderFor(card),
-                Layout = DefaultLayout,
+                Layout = layout != null ? layout : DefaultLayout,
             };
+        }
+
+        static bool HasArt(IReadOnlyList<CardArt> arts, string artId) {
+            foreach (var art in arts)
+                if (art != null && art.ArtId == artId) return true;
+            return false;
+        }
+
+        void WarnOnce(string message) {
+            if (_warned.Add(message)) Debug.LogWarning("CardSkinLibrary: " + message);
         }
 
         /// <summary>
@@ -130,20 +219,10 @@ namespace Game.Cards {
             if (!_loaded) Load();
         }
 
-        CardArt DefaultArtFor(string cardId) {
-            CardArt fallback = null;
-            foreach (var art in _arts) {
-                if (art == null || art.CardId != cardId) continue;
-                if (art.Unlock == UnlockSource.Default) return art;
-                fallback ??= art;   // remember the first art for this card
-            }
-            return fallback;
-        }
-
         CardBorder DefaultBorderFor(CardDefinition card) {
-            // Most-specific wins: a border that *requires* card tags (e.g. the
-            // "tank" archetype frame) beats the generic rarity frame for cards
-            // that carry those tags; untagged cards still get the generic one.
+            // The frame says the card's rarity, never its class.
+            // Most-specific wins: a border that *requires* card tags beats the
+            // generic one for cards that carry them, so a one-off frame is possible.
             CardBorder best = null;
             int bestSpecificity = -1;
             foreach (var b in _borders) {

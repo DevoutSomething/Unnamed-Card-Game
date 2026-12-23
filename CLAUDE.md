@@ -144,7 +144,7 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
   Abilities: `abilities.json` (trigger/effect/target; magnitude `x` per card; plus
   `costBase`/`costPerX`/`costRamp`, which **only** `tools/cost_check.py` reads).
   Heroes: `heroes.json` (exactly **2 archetypes** each — `HeroLoader` errors otherwise).
-  Also `augments.json`, `borders.json`.
+  Also `augments.json`, `borders.json` (one frame per rarity), `skins.json` (see **Skins** below).
 - **Nothing is live until the user runs `Cards ▸ Pipeline ▸ Import All` in Unity**
   (bakes JSON → `Assets/Resources/Cards/*.asset`, copies abilities/heroes/augments into
   Resources). Always tell the user when a change needs it.
@@ -155,14 +155,20 @@ silent-host detection, clock rebase, invite codes, UPnP parsers, LAN discovery.
   hand-editing card/ability JSON.
 - `python tools/cards.py validate | list | new | set | batch | rename` — run `validate`
   after editing card JSON. Costing is a separate tool; see **Costing audit** below.
+- `python tools/cards.py art` — which cards still need artwork (`--real` lists the finished
+  ones), every alternate art, and the arts whose cost/rules/stats the game doesn't print
+  (paint doesn't follow a rebalance, so look at those after one). Real art today: Giant Ape
+  and Ghost.
 - `python tools/gen_placeholder_art.py` — placeholder card art (guys: stick figure,
-  spells: violet orb), borders, pack art + torn halves, UI fx sprites. Only writes missing
-  files; `--force` regenerates **placeholders only** — it recognises its own output and
-  never touches real art (it once overwrote Giant Ape's real art; restored from git).
-  **That restore didn't work**: `giantape_01__base.png` is today a flat green square (the
-  only 1-colour file of the 51), i.e. the Unity-side `Create Placeholder Art` tint, not the
-  real art. `--force` won't replace it (it isn't this script's output); Card Studio's
-  "Generate placeholder" button will. So there is currently **no real art at all**.
+  spells: violet orb), rarity frames, pack art + torn halves, UI fx sprites. Only writes missing files; `--force` never touches real card art.
+  "Is this real art?" has ONE answer, `art_status()`: it compares **pixels** against
+  `PLACEHOLDER_PRINTS`, the fingerprint of every filler picture ever drawn. Redraw a
+  placeholder and it stops until you add the new fingerprint, so filler can't start passing
+  for real art. (Unity's own `Create Placeholder Art` menu made flat squares no tool could
+  recognise; it's gone.)
+- **Import settings apply themselves** (`Editor/ArtImportRules.cs`) to everything under
+  `GameData/art/` and `Resources/UI/`: sprite, no power-of-two resize, clean transparent
+  edges, mipmaps on card art and frames. Filter mode is left alone (a portrait is pixel art).
 - `python tools/fire_preview.py out.png [lean=… rise=…]` — numpy port of the fire shader.
 
 ### Card Studio (`tools/card_editor.py` + `tools/carddata.py`)
@@ -206,6 +212,54 @@ That check exists because `entomb` was lost from abilities.json during the costi
 only the stale Resources copy kept Stone Warden working — the next Import All would have
 silently killed it. Restored at `10/10/0` (half of one-sided `discard`, since entomb is
 symmetric).
+
+The **Artwork** box edits one art at a time (picker at the top: `base`, alternates, hero
+skins) and everything in `skins.json` for it. It keeps the WHOLE picture on import — the game
+does the cropping — and shows it with the cropped-off part dimmed, using the chosen layout's
+real window (`carddata.layout_windows()` reads the C# table; `crop_box` mirrors
+`UiSprites.CropRect`). Clicking the picture sets the focus point. Pictures are written the
+moment you drop them; the other fields are saved with the card. Replacing **real** art asks
+first (default No); filler doesn't. The list's third filter shows only cards that need art.
+
+### Skins, alt arts and full arts (`Assets/GameData/skins.json`)
+An **art** is a picture plus, optionally, an entry here with the same `cardId` + `artId`. It
+changes how a card LOOKS and what it is called, never its rules (so no fingerprint, no
+`NetProtocol` bump). Every field but the two ids is optional:
+
+    { "cardId": "zap_01", "artId": "berserker", "hero": "berserker", "name": "Rend",
+      "flavor": "...", "layout": "fullart", "hide": ["cost", "rules"], "focusX": 0.5, "focusY": 0.3 }
+
+- **Plain alt art** = just `art/cards/knight_01__alt.png`, no entry. **Hero skin** = `hero`
+  set. **Fancy alt** = name/flavor/layout/hide without `hero`. An entry for `base` gives the
+  normal art flavor text or a focus point. An entry with no picture yet borrows the base
+  art's picture, layout and `hide`, but already uses its own name and flavor text.
+- **Which art shows** (`CardSkinLibrary.PickArt`): the owner's hero skin (always on) → the
+  copy's `CardInstance.ArtId` → `base`. The owner's hero comes from
+  `CardSkinLibrary.HeroOfPlayer`, set once by `GameController`. **Nothing sets `ArtId` yet**
+  except F1 (each alternate art has its own Give row, `"cardId:artId"`): a collection screen
+  is meant to. Hero skins beating a chosen art is a decision to revisit then.
+- **The text box writes itself** (`Client/View/CardText.cs`): one KEYWORD per ability
+  (granted ones too), then the card's `description`, then the art's flavor text in italics.
+  Keywords only, by the user's choice: what an ability does is written out in ONE place, the
+  explanation that opens when it's clicked. `CardText.Keyword` adds the number only if the
+  ability's text uses `{X}` ("Defend 2", "Pierce"; `{X}0%` gives "Dodge 50%"). So a `description` holds ONLY what abilities can't say — spell effects, a
+  conjure, "Aquatic." — and never a list of keywords; `cards.py validate` warns when one
+  repeats an ability, or when a spell/conjure has no text at all. In an ability's own
+  description, `{X}` is the number and "card(s)" becomes card/cards to match it.
+- **A renamed card always shows its real name too**, small under the new one and in the
+  hover panel. A description that says the card's own name writes `{name}` (none does today).
+- **`hide`** = what the game doesn't print: `name`, `cost`, `rules`, `stats`,
+  `frame`. Never at the truth's expense (`CardView.Bind`): attack/health always print in
+  play, and a hidden number appears as soon as it differs from the card's normal one.
+- **Layouts** are the `Layouts` table in `Editor/CardViewPrefabBuilder.cs`: `default`,
+  `fullart` (tall window, rules on a plate over it), `fullcard` (the picture is the card).
+  **Never edit the card prefabs by hand** — change the table and run `Cards ▸ Setup ▸ Build
+  Card Layouts` (Import All only builds ones that are missing). `CardView` copes with any
+  part a layout leaves out. A label on a plate is the plate's child; they hide together.
+- **Frame = rarity.** A card's class is not drawn on it (the class badge was tried and
+  removed); the hover panel names it. Rarity colours live in `Client/View/CardPalette.cs`,
+  with a copy in `gen_placeholder_art.py` for the drawn frames and packs.
+- `cards.py validate` checks every entry. `CardGallery` shows every art of every card.
 
 ### Costing audit (`tools/cost_check.py`)
 **Advisory only** — it reports and filters, never edits a card, never blocks authoring,
@@ -291,7 +345,7 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
 - **New ability effect**: add to `AbilityEffect` enum, wire it in `CommandResolver`
   (effects are hand-wired, e.g. `AddCardsToEnemyDeck`), add to `abilities.json`
   (optional `cardId` field for card-creating effects), describe it in
-  `CardPreviewLayer.TriggerText`/`AbilityRow` if it needs a special hover explanation.
+  `CardPreviewLayer.TriggerText`/`EffectRows` if it needs a special hover explanation.
 - **Token / non-collectible card**: tag `"token"` → excluded from shop, draft, conjure,
   random starter decks, empty-deck draws (`CardDefinition.IsToken`). Example: `clutter_01`.
 - **New pack**: edit `tools/packs/catalog.py` (or use Pack Studio) and run
@@ -299,8 +353,8 @@ look. Conjure *filters* and `spellTarget` aren't priced at all.
 - **Rarity**: `Common < Rare < Epic < Mythic < Legendary` — an **ordinal enum** stored as
   ints in `.asset` files. Inserting one shifts later values; renumber affected assets
   (borders' `RarityForDefault`, card `Rarity`, conjure filters). Lists of rarities live in
-  CardPoolRoller, PackRoller (`RaritiesLowToHigh`), `tools/packs/model.py`, AugmentView,
-  ShopView.RarityColor, `cards.py`, `tools/costing.json`, `borders.json`.
+  CardPoolRoller, PackRoller (`RaritiesLowToHigh`), `tools/packs/model.py`, CardPalette,
+  AugmentView, `cards.py`, `tools/costing.json`, `borders.json`.
 
 
 ## Card packs (v2 — Python-authored, C#-compiled)
@@ -460,7 +514,7 @@ assuming a pack field does anything.**
   pack. A slot names a pack or holds a filtered pool; a pool picks by `shop_weight`
   (0 = never), unreachable tier weights are dropped and reported, and a slot that matches
   nothing is **left out** rather than substituted. Pack weights (Free 650/300/40/8/2
-  per-mille = 65/30/4/0.8/0.2%; Rare 10/75/10/0/5; Legendary 0/25/50/18/7; Test one each of
+  per-mille = 65/30/4/0.8/0.2%; Rare 0/75/10/10/5; Legendary 0/25/50/18/7; Test one each of
   Rare/Epic/Mythic/Legendary, local only) are relative to their own pack's total, so a pack
   needing sub-1% odds can use a per-mille scale. **Prices are model-computed per hero**
   (`PackPricing`, see Card packs below); the dead `packPricing` block that used to sit in
@@ -668,18 +722,35 @@ You normally **cannot** run Unity batch mode or the Test Runner. Instead:
    `ScriptableObject.CreateInstance` / `JsonUtility` fail with "ECall" — only Unity's
    Test Runner can run those, so read them for assumptions your change breaks
    (e.g. the interlude-order change broke two `AugmentTests` this way).
-3. **Visuals**: shaders (`Assets/Resources/Shaders/*.shader`) only compile inside Unity —
+3. **The real thing, on a copy**: Unity only locks the project it has open. Mirror
+   `Assets`/`Packages`/`ProjectSettings` to a scratch folder and run that in batch mode — the
+   whole Test Runner (`-runTests -testPlatform EditMode -nographics`, no `-quit`), an Import
+   All, even a played match rendered to PNGs (`-force-d3d11`, a camera with a RenderTexture,
+   canvases switched to ScreenSpaceCamera; unpause every frame, since a startup error in
+   Unity's own search indexer pauses play mode). Copy back only the files you meant to change.
+4. **Visuals**: shaders (`Assets/Resources/Shaders/*.shader`) only compile inside Unity —
    prototype the maths in numpy/PIL and look at rendered frames before porting
    (that's how `CardFire.shader` and the pack-rip storyboard were tuned).
-4. Always tell the user what was **not** run (Unity Test Runner, in-game visuals).
+5. Always tell the user what was **not** run (Unity Test Runner, in-game visuals).
 
 ## UI / FX notes
 
 - `UiSprites` loads `Resources/UI/**` PNGs as textures → runtime sprites (works whatever
   the import type), provides 9-sliced rounded panels and a shared **additive** material.
-- `CardPreviewLayer`: hover enlarge everywhere; click-to-inspect (board, hand, draft —
-  not shop, where click buys) with hoverable effect rows explaining abilities/conjure and
-  picturing created cards.
+- `CardPreviewLayer`: **hover** any card = enlarged copy + a panel with its stats, text and
+  ability NAMES (so an art that prints no text is still readable). **Click** pins both in
+  place: each ability is a button, and only pressing it shows what the ability does,
+  picturing any card it creates. Where a left click already means something (choosing a pack
+  card, a tutor pick, a forced discard), a **right click** pins instead
+  (`Attach(pinOnClick: false)` → `CardHoverTarget.LeftClickTaken`). The pin is by instance
+  id and survives redraws, so an opponent's move doesn't close it; it closes on a click elsewhere
+  (`PointerPressRelay` — nothing blocks the board, so that click still does its job), the
+  start of a drag, a hot-seat handover, or keep/cut in the draft. The draft's centre card is
+  already big, so it gets the panel only (`textOnly`).
+- `UiSprites.Crop` is how a picture fills a window: cropped around the art's focus point,
+  never stretched, cached.
+- **Panels meant to be read over other things are fully opaque.** The project blends in
+  linear space, where 97% opaque over a white card is a visible grey smudge.
 - `PackCardFx` (per pack card): flip, rarity tells, `CardFire` shader ring + embers +
   shockwave for Legendary, deal-out animation. `PackRipFx`: the rip.
 - `BoardView`: Arena/PvZ-Heroes-style board — opponent hand as fanned card backs under

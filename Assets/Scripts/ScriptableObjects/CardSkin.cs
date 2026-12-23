@@ -26,6 +26,36 @@ namespace Game.Cards {
         public CardBorder Border;
         public CardLayout Layout;
 
+        /// <summary>The art that supplies the PICTURE when Art has none of its own
+        /// yet (the card's base art). Null = Art draws itself.</summary>
+        public CardArt StandIn;
+
+        CardArt Pictured => StandIn != null ? StandIn : Art;
+
+        public Sprite Image => Pictured != null ? Pictured.Image : null;
+        public Vector2 Focus => Pictured != null ? Pictured.Focus : new Vector2(0.5f, 0.5f);
+
+        /// <summary>Whether the picture being shown asked the game not to print a
+        /// part. It follows the PICTURE, not the art: a cost painted into a picture
+        /// that doesn't exist yet can't be read off the one standing in for it.</summary>
+        public bool Hides(CardPart part) => Pictured != null && (Pictured.Hide & part) != 0;
+
+        /// <summary>What this copy of the card is called.</summary>
+        public string NameFor(CardDefinition card) =>
+            Art != null && !string.IsNullOrWhiteSpace(Art.DisplayName) ? Art.DisplayName
+            : card != null ? card.DisplayName : null;
+
+        /// <summary>True when the art gives the card a different name, so the
+        /// original has to be shown alongside it.</summary>
+        public bool Renames(CardDefinition card) => card != null && NameFor(card) != card.DisplayName;
+
+        /// <summary>The rules text, with {name} filled in — so a card that talks
+        /// about itself uses the name printed on it.</summary>
+        public string RulesFor(CardDefinition card) =>
+            (card != null ? card.Description ?? "" : "").Replace("{name}", NameFor(card) ?? "");
+
+        public string Flavor => Art != null ? Art.FlavorText : null;
+
         public bool IsValid(out string error) {
             error = null;
             if (Border != null && !Border.IsCompatibleWith(Art)) {

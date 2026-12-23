@@ -7,8 +7,10 @@ using UnityEngine.UI;
 namespace Game.Client.View
 {
     /// <summary>
-    /// Debug view: spawns every card in the database into a scrollable grid.
-    /// The end-to-end smoke test that data, art, skins, and rendering all work.
+    /// Debug view: spawns every card in the database, in every art it has, into a
+    /// scrollable grid. The end-to-end smoke test that data, art, skins, and
+    /// rendering all work — and the only place to see an alternate art before the
+    /// game has a collection screen.
     ///
     /// Usage: empty scene -> empty GameObject -> add this component -> press Play.
     /// It builds its own Canvas if you don't assign Content.
@@ -27,18 +29,24 @@ namespace Game.Client.View
 
             if (Content == null) Content = BuildCanvasGrid();
 
-            int spawned = 0;
+            int spawned = 0, wanted = 0;
             foreach (var def in db.All)
             {
-                if (!CardFactory.TryCreate(state, def, ownerId: 0, out var inst, out string error))
+                var arts = skins.ArtsFor(def.CardId);
+                for (int i = 0; i < Mathf.Max(1, arts.Count); i++)   // a card with no art still gets its cell
                 {
-                    Debug.LogError($"CardGallery: {error}");
-                    continue;
+                    wanted++;
+                    string artId = i < arts.Count ? arts[i].ArtId : null;
+                    if (!CardFactory.TryCreate(state, def, ownerId: 0, out var inst, out string error, artId))
+                    {
+                        Debug.LogError($"CardGallery: {error}");
+                        continue;
+                    }
+                    if (CardViewFactory.Spawn(inst, Content, db, skins) != null) spawned++;
                 }
-                if (CardViewFactory.Spawn(inst, Content, db, skins) != null) spawned++;
             }
-            Debug.Log($"CardGallery: spawned {spawned}/{db.All.Count} card(s). " +
-                      (spawned == 0 ? "Run Cards > Pipeline > Import All and Cards > Setup > Build Default Card Prefab." : ""));
+            Debug.Log($"CardGallery: spawned {spawned}/{wanted} card(s) and arts. " +
+                      (spawned == 0 ? "Run Cards > Pipeline > Import All in Unity first." : ""));
         }
 
         static Transform BuildCanvasGrid()

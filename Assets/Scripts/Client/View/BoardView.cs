@@ -1250,7 +1250,7 @@ namespace Game.Client.View
             {
                 var def = AugmentCatalogRuntime.Get(augmentId);
                 string name = def?.DisplayName ?? augmentId;
-                string color = Hex(def != null ? AugmentView.RarityColor(def.Rarity) : TextBright);
+                string color = Hex(def != null ? CardPalette.OfRarity(def.Rarity) : TextBright);
                 var entry = AddLabel(_augmentContent, "Augment", Vector2.zero, Vector2.one, 14, TextAnchor.UpperLeft);
                 entry.horizontalOverflow = HorizontalWrapMode.Wrap;
                 entry.text = $"<b><color=#{color}>{name.ToUpperInvariant()}</color></b>\n" +
@@ -1304,7 +1304,7 @@ namespace Game.Client.View
                 _eventBanner.SetActive(false);
                 _turnPopup.SetActive(false);
                 _announcements.Clear();
-                _preview.CloseInspect();
+                _preview.Unpin();
             }
         }
 
@@ -1322,6 +1322,10 @@ namespace Game.Client.View
         /// button's enabled state.</param>
         public void Redraw(GameState state, int viewerPlayerId)
         {
+            // Hot-seat handover: a pinned hand card belongs to the player who just
+            // left the screen, and the other one must not read it.
+            if (viewerPlayerId != _lastViewerPlayerId) _preview.Unpin();
+
             _lastState = state;
             _lastViewerPlayerId = viewerPlayerId;
             ClearDropPreview();   // slots are about to be rebuilt/retinted from scratch
@@ -1603,11 +1607,11 @@ namespace Game.Client.View
                 // Slot containers persist across redraws, so this just points
                 // the existing hover target at whatever occupies the slot now —
                 // null for an empty slot, which previews nothing.
-                _preview.Attach(_slotContainers[lane, screenRow, slot].gameObject, card, inspectOnClick: true);
+                _preview.Attach(_slotContainers[lane, screenRow, slot].gameObject, card, pinOnClick: true, inPlay: true);
 
                 if (card == null) continue;
 
-                var view = CardViewFactory.Spawn(card, cardHolder, _db, _skins);
+                var view = CardViewFactory.Spawn(card, cardHolder, _db, _skins, inPlay: true);
                 if (view == null) continue;
                 PlaceCardView(view, SlotScale);
                 _boardViews[card.InstanceId] = (RectTransform)view.transform;
@@ -1655,7 +1659,7 @@ namespace Game.Client.View
             float cardW = CardW * HandScale + 8, cardH = CardH * HandScale + 8;
 
             // Owing a hand choice (Trasher's trash, Discard...): clicking a hand card
-            // makes the choice instead of inspecting it, and the whole hand is
+            // makes the choice instead of pinning it, and the whole hand is
             // ringed red (discard) or gold (put on top of the deck).
             bool choosing = player.HasPendingHandChoice;
             RedrawChoicePrompt(player);
@@ -1727,7 +1731,7 @@ namespace Game.Client.View
                 // knows the definition, so the drag doesn't have to look it up.
                 drag.IsSpell = isSpell;
 
-                _preview.Attach(wrapper, card, inspectOnClick: !choosing);   // choosing: the click picks it
+                _preview.Attach(wrapper, card, pinOnClick: !choosing);   // choosing: the click picks it
 
                 var view = CardViewFactory.Spawn(card, tilt, _db, _skins);
                 if (view != null)

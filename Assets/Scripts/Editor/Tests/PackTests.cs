@@ -271,13 +271,13 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void RarePack_UnreachableLegendaryWeight_IsDroppedAndReported()
+        public void RarePack_UnreachableWeights_AreDroppedAndReported()
         {
-            // No Mage legendaries exist. Packs v2 has no fallback chains, so the
-            // 5% legendary slice is simply never rolled: the weight is dropped
-            // and the rest renormalized, which keeps the pack full without
-            // inventing a substitute. The content gap is reported instead of
-            // being papered over — see PackRoller.
+            // No Mage mythics or legendaries exist. Packs v2 has no fallback
+            // chains, so those slices (10% and 5%) are simply never rolled: the
+            // weights are dropped and the rest renormalized, which keeps the pack
+            // full without inventing a substitute. The content gaps are reported
+            // instead of being papered over — see PackRoller.
             var state = NewGameInShop(stockBonus: 200);   // deep enough for 60 buys
             var p0 = state.Players[0];
             var seen = new List<string>();
@@ -290,20 +290,20 @@ namespace Game.Core.Tests
                 var events = Submit(state, new BuyPackCommand(0, PackCatalog.Get("rare").Id));
                 AssertNoRejections(events);
                 var thisPack = events.OfType<PackContentWarningEvent>().ToList();
-                Assert.AreEqual(1, thisPack.Count,
-                    "four identical slots hit one gap - it must be reported ONCE, not per slot");
+                Assert.AreEqual(2, thisPack.Count,
+                    "four identical slots hit two gaps - each must be reported ONCE, not per slot");
                 warnings.AddRange(thisPack);
                 Assert.AreEqual(4, p0.OpenPack.Count, "always a full pack");
                 seen.AddRange(p0.OpenPack.Select(c => c.DefinitionId));
                 Submit(state, new ResolvePackCommand(0, new int[0]));
             }
             Assert.IsTrue(seen.All(id => id.StartsWith("mage_")), "never an off-class card");
-            Assert.IsFalse(seen.Any(id => id.Contains("legendary")), "no legendary can be produced");
+            Assert.IsFalse(seen.Any(id => id.Contains("legendary") || id.Contains("mythic")), "neither can be produced");
             Assert.IsTrue(seen.Any(id => id.StartsWith("mage_epic_")));
             Assert.Greater(seen.Count(id => id.StartsWith("mage_rare_")), seen.Count(id => id.StartsWith("mage_common_")),
                            "a Rare pack is mostly Rares");
-            Assert.IsNotEmpty(warnings, "the unreachable Legendary weight is reported");
-            Assert.IsTrue(warnings.All(w => w.Detail.Contains("Legendary")));
+            Assert.AreEqual(60, warnings.Count(w => w.Detail.Contains("Legendary")), "once per pack");
+            Assert.AreEqual(60, warnings.Count(w => w.Detail.Contains("Mythic")), "once per pack");
         }
 
         /// The five placeholder test cards, one per rarity — tagged like the real ones.

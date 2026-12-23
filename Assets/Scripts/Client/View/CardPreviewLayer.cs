@@ -5,31 +5,50 @@ using Game.Cards;
 using Game.Core.Abilities;
 using Game.Core.State;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Game.Client.View
 {
     /// <summary>
-    /// A floating, enlarged copy of whatever card the pointer is over
-    /// (Marvel Snap / PvZ Heroes style).
+    /// Reading a card. HOVER any card and an enlarged copy floats over it with its
+    /// stats, text and ability names beside it — so a card whose art leaves the
+    /// text off can still be read. CLICK it and the same picture stays put: each
+    /// ability becomes a button, and what the ability does is written out only once
+    /// it's pressed. The board underneath stays visible and usable. Clicking the
+    /// card again, or anywhere else, closes it.
     ///
     /// Build() it near-last under a screen's canvas so it draws above that
-    /// screen's content, then Attach() it to each card cell. Shared by
-    /// ShopView and BoardView so hovering reads identically in the shop, in
-    /// hand, and on the board.
+    /// screen's content, then Attach() it to each card cell. Shared by the board,
+    /// the hand, the shop and the draft, so reading works identically everywhere.
     ///
-    /// The preview is spawned through the normal CardViewFactory, so it always
-    /// shows exactly what the small cell shows — bounty included — just big
-    /// enough to actually read.
+    /// The enlarged card is spawned through the normal CardViewFactory, so it
+    /// always shows exactly what the small cell shows, just bigger.
     /// </summary>
     public class CardPreviewLayer
     {
         const float CardW = 240f, CardH = 336f;
 
+        // ------------------------------------------------------ easily changeable
+        // Copy + text + explanation, side by side, have to fit in HALF the screen
+        // from a card in the middle: 156 + 340 + 310 + the gaps = 830 of 960.
+        const float TextW = 340f;
+        const float DetailW = 310f;
+        const float Gap = 12f;
+        const float Margin = 12f;            // never closer than this to the screen's edge
+        const float CreatedCardScale = 0.9f; // the card an ability creates, in its explanation
+
         static readonly Color ReticleColor = new Color(1f, 0.85f, 0.4f, 0.95f);
+        // Solid: colours blend in linear space here, so even 3% see-through lets a
+        // white card behind the panel show up as grey smudges under small text.
+        static readonly Color PanelColor = new Color(0.07f, 0.08f, 0.12f, 1f);
+        static readonly Color DetailColor = new Color(0.10f, 0.11f, 0.17f, 1f);
+        static readonly Color RowColor = new Color(1f, 1f, 1f, 0.07f);
+        static readonly Color RowOpenColor = new Color(0.95f, 0.76f, 0.31f, 0.22f);
+        const string DimHex = "A0A8B8";
+        const string KeywordHex = CardText.KeywordHex;
 
         RectTransform _canvasRect;
-        RectTransform _root;
         CardDatabase _db;
         CardSkinLibrary _skins;
         float _scale;
@@ -41,33 +60,34 @@ namespace Game.Client.View
         GameObject _reticle;
         RectTransform _reticleRect;
 
-        // Click-to-inspect: a dimmed full-screen layer with the card blown up
-        // and its full rules text (abilities spelled out) beside it. Any click
-        // closes it. Survives redraws on purpose, so an opponent's action
-        // online doesn't yank it away mid-read.
-        const float InspectScale = 1.9f;
-        RectTransform _inspectRoot;
-        RectTransform _inspectCardHolder;
-        RectTransform _inspectLines;   // header text + one hoverable row per effect
+        RectTransform _hoverLayer;
+        RectTransform _pinLayer;      // under the hover layer: other cards stay readable while one is pinned
+        Pin _pin;                     // null = nothing pinned
 
-        // Hovering an effect row opens this beside the text panel: what the
-        // effect does in plain words, plus a picture of the card it creates.
-        RectTransform _detailPanel;
-        Text _detailText;
-        RectTransform _detailCardHolder;
+        /// <summary>The card being read. Survives redraws on purpose, so an
+        /// opponent's move doesn't yank it away mid-sentence; Attach() hands it the
+        /// card's current numbers as the board is rebuilt.</summary>
+        class Pin
+        {
+            public CardInstance Card;
+            public Rect Cell;         // where the small card was, on the canvas
+            public bool InPlay;
+            public bool TextOnly;
+            public int OpenRow = -1;  // which ability is explained (-1 = none)
+        }
 
-        static readonly Color RowHoverColor = new Color(1f, 1f, 1f, 0.08f);
-        const string DimHex = "A0A8B8";
-        const string KeywordHex = "F2C14E";
-
-        /// <summary>One hoverable effect line: what the row says, and what its
-        /// detail panel explains (plus, optionally, the card it creates).</summary>
+        /// <summary>One thing the card does: its name, which is all the row says, and
+        /// the explanation a click opens (plus, optionally, the card it creates).</summary>
         class EffectRow
         {
             public string Label;
             public string Detail;
             public CardDefinition CreatesCard;
         }
+
+        // ------------------------------------------------------------------
+        // Build and attach
+        // ------------------------------------------------------------------
 
         public void Build(Transform canvas, CardDatabase db, CardSkinLibrary skins, float scale = 1.3f)
         {
@@ -77,102 +97,267 @@ namespace Game.Client.View
             _scale = scale;
 
             BuildReticle(canvas);
-
-            var go = new GameObject("HoverPreview", typeof(RectTransform));
-            _root = (RectTransform)go.transform;
-            _root.SetParent(canvas, false);
-            _root.anchorMin = Vector2.zero;
-            _root.anchorMax = Vector2.one;
-            _root.offsetMin = Vector2.zero;
-            _root.offsetMax = Vector2.zero;
-            go.SetActive(false);
-
-            BuildInspect(canvas);   // after the hover preview, so it draws on top
+            _pinLayer = BuildLayer(canvas, "PinnedCard");
+            _pinLayer.gameObject.AddComponent<PointerPressRelay>().Pressed = OnPressed;
+            _hoverLayer = BuildLayer(canvas, "HoverPreview");
         }
 
-        void BuildInspect(Transform canvas)
+        static RectTransform BuildLayer(Transform canvas, string name)
         {
-            var go = new GameObject("CardInspect", typeof(RectTransform), typeof(Image), typeof(Button));
-            _inspectRoot = (RectTransform)go.transform;
-            _inspectRoot.SetParent(canvas, false);
-            _inspectRoot.anchorMin = Vector2.zero;
-            _inspectRoot.anchorMax = Vector2.one;
-            _inspectRoot.offsetMin = Vector2.zero;
-            _inspectRoot.offsetMax = Vector2.zero;
-            go.GetComponent<Image>().color = new Color(0f, 0f, 0f, 0.78f);   // also blocks the board underneath
-            go.GetComponent<Button>().onClick.AddListener(CloseInspect);
-
-            var holder = new GameObject("Card", typeof(RectTransform));
-            _inspectCardHolder = (RectTransform)holder.transform;
-            _inspectCardHolder.SetParent(_inspectRoot, false);
-            _inspectCardHolder.anchorMin = _inspectCardHolder.anchorMax = new Vector2(0.5f, 0.5f);
-            _inspectCardHolder.anchoredPosition = new Vector2(-270f, 0f);
-            _inspectCardHolder.sizeDelta = Vector2.zero;
-
-            var panel = new GameObject("TextPanel", typeof(RectTransform), typeof(Image));
-            var panelRect = (RectTransform)panel.transform;
-            panelRect.SetParent(_inspectRoot, false);
-            panelRect.anchorMin = panelRect.anchorMax = new Vector2(0.5f, 0.5f);
-            panelRect.anchoredPosition = new Vector2(300f, 0f);
-            panelRect.sizeDelta = new Vector2(560f, 600f);
-            var panelImage = panel.GetComponent<Image>();
-            panelImage.color = new Color(0.07f, 0.08f, 0.12f, 0.97f);
-            panelImage.raycastTarget = false;
-
-            var lines = new GameObject("Lines", typeof(RectTransform), typeof(VerticalLayoutGroup));
-            _inspectLines = (RectTransform)lines.transform;
-            _inspectLines.SetParent(panelRect, false);
-            _inspectLines.anchorMin = Vector2.zero;
-            _inspectLines.anchorMax = Vector2.one;
-            _inspectLines.offsetMin = new Vector2(28f, 24f);
-            _inspectLines.offsetMax = new Vector2(-28f, -24f);
-            var layout = lines.GetComponent<VerticalLayoutGroup>();
-            layout.childAlignment = TextAnchor.UpperLeft;
-            layout.spacing = 6f;
-            layout.childControlWidth = true;
-            layout.childControlHeight = true;
-            layout.childForceExpandWidth = true;
-            layout.childForceExpandHeight = false;
-
-            BuildDetailPanel(_inspectRoot);
-            go.SetActive(false);
+            var rect = (RectTransform)new GameObject(name, typeof(RectTransform)).transform;
+            rect.SetParent(canvas, false);
+            rect.anchorMin = Vector2.zero;
+            rect.anchorMax = Vector2.one;
+            rect.offsetMin = Vector2.zero;
+            rect.offsetMax = Vector2.zero;
+            rect.gameObject.SetActive(false);
+            return rect;
         }
 
-        void BuildDetailPanel(Transform parent)
+        /// <summary>
+        /// Makes hovering this cell preview <paramref name="card"/>. Reuses an
+        /// existing hover component, so calling it every redraw just refreshes
+        /// which card a persistent cell (a board slot) points at. Pass a null
+        /// card for an empty cell — hovering it then previews nothing.
+        /// </summary>
+        /// <param name="pinOnClick">A click pins the card. Leave it off for cells
+        /// whose click already means something (choosing a pack card): there, a
+        /// RIGHT click pins it instead, so abilities can be looked up everywhere.</param>
+        /// <param name="inPlay">The card is on the board (see CardViewFactory).</param>
+        /// <param name="textOnly">The cell is already big enough to read, so show
+        /// only the text beside it, not another copy of the card.</param>
+        public void Attach(GameObject cell, CardInstance card, bool pinOnClick = false,
+                           bool inPlay = false, bool textOnly = false)
         {
-            var go = new GameObject("EffectDetail", typeof(RectTransform), typeof(Image));
-            _detailPanel = (RectTransform)go.transform;
-            _detailPanel.SetParent(parent, false);
-            _detailPanel.anchorMin = _detailPanel.anchorMax = new Vector2(0.5f, 0.5f);
-            _detailPanel.pivot = new Vector2(0f, 0.5f);
-            _detailPanel.anchoredPosition = new Vector2(596f, 0f);   // just right of the text panel
-            _detailPanel.sizeDelta = new Vector2(330f, 560f);
-            var image = go.GetComponent<Image>();
-            image.color = new Color(0.10f, 0.11f, 0.17f, 0.98f);
-            image.raycastTarget = false;
+            if (cell == null || _hoverLayer == null) return;
 
-            _detailText = NewText(_detailPanel, "Text", 19);
-            var textRect = _detailText.rectTransform;
-            textRect.anchorMin = new Vector2(0f, 1f);
-            textRect.anchorMax = new Vector2(1f, 1f);
-            textRect.pivot = new Vector2(0.5f, 1f);
-            textRect.offsetMin = new Vector2(18f, -190f);
-            textRect.offsetMax = new Vector2(-18f, -16f);
+            var hover = cell.GetComponent<CardHoverTarget>();
+            if (hover == null) hover = cell.AddComponent<CardHoverTarget>();
 
-            var holder = new GameObject("CreatedCard", typeof(RectTransform));
-            _detailCardHolder = (RectTransform)holder.transform;
-            _detailCardHolder.SetParent(_detailPanel, false);
-            _detailCardHolder.anchorMin = _detailCardHolder.anchorMax = new Vector2(0.5f, 0f);
-            _detailCardHolder.anchoredPosition = new Vector2(0f, 185f);
-            _detailCardHolder.sizeDelta = Vector2.zero;
+            hover.Card = card;
+            hover.HoverEnter = (c, rect) => Show(c, rect, pinOnClick, inPlay, textOnly);
+            hover.HoverExit = Hide;
+            hover.Click = (c, rect) => TogglePin(c, rect, inPlay, textOnly);
+            hover.LeftClickTaken = !pinOnClick;
 
-            go.SetActive(false);
+            // The pinned card is still around: keep what's on screen true to it.
+            // (Matched by id: online, the whole state is replaced every update.)
+            if (_pin != null && card != null && card.InstanceId == _pin.Card.InstanceId)
+            {
+                _pin.Card = card;
+                _pin.InPlay = inPlay;
+                DrawPin();
+            }
+        }
+
+        /// <summary>Turns previewing off entirely — used while a card is mid-drag,
+        /// where a giant card under the cursor is only ever in the way.</summary>
+        public void SetSuppressed(bool suppressed)
+        {
+            _suppressed = suppressed;
+            if (!suppressed) return;
+            Hide();
+            Unpin();
+        }
+
+        // ------------------------------------------------------------------
+        // Hover
+        // ------------------------------------------------------------------
+
+        void Show(CardInstance card, RectTransform cell, bool pinOnClick, bool inPlay, bool textOnly)
+        {
+            if (_hoverLayer == null || _suppressed) return;
+            Hide();
+            if (card == null) return;
+            if (_pin != null && _pin.Card.InstanceId == card.InstanceId) return;   // already on screen
+
+            Rect at = CellRect(cell);
+            if (!textOnly) PlaceReticle(at);
+            Draw(_hoverLayer, card, at, inPlay, textOnly, null, pinOnClick ? "Click" : "Right-click");
+
+            // The preview must never eat the pointer: hovering it would fire
+            // OnPointerExit on the cell keeping it open, and flicker forever.
+            foreach (var graphic in _hoverLayer.GetComponentsInChildren<Graphic>(true))
+                graphic.raycastTarget = false;
+        }
+
+        public void Hide()
+        {
+            if (_reticle != null) _reticle.SetActive(false);
+            CloseLayer(_hoverLayer);
+        }
+
+        // ------------------------------------------------------------------
+        // Pin
+        // ------------------------------------------------------------------
+
+        void TogglePin(CardInstance card, RectTransform cell, bool inPlay, bool textOnly)
+        {
+            if (card == null || _suppressed) return;
+            bool same = _pin != null && _pin.Card.InstanceId == card.InstanceId;
+            Hide();
+            Unpin();
+            if (same) return;
+            _pin = new Pin { Card = card, Cell = CellRect(cell), InPlay = inPlay, TextOnly = textOnly };
+            DrawPin();
+        }
+
+        public void Unpin()
+        {
+            _pin = null;
+            CloseLayer(_pinLayer);
+        }
+
+        void DrawPin()
+        {
+            Draw(_pinLayer, _pin.Card, _pin.Cell, _pin.InPlay, _pin.TextOnly, _pin, null);
+        }
+
+        /// <summary>
+        /// The pointer went down somewhere while a card is pinned. Nothing blocks
+        /// the board, so the press also does whatever it would have done anyway;
+        /// this only decides whether the player is finished reading.
+        /// </summary>
+        void OnPressed(Vector2 screenPoint)
+        {
+            if (_pin == null) return;
+            var events = EventSystem.current;
+            var hits = new List<RaycastResult>();
+            if (events != null)
+                events.RaycastAll(new PointerEventData(events) { position = screenPoint }, hits);
+
+            if (hits.Count > 0)
+            {
+                var top = hits[0].gameObject.transform;
+                if (top.IsChildOf(_pinLayer)) return;   // using the panel itself
+                // Another card: its own click pins that one instead (or, on the same
+                // card, closes this), and a drag closes it through SetSuppressed.
+                var target = top.GetComponentInParent<CardHoverTarget>();
+                if (target != null && target.Card != null && !target.LeftClickTaken) return;
+            }
+            else if (OverPin(screenPoint)) return;      // the board is ignoring clicks (an animation is playing)
+            Unpin();
+        }
+
+        bool OverPin(Vector2 screenPoint)
+        {
+            foreach (Transform child in _pinLayer)
+                if (child.gameObject.activeSelf
+                    && RectTransformUtility.RectangleContainsScreenPoint((RectTransform)child, screenPoint))
+                    return true;
+            return false;
+        }
+
+        // ------------------------------------------------------------------
+        // Drawing the card, its text, and one open explanation
+        // ------------------------------------------------------------------
+
+        /// <param name="pin">Set when drawing the pinned card: its abilities are
+        /// buttons and one of them may be open. Null for a hover.</param>
+        /// <param name="pinWith">On a hover: what pins this card, "Click" or "Right-click".</param>
+        void Draw(RectTransform layer, CardInstance card, Rect cell, bool inPlay, bool textOnly, Pin pin, string pinWith)
+        {
+            ClearChildren(layer);
+            layer.gameObject.SetActive(true);   // before the text goes in: only active layouts can be measured
+
+            Rect shown = cell;
+            if (!textOnly)
+            {
+                shown = CopyRect(cell);
+                AddCard(layer, card, shown.center, _scale, inPlay);
+            }
+
+            // Text goes toward the middle of the screen, where there is always room
+            // for the explanation after it.
+            int side = cell.center.x <= 0f ? 1 : -1;
+
+            var def = _db?.Get(card.DefinitionId);
+            var skin = _skins != null ? _skins.Resolve(def, card) : new CardSkin();
+            var rows = EffectRows(card, def);
+
+            var panel = AddPanel(layer, "Text", TextW, PanelColor);
+            NewText(panel, "Header", 17).text = DescribeHeader(card, def, skin);
+            for (int i = 0; i < rows.Count; i++) AddEffectRow(panel, rows[i], i, pin);
+            if (!string.IsNullOrWhiteSpace(skin.Flavor))
+                NewText(panel, "Flavor", 15).text = $"<i><color=#{DimHex}>{skin.Flavor}</color></i>";
+            if (!(def is SpellCardDefinition) && card.KillRewardGold > 0)
+                NewText(panel, "Bounty", 15).text = $"<color=#{DimHex}>Bounty: {card.KillRewardGold} gold</color>";
+
+            string hint = pin != null
+                ? (rows.Count > 0 ? "Click an ability to see what it does. " : "") + "Click anywhere else to close."
+                : $"{pinWith} the card to keep this open" + (rows.Count > 0 ? " and look up its abilities." : ".");
+            NewText(panel, "Hint", 13).text = $"<color=#707888>{hint}</color>";
+            float edge = side > 0 ? shown.xMax + Gap : shown.xMin - Gap;
+            Place(panel, edge, shown.yMax, side);
+
+            if (pin == null || pin.OpenRow < 0 || pin.OpenRow >= rows.Count) return;
+            var open = rows[pin.OpenRow];
+            var detail = AddPanel(layer, "Explanation", DetailW, DetailColor);
+            NewText(detail, "Detail", 17).text = open.Detail;
+            if (open.CreatesCard != null)
+            {
+                var holder = new GameObject("CreatedCard", typeof(RectTransform), typeof(LayoutElement));
+                holder.transform.SetParent(detail, false);
+                holder.GetComponent<LayoutElement>().preferredHeight = CardH * CreatedCardScale;
+                AddCard((RectTransform)holder.transform, PreviewInstance(open.CreatesCard),
+                        Vector2.zero, CreatedCardScale, inPlay: false);
+            }
+            Place(detail, edge + side * (TextW + Gap), panel.anchoredPosition.y, side);
+        }
+
+        void AddCard(RectTransform parent, CardInstance card, Vector2 centre, float scale, bool inPlay)
+        {
+            var view = CardViewFactory.Spawn(card, parent, _db, _skins, inPlay);
+            if (view == null) return;
+            var rect = (RectTransform)view.transform;
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = centre;
+            rect.sizeDelta = new Vector2(CardW, CardH);
+            rect.localScale = new Vector3(scale, scale, 1f);
+            // Never in the pointer's way: the card itself is still underneath, and
+            // clicking or dragging it has to keep working.
+            foreach (var graphic in view.GetComponentsInChildren<Graphic>(true))
+                graphic.raycastTarget = false;
+        }
+
+        /// <summary>A column of text of a fixed width, as tall as what's in it.</summary>
+        static RectTransform AddPanel(RectTransform layer, string name, float width, Color color)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(Image),
+                                    typeof(VerticalLayoutGroup), typeof(ContentSizeFitter));
+            var rect = (RectTransform)go.transform;
+            rect.SetParent(layer, false);
+            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.sizeDelta = new Vector2(width, 0f);
+            UiSprites.MakeRounded(go.GetComponent<Image>(), color, 1.4f);
+
+            var column = go.GetComponent<VerticalLayoutGroup>();
+            column.padding = new RectOffset(18, 18, 16, 16);
+            column.spacing = 8f;
+            column.childControlWidth = column.childControlHeight = true;
+            column.childForceExpandWidth = true;
+            column.childForceExpandHeight = false;
+            go.GetComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            return rect;
+        }
+
+        /// <summary>Puts a filled panel beside something: its near edge at
+        /// <paramref name="x"/>, its top at <paramref name="top"/>, moved up or
+        /// down as needed to stay on screen.</summary>
+        void Place(RectTransform panel, float x, float top, int side)
+        {
+            LayoutRebuilder.ForceRebuildLayoutImmediate(panel);   // its height is only known now
+            float half = _canvasRect.rect.height * 0.5f - Margin;
+            top = Mathf.Min(Mathf.Max(top, panel.rect.height - half), half);
+            panel.pivot = new Vector2(side > 0 ? 0f : 1f, 1f);
+            panel.anchoredPosition = new Vector2(x, top);
         }
 
         static Text NewText(Transform parent, string name, int size)
         {
             var go = new GameObject(name, typeof(RectTransform), typeof(Text));
-            ((RectTransform)go.transform).SetParent(parent, false);
+            go.transform.SetParent(parent, false);
             var text = go.GetComponent<Text>();
             text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             text.fontSize = size;
@@ -185,87 +370,63 @@ namespace Game.Client.View
             return text;
         }
 
-        /// <summary>Opens the inspect view for <paramref name="card"/>: the card
-        /// itself, big, with every line of its rules text readable beside it.</summary>
-        public void Inspect(CardInstance card)
-        {
-            if (_inspectRoot == null || card == null) return;
-
-            Hide();
-            ClearChildren(_inspectCardHolder);
-
-            var view = CardViewFactory.Spawn(card, _inspectCardHolder, _db, _skins);
-            if (view != null)
-            {
-                var rect = (RectTransform)view.transform;
-                rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-                rect.pivot = new Vector2(0.5f, 0.5f);
-                rect.anchoredPosition = Vector2.zero;
-                rect.sizeDelta = new Vector2(CardW, CardH);
-                rect.localScale = new Vector3(InspectScale, InspectScale, 1f);
-                foreach (var graphic in view.GetComponentsInChildren<Graphic>(true))
-                    graphic.raycastTarget = false;   // a click on the card closes too
-            }
-
-            var def = _db?.Get(card.DefinitionId);
-            ClearChildren(_inspectLines);
-            HideEffectDetail();
-
-            NewText(_inspectLines, "Header", 24).text = DescribeHeader(card, def);
-
-            var rows = EffectRows(card, def);
-            if (rows.Count > 0)
-            {
-                NewText(_inspectLines, "EffectsHint", 15).text =
-                    $"<color=#{DimHex}>Hover an effect for details</color>";
-                foreach (var row in rows) AddEffectRow(row);
-            }
-
-            if (!(def is SpellCardDefinition) && card.KillRewardGold > 0)
-                NewText(_inspectLines, "Bounty", 20).text =
-                    $"<color=#{DimHex}>Bounty: {card.KillRewardGold} gold</color>";
-
-            NewText(_inspectLines, "CloseHint", 16).text = "<color=#707888>Click anywhere to close</color>";
-
-            _inspectRoot.gameObject.SetActive(true);
-            _inspectRoot.SetAsLastSibling();
-        }
-
-        public void CloseInspect()
-        {
-            if (_inspectRoot == null) return;
-            HideEffectDetail();
-            ClearChildren(_inspectCardHolder);
-            ClearChildren(_inspectLines);
-            _inspectRoot.gameObject.SetActive(false);
-        }
-
-        /// <summary>Name, type line, live stats and rules text.</summary>
-        static string DescribeHeader(CardInstance card, CardDefinition def)
+        /// <summary>Name (and the card's real one, if a skin renames it), type
+        /// line, live stats and rules text.</summary>
+        static string DescribeHeader(CardInstance card, CardDefinition def, CardSkin skin)
         {
             var sb = new StringBuilder();
-            sb.Append("<size=38><b>").Append(def?.DisplayName ?? card.DefinitionId).Append("</b></size>\n");
+            sb.Append("<size=26><b>").Append(skin.NameFor(def) ?? card.DefinitionId).Append("</b></size>\n");
+            if (skin.Renames(def))
+                sb.Append("<color=#").Append(DimHex).Append(">Original card: ").Append(def.DisplayName).Append("</color>\n");
 
             bool isSpell = def is SpellCardDefinition;
-            string archetypes = def?.Archetypes == null ? "" : string.Join(" / ",
-                def.Archetypes.Where(a => a != Archetype.Colorless).Distinct());
-            sb.Append("<color=#").Append(DimHex).Append('>').Append(isSpell ? "Spell" : "Guy");
-            if (def != null) sb.Append("  ·  ").Append(def.Rarity);
-            if (archetypes.Length > 0) sb.Append("  ·  ").Append(archetypes);
-            sb.Append("</color>\n\n");
+            sb.Append("<color=#").Append(DimHex).Append('>').Append(isSpell ? "Spell" : "Guy").Append("</color>");
+            if (def != null)
+                sb.Append("  ·  <color=#").Append(CardPalette.RarityHex(def.Rarity)).Append('>').Append(def.Rarity).Append("</color>");
+            string classes = string.Join(" / ", CardView.ClassesOf(def));
+            if (classes.Length > 0)
+                sb.Append("  ·  <color=#").Append(DimHex).Append('>').Append(classes).Append("</color>");
+            sb.Append("\n\n");
 
             sb.Append("<b>Cost</b> ").Append(card.CurrentCost);
             if (!isSpell)
-                sb.Append("     <b>Attack</b> ").Append(card.CurrentAttack)
-                  .Append("     <b>Health</b> ").Append(card.CurrentHealth).Append('/').Append(card.MaxHealth);
+                sb.Append("    <b>Attack</b> ").Append(card.CurrentAttack)
+                  .Append("    <b>Health</b> ").Append(card.CurrentHealth).Append('/').Append(card.MaxHealth);
 
-            if (!string.IsNullOrWhiteSpace(def?.Description))
-                sb.Append("\n\n").Append(def.Description);
+            string rules = skin.RulesFor(def);
+            if (!string.IsNullOrWhiteSpace(rules)) sb.Append("\n\n").Append(rules);
             return sb.ToString();
         }
 
+        /// <summary>A line of the panel. On the pinned card it's a button that opens
+        /// its explanation, and closes it again.</summary>
+        void AddEffectRow(RectTransform panel, EffectRow row, int index, Pin pin)
+        {
+            var go = new GameObject("Effect", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
+            go.transform.SetParent(panel, false);
+            UiSprites.MakeRounded(go.GetComponent<Image>(), pin != null && pin.OpenRow == index ? RowOpenColor : RowColor, 2f);
+
+            var layout = go.GetComponent<VerticalLayoutGroup>();
+            layout.padding = new RectOffset(10, 10, 6, 6);
+            layout.childControlWidth = layout.childControlHeight = true;
+            layout.childForceExpandWidth = true;
+            layout.childForceExpandHeight = false;
+            NewText(go.transform, "Label", 16).text = row.Label + (pin != null ? $"  <color=#{DimHex}>(?)</color>" : "");
+            if (pin == null) return;
+
+            var button = go.AddComponent<Button>();
+            // Not selectable: Space is End Phase, and on a selected button it would
+            // press the button as well.
+            button.navigation = new Navigation { mode = Navigation.Mode.None };
+            button.onClick.AddListener(() =>
+            {
+                pin.OpenRow = pin.OpenRow == index ? -1 : index;
+                DrawPin();
+            });
+        }
+
         // ------------------------------------------------------------------
-        // Effect rows + their hover detail
+        // What each effect says
         // ------------------------------------------------------------------
 
         /// <summary>Everything the card does that deserves an explanation: each
@@ -292,13 +453,9 @@ namespace Game.Client.View
         EffectRow AbilityRow(string abilityId, int x, bool granted)
         {
             if (!AbilityRuntime.Database.TryGet(abilityId, out var ability))
-                return new EffectRow { Label = $"<b>{abilityId}</b> {x}", Detail = "Unknown ability." };
+                return new EffectRow { Label = CardText.Keyword(abilityId, x), Detail = "Unknown ability." };
 
-            string prefix = granted ? "Grants " : "";
-            var row = new EffectRow
-            {
-                Label = $"{prefix}<b><color=#{KeywordHex}>{ability.DisplayName}</color></b> — {ability.Describe(x)}",
-            };
+            var row = new EffectRow { Label = (granted ? "Grants " : "") + CardText.Keyword(abilityId, x) };
 
             var sb = new StringBuilder();
             sb.Append("<size=24><b><color=#").Append(KeywordHex).Append('>').Append(ability.DisplayName)
@@ -347,7 +504,7 @@ namespace Game.Client.View
 
             return new EffectRow
             {
-                Label = $"<b><color=#{KeywordHex}>{name}</color></b> — shuffle {x} into the enemy's deck",
+                Label = CardText.Highlight($"{name} {x}"),
                 Detail = sb.ToString(),
                 CreatesCard = created,
             };
@@ -379,7 +536,7 @@ namespace Game.Client.View
 
             return new EffectRow
             {
-                Label = $"<b><color=#{KeywordHex}>Conjure</color></b> — {spec.Count} random {what}{plural} to your hand",
+                Label = CardText.Highlight($"Conjure {spec.Count}"),
                 Detail = sb.ToString(),
             };
         }
@@ -406,63 +563,6 @@ namespace Game.Client.View
             AbilityTrigger.OnSpellCastInHand => "whenever you cast a spell while this is in your hand",
             _ => trigger.ToString(),
         };
-
-        void AddEffectRow(EffectRow row)
-        {
-            var go = new GameObject("Effect", typeof(RectTransform), typeof(Image), typeof(VerticalLayoutGroup));
-            ((RectTransform)go.transform).SetParent(_inspectLines, false);
-            var bg = go.GetComponent<Image>();
-            bg.color = Color.clear;
-            bg.raycastTarget = true;   // the hover area
-
-            var layout = go.GetComponent<VerticalLayoutGroup>();
-            layout.padding = new RectOffset(8, 8, 4, 4);
-            layout.childControlWidth = true;
-            layout.childControlHeight = true;
-            layout.childForceExpandWidth = true;
-            layout.childForceExpandHeight = false;
-
-            NewText(go.transform, "Label", 21).text = row.Label + $"  <color=#{DimHex}>(?)</color>";
-
-            var relay = go.AddComponent<PointerHoverRelay>();
-            relay.Enter = () => { bg.color = RowHoverColor; ShowEffectDetail(row); };
-            relay.Exit = () => { bg.color = Color.clear; HideEffectDetail(); };
-        }
-
-        void ShowEffectDetail(EffectRow row)
-        {
-            if (_detailPanel == null) return;
-            ClearChildren(_detailCardHolder);
-            _detailText.text = row.Detail;
-
-            float height = 230f;
-            if (row.CreatesCard != null)
-            {
-                var view = CardViewFactory.Spawn(PreviewInstance(row.CreatesCard), _detailCardHolder, _db, _skins);
-                if (view != null)
-                {
-                    var rect = (RectTransform)view.transform;
-                    rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-                    rect.pivot = new Vector2(0.5f, 0.5f);
-                    rect.anchoredPosition = Vector2.zero;
-                    rect.sizeDelta = new Vector2(CardW, CardH);
-                    rect.localScale = Vector3.one;
-                    foreach (var graphic in view.GetComponentsInChildren<Graphic>(true))
-                        graphic.raycastTarget = false;
-                    height = 590f;
-                }
-            }
-
-            _detailPanel.sizeDelta = new Vector2(_detailPanel.sizeDelta.x, height);
-            _detailPanel.gameObject.SetActive(true);
-        }
-
-        void HideEffectDetail()
-        {
-            if (_detailPanel == null) return;
-            ClearChildren(_detailCardHolder);
-            _detailPanel.gameObject.SetActive(false);
-        }
 
         /// <summary>A display-only instance of a card definition (no match, no
         /// instance id) — enough for CardViewFactory to draw it.</summary>
@@ -530,119 +630,48 @@ namespace Game.Client.View
         }
 
         /// <summary>Frames the hovered cell, matching its size.</summary>
-        void PlaceReticle(RectTransform sourceCell)
+        void PlaceReticle(Rect cell)
         {
             if (_reticle == null) return;
-            if (sourceCell == null)
-            {
-                _reticle.SetActive(false);
-                return;
-            }
-
-            Vector2 screenPoint = RectTransformUtility.WorldToScreenPoint(null, sourceCell.position);
-            RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                _canvasRect, screenPoint, null, out Vector2 local);
-
-            _reticleRect.anchoredPosition = local;
-            _reticleRect.sizeDelta = sourceCell.rect.size + new Vector2(10f, 10f);
+            _reticleRect.anchoredPosition = cell.center;
+            _reticleRect.sizeDelta = cell.size + new Vector2(10f, 10f);
             _reticle.SetActive(true);
         }
 
-        /// <summary>
-        /// Makes hovering this cell preview <paramref name="card"/>. Reuses an
-        /// existing hover component, so calling it every redraw just refreshes
-        /// which card a persistent cell (a board slot) points at. Pass a null
-        /// card for an empty cell — hovering it then previews nothing.
-        /// <paramref name="inspectOnClick"/> also opens the full inspect view on
-        /// a click; leave it off for cells whose click already means something
-        /// (a shop cell buys).
-        /// </summary>
-        public void Attach(GameObject cell, CardInstance card, bool inspectOnClick = false)
+        /// <summary>Where a cell is on this canvas, measured from its centre.</summary>
+        Rect CellRect(RectTransform cell)
         {
-            if (cell == null || _root == null) return;
-
-            var hover = cell.GetComponent<CardHoverTarget>();
-            if (hover == null) hover = cell.AddComponent<CardHoverTarget>();
-
-            hover.Card = card;
-            hover.HoverEnter = Show;
-            hover.HoverExit = Hide;
-            hover.Click = inspectOnClick ? Inspect : null;
-        }
-
-        /// <summary>Turns previewing off entirely — used while a hand card is
-        /// mid-drag, where a giant card pinned under the cursor is only ever in
-        /// the way.</summary>
-        public void SetSuppressed(bool suppressed)
-        {
-            _suppressed = suppressed;
-            if (suppressed) Hide();
-        }
-
-        public void Show(CardInstance card, RectTransform sourceCell)
-        {
-            if (_root == null || _suppressed) return;
-
-            ClearChildren(_root);
-            if (card == null)
+            if (cell == null) return new Rect(0f, 0f, 0f, 0f);
+            var corners = new Vector3[4];
+            cell.GetWorldCorners(corners);
+            Vector2 min = _canvasRect.InverseTransformPoint(corners[0]), max = min;
+            foreach (var corner in corners)
             {
-                _root.gameObject.SetActive(false);
-                if (_reticle != null) _reticle.SetActive(false);
-                return;
+                Vector2 p = _canvasRect.InverseTransformPoint(corner);
+                min = Vector2.Min(min, p);
+                max = Vector2.Max(max, p);
             }
-
-            PlaceReticle(sourceCell);
-
-            var view = CardViewFactory.Spawn(card, _root, _db, _skins);
-            if (view == null) return;
-
-            var rect = (RectTransform)view.transform;
-            rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
-            rect.pivot = new Vector2(0.5f, 0.5f);
-            rect.sizeDelta = new Vector2(CardW, CardH);
-            rect.localScale = new Vector3(_scale, _scale, 1f);
-            rect.anchoredPosition = PositionFor(sourceCell);
-
-            // The preview must never eat the pointer: hovering it would fire
-            // OnPointerExit on the cell keeping it open, and flicker forever.
-            foreach (var graphic in _root.GetComponentsInChildren<Graphic>(true))
-                graphic.raycastTarget = false;
-
-            _root.gameObject.SetActive(true);
+            return Rect.MinMaxRect(min.x, min.y, max.x, max.y);
         }
 
-        public void Hide()
+        /// <summary>Where the enlarged copy goes: centred on the hovered cell, nudged
+        /// up clear of the cursor, then clamped so a card hovered at the very edge of
+        /// the screen still shows in full.</summary>
+        Rect CopyRect(Rect cell)
         {
-            if (_reticle != null) _reticle.SetActive(false);
-            if (_root == null) return;
-            ClearChildren(_root);
-            _root.gameObject.SetActive(false);
+            var size = new Vector2(CardW, CardH) * _scale;
+            Vector2 room = Vector2.Max(Vector2.zero, (_canvasRect.rect.size - size) * 0.5f);
+            Vector2 centre = cell.center + new Vector2(0f, size.y * 0.30f);
+            centre.x = Mathf.Clamp(centre.x, -room.x, room.x);
+            centre.y = Mathf.Clamp(centre.y, -room.y, room.y);
+            return new Rect(centre - size * 0.5f, size);
         }
 
-        /// <summary>Centres the preview on the hovered cell, nudged up clear of
-        /// the cursor, then clamped so a card hovered at the very edge of the
-        /// screen still shows in full.</summary>
-        Vector2 PositionFor(RectTransform sourceCell)
+        static void CloseLayer(RectTransform layer)
         {
-            float w = CardW * _scale;
-            float h = CardH * _scale;
-
-            Vector2 local = Vector2.zero;
-            if (sourceCell != null)
-            {
-                Vector2 screenPoint = RectTransformUtility.WorldToScreenPoint(null, sourceCell.position);
-                RectTransformUtility.ScreenPointToLocalPointInRectangle(
-                    _canvasRect, screenPoint, null, out local);
-            }
-
-            local.y += h * 0.30f;
-
-            Vector2 canvasSize = _canvasRect.rect.size;
-            float maxX = Mathf.Max(0f, (canvasSize.x - w) * 0.5f);
-            float maxY = Mathf.Max(0f, (canvasSize.y - h) * 0.5f);
-            local.x = Mathf.Clamp(local.x, -maxX, maxX);
-            local.y = Mathf.Clamp(local.y, -maxY, maxY);
-            return local;
+            if (layer == null) return;
+            ClearChildren(layer);
+            layer.gameObject.SetActive(false);
         }
 
         static void ClearChildren(Transform parent)

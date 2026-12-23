@@ -60,6 +60,52 @@ namespace Game.Client.View
             image.pixelsPerUnitMultiplier = radiusScale;
         }
 
+        // ------------------------------------------------------------------
+        // Cropping card art to a window
+        // ------------------------------------------------------------------
+
+        static readonly Dictionary<(Sprite, int, int, int), Sprite> _crops =
+            new Dictionary<(Sprite, int, int, int), Sprite>();
+
+        /// <summary>
+        /// The biggest piece of <paramref name="size"/> with this shape
+        /// (width / height), centred on <paramref name="focus"/> as nearly as the
+        /// picture's edges allow. Focus is measured the way people read a picture,
+        /// 0,0 = top left; the returned rect is Unity's, from the bottom left.
+        /// tools/carddata.py crop_box mirrors this for Card Studio's preview.
+        /// </summary>
+        public static Rect CropRect(Vector2 size, float aspect, Vector2 focus)
+        {
+            float w = size.x, h = size.y;
+            if (w > h * aspect) w = h * aspect;
+            else h = w / aspect;
+            return new Rect(Mathf.Clamp(focus.x * size.x - w * 0.5f, 0f, size.x - w),
+                            Mathf.Clamp((1f - focus.y) * size.y - h * 0.5f, 0f, size.y - h), w, h);
+        }
+
+        /// <summary>A view onto part of a sprite, shaped to fill a window of this
+        /// aspect without stretching. Cached: every redraw respawns every card.</summary>
+        public static Sprite Crop(Sprite source, float aspect, Vector2 focus)
+        {
+            if (source == null || aspect <= 0f) return source;
+            var key = (source, Mathf.RoundToInt(aspect * 1000f),
+                       Mathf.RoundToInt(focus.x * 1000f), Mathf.RoundToInt(focus.y * 1000f));
+            if (_crops.TryGetValue(key, out var cached) && cached != null) return cached;
+
+            Rect full = source.rect;
+            Rect crop = CropRect(full.size, aspect, focus);
+            var sprite = source;
+            if (full.width - crop.width > 0.5f || full.height - crop.height > 0.5f)
+            {
+                crop.position += full.position;
+                sprite = Sprite.Create(source.texture, crop, new Vector2(0.5f, 0.5f),
+                                       source.pixelsPerUnit, 0, SpriteMeshType.FullRect);
+                sprite.name = source.name + " (cropped)";
+            }
+            _crops[key] = sprite;
+            return sprite;
+        }
+
         static Sprite Get(string path, Vector4 border)
         {
             if (_cache.TryGetValue(path, out var cached) && cached != null) return cached;

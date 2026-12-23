@@ -4,10 +4,12 @@
   "displayName": "Patient",
   "energyCost": 2,
   "goldCost": 45,
-  "description": "When you heal this, it gains +2/+2.",
+  "description": "",
   "rarity": "Common",
   "heroes": [],
-  "archetypes": ["Healer"],
+  "archetypes": [
+    "Healer"
+  ],
   "tribes": [],
   "tags": [],
   "baseAttack": 1,

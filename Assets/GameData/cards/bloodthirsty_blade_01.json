@@ -4,7 +4,7 @@
   "displayName": "Bloodthirsty Blade",
   "energyCost": 2,
   "goldCost": 45,
-  "description": "Whenever this deals damage, it gains +1 attack.",
+  "description": "",
   "rarity": "Epic",
   "heroes": [],
   "archetypes": [
