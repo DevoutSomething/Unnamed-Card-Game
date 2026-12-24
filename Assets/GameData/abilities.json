@@ -282,7 +282,7 @@
       "costBase": 30,
       "costPerX": 25,
       "costRamp": 5,
-      "costNote": "Ramps: buffs every guy you own, present and future, across 5 lanes x 2 slots."
+      "costNote": "Ramps: buffs every guy you own, present and future, across 4 lanes x 2 slots."
     },
     {
       "abilityId": "clutter",
@@ -560,6 +560,18 @@
       "costPerX": 20,
       "costRamp": 5,
       "costNote": "Once per separate loss, whatever its size. Temporary, so worth mostly its overkill plus a point or two of attack - an estimate."
+    },
+    {
+      "abilityId": "packluck",
+      "displayName": "Pack Luck",
+      "description": "Better cards are {X}% more likely in every pack you open.",
+      "trigger": "Passive",
+      "effect": "BoostPackOdds",
+      "target": "Owner",
+      "costBase": 0,
+      "costPerX": 1,
+      "costRamp": 0,
+      "costNote": "Augment only (Lucky): nothing asks for it on a card. X is a PERCENT, so 100 = twice as likely."
     }
   ]
 }

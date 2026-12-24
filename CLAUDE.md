@@ -1,7 +1,7 @@
 # CLAUDE.md — Unnamed Card Game
 
 A Unity (6000.4, URP) 2-player lane-battler card game, local hot-seat or online. Cards are guys
-(5 lanes × front/back slots) or spells. Each hero has two archetypes that decide which cards it
+(4 lanes × front/back slots) or spells. Each hero has two archetypes that decide which cards it
 can be offered. `CHANGELOG.md` is the history; this file is the working guide.
 
 ## Architecture (the one rule: Core decides, Client displays)
@@ -43,7 +43,7 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
 - **The guest rebuilds state from JSON, so two lists never share a `CardInstance`**: compare
   by `InstanceId`, never by reference or `Contains`.
 - **Fingerprint** (`NetProtocol`): hashes `Version` + all content; a mismatch can't join. **Bump
-  `NetProtocol.Version`** (now **21**) when adding a command/event/message/state field an older
+  `NetProtocol.Version`** (now **22**) when adding a command/event/message/state field an older
   build couldn't follow. Content hashes itself, so both players need the same Import All. A new
   card field must be added to the hash.
 - **Timers** are `DateTime` stamps from the **host's** clock, rebased on the guest. Deadlines are
@@ -80,7 +80,7 @@ Host-authoritative, 2 players, over LAN (TCP 7777) or Unity Relay.
   TARGET)`, so the triple IS the behaviour. **A triple no call site asks for loads cleanly and
   does nothing, with no error.** `carddata.scan_wired()` finds the wired ones by reading the C#;
   a new call-site shape must be taught to it (`self_check()` catches a miss). `turndraw`,
-  `energyboost` and `armyboost` work on augments only.
+  `energyboost`, `armyboost` and `packluck` work on augments only.
 - Conjure filters that match nothing conjure nothing, silently.
 
 ```
@@ -93,6 +93,7 @@ python tools/cost_check.py --apply-gold | --apply-bounty     # preview; add --wr
 python tools/gen_placeholder_art.py    # only fills in missing art; --force redoes placeholders only
 python tools/pack_editor.py       # Pack Studio
 python tools/gen_packs.py         # packs -> C#
+python tools/run_tests.py         # smoke tests; `full` for every test, --import to Import All first
 ```
 
 Card Studio writes `tools/PENDING_ABILITIES.md`, the list of unwired abilities. JSON house style
@@ -161,7 +162,8 @@ Writing `goldCost` / `killRewardGold` does (both are fingerprinted).
 - **Token**: tag `"token"` → never offered, conjured or drawn from an empty deck.
 - **Spells have no ability list**; they use fields on `SpellCardDefinition` (`damageAmount`,
   `drawCount`, `tutorCount`, `lifeCost`, `destroy`, `sacrifice`, `summonEachLaneCardId`,
-  `enemyDeckCardId`, …).
+  `enemyDeckCardId`, …). `"spellTarget": "MoveFriendlyGuy"` imports as `FriendlyGuy` + `MoveTarget`:
+  the spell moves its target to the lane/slot in the `PlayCardCommand` (picked with `SlotPicker`).
 - **New rarity**: `Common < Rare < Epic < Mythic < Legendary` is an **ordinal enum stored as
   ints in `.asset` files**. Inserting one shifts the rest: renumber the assets (card `Rarity`,
   borders' `RarityForDefault`, conjure filters) and update CardPoolRoller, PackRoller,
@@ -183,12 +185,17 @@ field does anything.**
 - `ShopSlotEffects` is the only thing that changes a lineup after it is rolled. `AddPack` tiles
   have a `SlotIndex` past the authored slots, so never index `PackCatalog.ShopSlots` unchecked.
 - Prices are computed per hero: use `PriceFor(state, player)`, not `GoldCost`.
+- A player's real rarity odds are `PackRoller.WeightsFor(slot, player)` (Lucky bends them), not
+  `slot.Weights`. Prices stay on the authored weights.
 - `tools/packs/cardmatch.py` mirrors `CardFilter.Matches`; change both together.
 
 ## Rules checkpoints
 
 - **Rotation**: `P0 P1 P1 P0 | Combat | P1 P0 P0 P1 | Combat | interlude`. A player's first slot in
   a stretch is guys-only, the second spells-only. Interludes cycle Augment → Shop → Event → Shop.
+- **Events** need no input, except one with `FreePackForEach` (Bountiful): the match parks on the Event
+  slot until both packs are dealt with, using the shop's pack commands, timer (`ShopDeadlineUtc`,
+  60 s) and screen. Code that walks a match past an event must resolve those packs.
 - **Draw step**: at the top of each stretch both players draw 1 (+ `DrawStep` augments), except
   in the opening stretch.
 - **After each combat**: owed hand choices → `StartNewEnergyBlock`: refill, max energy +1, income →
@@ -255,9 +262,13 @@ it first when a card looks off-class (an unpicked seat defaults to the first her
 
 ## Verifying changes (Unity is usually open and locks the project)
 
-1. **Full suite**: copy `Assets`, `Packages`, `ProjectSettings` to the scratchpad and run
-   `Unity.exe -batchmode -nographics -projectPath <copy> -runTests -testPlatform EditMode`. After a
-   content change, import there first: `-quit -executeMethod Game.Cards.EditorTools.CardPipeline.ImportAll`.
+1. **Tests**: `python tools/run_tests.py`, which works with Unity open: it runs them in a copy it
+   keeps in the temp folder. Add `--import` when `GameData` changed since the user's last Import All.
+   - **Smoke** (the default): run after every change. `SmokeTests.cs`, one short test per system on
+     the real content, plus anything marked `[Category("Smoke")]`. Keep the set to about 30 seconds.
+   - **Full** (`run_tests.py full`): every test. CI runs smoke, then full, on each push
+     (`.github/workflows/tests.yml`); locally only when the user asks.
+   - New rules get their detailed tests in the matching suite; the smoke set only gains one for a new system.
 2. **Compile check**: build csc response files from `Assembly-CSharp.csproj` /
    `Assembly-CSharp-Editor.csproj` (resolve HintPaths, drop `$(…)` defines,
    `-nostdlib+ -noconfig -langversion:9.0`), **plus any `.cs` not yet in the csproj**, and run the

@@ -137,3 +137,15 @@ Oldest first. For how things work today, see `CLAUDE.md`.
 - Fixed Blades from the Dark doing nothing, and **Ritual Dagger** not asking for a sacrifice. Their
   imported assets had lost the setting in a merge; Import All puts it back.
 - Needs **Import All**. `NetProtocol.Version` 21: both players need this build.
+
+## Unreleased — 4 lanes, Shadow Step, Legbreaker, Bountiful, Lucky
+
+- The board has 4 lanes instead of 5.
+- New cards: **Shadow Step** (Assassin spell, 2 energy: move one of your guys to an empty slot and
+  draw) and **Legbreaker** (Common Bruiser, 4 energy, 5/3, Blood Price 3).
+- The Thief has a new starter deck.
+- New event, **Bountiful**: both players open a free Legendary Pack on the spot. The match waits until
+  both are done, or 60 seconds.
+- New augment, **Lucky** (Epic): better cards are twice as likely in every pack you open. The lowest
+  rarities pay for it. The shop shows your real odds, and prices don't change.
+- Needs **Import All**. `NetProtocol.Version` 22: both players need this build.

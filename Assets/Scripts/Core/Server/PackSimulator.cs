@@ -107,6 +107,7 @@ namespace Game.Core.Server
                 Player = State.Players[0];
                 Player.HeroId = player.HeroId;
                 Player.Archetypes = new List<Archetype>(player.Archetypes);
+                Player.Augments = new List<string>(player.Augments);   // Lucky changes the odds
                 Player.Gold = player.Gold;
                 Player.EnergyPerTurn = player.EnergyPerTurn;
                 Player.Deck.AddRange(player.Deck);

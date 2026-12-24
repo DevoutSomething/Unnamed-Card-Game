@@ -222,14 +222,14 @@ namespace Game.Core.Tests
         {
             ConfigureVanillaGuys();
             var state = NewGameWithLane(LaneCatalog.Volcanic, laneIndex: 1);
-            var safe = Deploy(state, playerId: 0, laneIndex: 4, slot: 1, attack: 0, health: 10);
+            var safe = Deploy(state, playerId: 0, laneIndex: 3, slot: 1, attack: 0, health: 10);
 
             Submit(state, new EndPhaseCommand(0));
             Submit(state, new EndPhaseCommand(1));
             Submit(state, new EndPhaseCommand(1));
             Submit(state, new EndPhaseCommand(0));
 
-            Assert.AreEqual(10, safe.CurrentHealth, "lane 4 is plain");
+            Assert.AreEqual(10, safe.CurrentHealth, "lane 3 is plain");
         }
 
         // ---------- gold generation lane ----------

@@ -386,7 +386,7 @@ namespace Game.Client
             if (_board == null)
             {
                 _board = new BoardView();
-                _board.Build(this, _db, _skins, laneCount: 5, slotsPerSide: 2);
+                _board.Build(this, _db, _skins, GameState.DefaultLaneCount, GameState.DefaultSlotsPerSide);
                 _board.Animator.SetRedraw(RedrawNow);
             }
             _board.Animator.Cancel();   // nothing from a previous match plays into this one
@@ -396,6 +396,12 @@ namespace Game.Client
                 _sacrifice.Build(_board, _db, _skins, OnSacrificePicked, CancelSacrifice);
             }
             _sacrifice.Close();
+            if (_slotPicker == null)
+            {
+                _slotPicker = new SlotPicker();
+                _slotPicker.Build(_board, OnMoveSlotPicked, CancelMove);
+            }
+            _slotPicker.Close();
             if (_shop == null)
             {
                 _shop = new ShopView();
@@ -460,17 +466,19 @@ namespace Game.Client
         /// Casts a spell at whatever it was dropped on. Both target ids may be
         /// -1 (an untargeted spell like Research); the resolver is the referee
         /// on whether this spell was allowed to point at that, and its rejection
-        /// is what the player sees. A spell that costs a guy isn't sent yet: the
-        /// player picks the guy first (GameController.Sacrifice.cs).
+        /// is what the player sees. A spell that costs a guy, or moves one, isn't
+        /// sent yet: the player picks the guy (GameController.Sacrifice.cs) or
+        /// the slot (GameController.Move.cs) first.
         /// </summary>
         public void CastSpell(CardInstance card, int targetCardInstanceId, int targetPlayerId)
         {
             if (_server.State.IsGameOver) return;
-            if (PickingSacrifice) return;   // one cast at a time (keyboard; the picker blocks clicks)
+            if (PickingForSpell) return;   // one cast at a time (keyboard; the picker blocks clicks)
             if (RejectDuringNewTurnPause()) return;
 
             _board.ShowMessage("");
-            if (!TryBeginSacrifice(card, targetCardInstanceId, targetPlayerId))
+            if (!TryBeginSacrifice(card, targetCardInstanceId, targetPlayerId) &&
+                !TryBeginMove(card, targetCardInstanceId, targetPlayerId))
                 SendSpell(ActingPlayerId, card.InstanceId, targetCardInstanceId, targetPlayerId);
 
             Redraw();
@@ -545,7 +553,7 @@ namespace Game.Client
         public void EndPhase()
         {
             if (_server.State.IsGameOver) return;
-            if (PickingSacrifice) return;   // Space mid-pick must not end the turn under it
+            if (PickingForSpell) return;   // Space mid-pick must not end the turn under it
             if (RejectDuringNewTurnPause()) return;
             _board.ShowMessage("");
             Act(new EndPhaseCommand(ActingPlayerId, _server.State.SlotIndex, _server.State.RotationIndex));
@@ -621,6 +629,10 @@ namespace Game.Client
         {
             if (_server.State.IsGameOver) return;
             Act(new ResolvePackCommand(ShopViewerId, keepCardInstanceIds));
+            // One shared screen, a free pack each (Bountiful): hand over to whoever still has one.
+            if (IsHotSeat && _server.State.CurrentSlotType == SlotType.Event &&
+                _server.State.Players[ShopViewerId].OpenPack.Count == 0)
+                _hotSeatShopperId = 1 - _hotSeatShopperId;
             Redraw();
         }
 
@@ -681,6 +693,7 @@ namespace Game.Client
         private void HideMatchViews()
         {
             _sacrifice?.Close();
+            _slotPicker?.Close();
             _board?.SetVisible(false);
             _shop?.SetVisible(false);
             _augment?.SetVisible(false);
@@ -705,6 +718,7 @@ namespace Game.Client
             _board?.TickTurnPopup();
             _board?.TickAmbient();
             TickSacrifice();   // the "choose a guy to sacrifice" prompt (GameController.Sacrifice.cs)
+            TickSlotPicker();  // the "choose where it goes" prompt (GameController.Move.cs)
 
 #if ENABLE_INPUT_SYSTEM
             bool devTogglePressed = UnityEngine.InputSystem.Keyboard.current?.f1Key.wasPressedThisFrame ?? false;
@@ -749,7 +763,7 @@ namespace Game.Client
             // A shop/augment still in its short post-combat pause: count it down
             // in the phase bar, then open the screen the moment the pause ends.
             var slotType = _server.State.CurrentSlotType;
-            if ((slotType == SlotType.Shop || slotType == SlotType.Augment) && !_interludeShown)
+            if ((UsesShopScreen(slotType) || slotType == SlotType.Augment) && !_interludeShown)
             {
                 // Opens once its pause is over AND the board has finished saying its
                 // piece (the fight, "COMBAT", an event banner) — never over the top of it.
@@ -757,7 +771,7 @@ namespace Game.Client
                 else if (!Animating) _board.TickInterludePause(_server.State);
             }
 
-            if (_server.State.CurrentSlotType == SlotType.Shop)
+            if (UsesShopScreen(_server.State.CurrentSlotType))
             {
                 _shop.TickCountdown(_server.State);
                 var deadline = _server.State.ShopDeadlineUtc;
@@ -981,7 +995,7 @@ namespace Game.Client
             bool interludeOpen = IsInterludeOpen(_server.State)
                                  && (_interludeShown || !_board.AnnouncementsBusy);   // see Update
 
-            bool inShop = _server.State.CurrentSlotType == SlotType.Shop && interludeOpen;
+            bool inShop = UsesShopScreen(_server.State.CurrentSlotType) && interludeOpen;
             _shop.SetVisible(inShop);
             if (inShop) _shop.Redraw(_server.State, ShopViewerId);
 
@@ -995,6 +1009,10 @@ namespace Game.Client
             _draft.SetVisible(inDraft);
             if (inDraft) _draft.Redraw(_server.State, _actingPlayerId);
         }
+
+        /// <summary>The shop screen also opens an event's free packs. The match only
+        /// ever rests on the Event slot while there are some, so the slot alone says it.</summary>
+        private static bool UsesShopScreen(SlotType slot) => slot == SlotType.Shop || slot == SlotType.Event;
 
         private static bool IsInterludeOpen(GameState state) =>
             !state.InterludeOpensUtc.HasValue || DateTime.UtcNow >= state.InterludeOpensUtc.Value;

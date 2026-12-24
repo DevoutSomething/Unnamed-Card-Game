@@ -37,9 +37,10 @@ namespace Game.Core.Server
     ///                 (Study Habit).
     ///   Passive     — read where the effect makes sense: GainEnergy is applied
     ///                 once when the augment is taken (a permanent cap bump, so
-    ///                 every later refill is bigger), and BuffStats/OwnedGuys is
+    ///                 every later refill is bigger), BuffStats/OwnedGuys is
     ///                 applied both to the guys already deployed and to each guy
-    ///                 played afterwards.
+    ///                 played afterwards, and BoostPackOdds is read each time a
+    ///                 pack is opened (PackRoller.WeightsFor).
     /// Anything else on an augment is simply never read yet — adding a trigger
     /// means adding its hook, not changing this class.
     /// </summary>

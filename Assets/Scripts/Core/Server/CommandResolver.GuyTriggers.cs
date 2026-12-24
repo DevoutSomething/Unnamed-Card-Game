@@ -71,6 +71,16 @@ namespace Game.Core.Server
             return error == null;
         }
 
+        /// <summary>Is the slot named by a MovesTarget spell (Shadow Step) somewhere the
+        /// guy can go: an exact, empty slot on the caster's own side, any lane?</summary>
+        private static bool TryResolveMoveSlot(GameState state, PlayCardCommand cmd, Player caster, out string error)
+        {
+            bool open = cmd.LaneIndex >= 0 && cmd.LaneIndex < state.Lanes.Length && cmd.SlotIndex >= 0
+                        && state.Lanes[cmd.LaneIndex].SublaneOf(caster.Id).ResolveSlot(cmd.SlotIndex) == cmd.SlotIndex;
+            error = open ? null : "choose an empty slot on your side to move to";
+            return open;
+        }
+
         /// <summary>
         /// Puts a fresh copy of a guy into the first empty slot of each of this
         /// player's lanes (Night of Knives); a full lane gets nothing. They aren't
@@ -125,21 +135,34 @@ namespace Game.Core.Server
 
         private static void MoveToRandomEmptySlot(GameState state, CardInstance card, List<GameEvent> events)
         {
-            Lane fromLane = null;
-            int fromSlot = -1;
             var empty = new List<(Lane lane, int slot)>();
             foreach (var lane in state.Lanes)
             {
                 var slots = lane.SublaneOf(card.OwnerId).Slots;
                 for (int i = 0; i < slots.Length; i++)
-                {
                     if (slots[i] == null) empty.Add((lane, i));
-                    else if (slots[i].InstanceId == card.InstanceId) { fromLane = lane; fromSlot = i; }
-                }
             }
-            if (fromLane == null || empty.Count == 0) return;
+            if (empty.Count == 0) return;
 
             var (toLane, toSlot) = state.Rng.Pick(empty);
+            MoveToSlot(state, card, toLane, toSlot, events);
+        }
+
+        /// <summary>Moves a guy already on the board to an empty slot on its own side.
+        /// Not "played": no OnPlay, no Restless, no Library draw. The only way a guy
+        /// changes slot, so the lanes' stat modifiers are always handed over right.</summary>
+        private static void MoveToSlot(GameState state, CardInstance card, Lane toLane, int toSlot, List<GameEvent> events)
+        {
+            Lane fromLane = null;
+            int fromSlot = -1;
+            foreach (var lane in state.Lanes)
+            {
+                var slots = lane.SublaneOf(card.OwnerId).Slots;
+                for (int i = 0; i < slots.Length; i++)
+                    if (slots[i] != null && slots[i].InstanceId == card.InstanceId) { fromLane = lane; fromSlot = i; }
+            }
+            if (fromLane == null) return;
+
             fromLane.SublaneOf(card.OwnerId).RemoveAt(fromSlot);
             toLane.SublaneOf(card.OwnerId).Place(card, toSlot);
             events.Add(new CardMovedEvent(

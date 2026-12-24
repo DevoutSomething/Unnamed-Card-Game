@@ -1,0 +1,17 @@
+{
+  "cardId": "shadow_step_01",
+  "type": "spell",
+  "displayName": "Shadow Step",
+  "energyCost": 2,
+  "goldCost": 30,
+  "description": "Move one of your guys to another empty slot on your side. Draw a card.",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Assassin"
+  ],
+  "tribes": [],
+  "tags": [],
+  "spellTarget": "MoveFriendlyGuy",
+  "drawCount": 1
+}

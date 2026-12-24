@@ -25,6 +25,9 @@ namespace Game.Client.View
     /// screen; online, ShopViewerId is always the client's own fixed player id
     /// and the toggle is hidden.
     ///
+    /// An event that hands out a pack (Bountiful) borrows this screen to open it:
+    /// the same pack panel and timer, with everything that sells or edits hidden.
+    ///
     /// Built once (Build), shown/hidden with SetVisible, rebuilt from scratch
     /// every Redraw — same brute-force philosophy as BoardView.
     /// </summary>
@@ -100,6 +103,9 @@ namespace Game.Client.View
         static readonly Color StockSoldOutColor = new Color(1f, 0.45f, 0.42f);
         static readonly Color StockSpareColor = new Color(0.45f, 0.88f, 0.60f);
         RectTransform _packShelf;
+        GameObject _packShelfPanel;   // the shelf, its title and the details card
+        Text _titleLabel;
+        Text _eventDoneLabel;         // an event's pack is dealt with: waiting for the other one
         RectTransform _hoverCard;
         Text _hoverName, _hoverTier, _hoverBody, _hoverPrice, _hoverHint;
         GameObject _packPanelRoot;
@@ -235,7 +241,12 @@ namespace Game.Client.View
         /// the hover details card pinned underneath them.</summary>
         void BuildPackShelf(Transform canvas, Vector2 anchorMin, Vector2 anchorMax)
         {
+            _eventDoneLabel = AddLabel(canvas, "EventDone", anchorMin, anchorMax, 28, TextAnchor.MiddleCenter);
+            _eventDoneLabel.color = DoneWaitingText;
+            _eventDoneLabel.gameObject.SetActive(false);
+
             var panel = AddRect(canvas, "PackShelf", anchorMin, anchorMax);
+            _packShelfPanel = panel.gameObject;
             panel.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.04f);
 
             var title = AddLabel(panel, "Title", new Vector2(0, 1), new Vector2(1, 1), 22, TextAnchor.MiddleCenter);
@@ -667,7 +678,7 @@ namespace Game.Client.View
             var body = new System.Text.StringBuilder();
             if (!string.IsNullOrEmpty(pack.Description)) body.Append(pack.Description).Append('\n');
 
-            string odds = PackOddsText(pack);
+            string odds = PackOddsText(pack, _lastPlayer);
             if (!string.IsNullOrEmpty(odds)) body.Append("ODDS   ").Append(odds).Append('\n');
             body.Append(PackPoolText(pack));
             if (pack.OneTribe)
@@ -702,27 +713,31 @@ namespace Game.Client.View
         /// filter pins, which is how a fixed-rarity pack like the Test Pack
         /// reads as one of each.
         ///
-        /// These are the AUTHORED odds, not this hero's: a weight no card can
-        /// satisfy still shows here, because the shop is not the place to learn
-        /// about a content gap. F1 ▸ Simulate a pack is.
+        /// The player's pack luck (the Lucky augment) is counted; their hero isn't:
+        /// a weight no card can satisfy still shows here, because the shop is not
+        /// the place to learn about a content gap. F1 ▸ Simulate a pack is.
+        /// Public so a test can hold it to what is really rolled.
         /// </summary>
-        static string PackOddsText(Game.Core.Packs.PackDefinition pack)
+        public static string PackOddsText(Game.Core.Packs.PackDefinition pack, Player player)
         {
             var share = new System.Collections.Generic.Dictionary<Rarity, float>();
             int cardSlots = 0;
             bool anyUnweighted = false;
+            bool bent = false;   // luck changed these odds: say so
 
             foreach (var slot in pack.Slots)
             {
                 if (slot == null || !slot.IsCardSlot) continue;
                 cardSlots++;
 
-                if (slot.Weights != null && slot.Weights.Count > 0)
+                var weights = PackRoller.WeightsFor(slot, player);
+                bent |= weights != slot.Weights;
+                if (weights != null && weights.Count > 0)
                 {
                     int total = 0;
-                    foreach (var pair in slot.Weights) total += Mathf.Max(0, pair.Value);
+                    foreach (var pair in weights) total += Mathf.Max(0, pair.Value);
                     if (total <= 0) { anyUnweighted = true; continue; }
-                    foreach (var pair in slot.Weights)
+                    foreach (var pair in weights)
                         if (pair.Value > 0) Accumulate(share, pair.Key, pair.Value / (float)total);
                 }
                 else if (slot.Filter != null && slot.Filter.RarityExact.HasValue)
@@ -739,14 +754,18 @@ namespace Game.Client.View
             {
                 if (!share.TryGetValue(rarity, out float weight) || weight <= 0f) continue;
                 float percent = weight / cardSlots * 100f;
-                string shown = percent >= 1f ? $"{percent:0}%" : $"{percent:0.#}%";
+                // Small odds keep a decimal: 1.6% must not read as 2%.
+                string shown = percent >= 10f ? $"{percent:0}%" : $"{percent:0.#}%";
                 string hex = CardPalette.RarityHex(rarity);
                 parts.Add($"<color=#{hex}>{rarity}</color> {shown}");
             }
+            if (bent) parts.Add($"<color=#{LuckHex}>(+{PackRoller.LuckOf(player)}% luck)</color>");
             if (anyUnweighted) parts.Add(parts.Count == 0 ? "any rarity" : "plus unweighted slots");
             string cards = cardSlots == 1 ? "1 card" : $"{cardSlots} cards";
             return parts.Count == 0 ? cards : cards + "  -  " + string.Join("  ", parts);
         }
+
+        const string LuckHex = "7CE08A";
 
         static readonly Rarity[] RarityOrder =
             { Rarity.Common, Rarity.Rare, Rarity.Epic, Rarity.Mythic, Rarity.Legendary };
@@ -1096,7 +1115,7 @@ namespace Game.Client.View
             edge.gameObject.AddComponent<Image>().color = new Color(1f, 1f, 1f, 0.08f);
 
             var title = AddLabel(bar, "Title", new Vector2(0, 0), new Vector2(0.25f, 1), 30, TextAnchor.MiddleLeft);
-            title.text = "SHOP";
+            _titleLabel = title;   // "SHOP" or "EVENT", see Redraw
             title.fontStyle = FontStyle.Bold;
             ((RectTransform)title.transform).offsetMin = new Vector2(24, 0);
 
@@ -1335,14 +1354,24 @@ namespace Game.Client.View
             // chip only exists when there are some — an always-visible
             // "REROLLS 0" would advertise a resource most matches never see.
             int rerolls = player.TotalShopRerolls;
+            bool isEvent = state.CurrentSlotType == SlotType.Event;
+            _titleLabel.text = isEvent ? "EVENT" : "SHOP";
+            _goldLabel.gameObject.SetActive(!isEvent);
+            _doneButton.gameObject.SetActive(!isEvent);
+            _removeCardButton.gameObject.SetActive(!isEvent);
+            _packShelfPanel.SetActive(!isEvent);
             _rerollLabel.gameObject.SetActive(rerolls > 0);
             _rerollLabel.text = rerolls == 1 ? "1 REROLL" : $"{rerolls} REROLLS";
-            bool locked = player.ShopReady;
+            // At an event there is no Done button: dealing with your pack is being done.
+            bool IsDone(Player p) => isEvent ? p.OpenPack.Count == 0 : p.ShopReady;
+            bool locked = IsDone(player), opponentDone = IsDone(opponent);
+            _eventDoneLabel.gameObject.SetActive(isEvent && locked);
+            _eventDoneLabel.text = $"Waiting for P{opponent.Id + 1} to open their pack…";
 
             // Done Shopping, once clicked, becomes a full-colour green "✓ DONE"
             // stamp — the old greyed-out button read as "can't click", not "you
             // already did" — and the status line says who we're waiting for.
-            _waitingOnOpponent = locked && !opponent.ShopReady;
+            _waitingOnOpponent = locked && !opponentDone;
             var colors = _doneButton.colors;
             colors.disabledColor = locked ? Color.white : ColorBlock.defaultColorBlock.disabledColor;
             _doneButton.colors = colors;
@@ -1350,12 +1379,12 @@ namespace Game.Client.View
             _doneLabel.text = locked ? "✓ DONE" : "Done Shopping";
             if (locked)
             {
-                _statusLabel.text = opponent.ShopReady ? "" : "Done! Waiting for opponent…";
+                _statusLabel.text = opponentDone ? "" : "Done! Waiting for opponent…";
                 _statusLabel.color = DoneWaitingText;
             }
             else
             {
-                _statusLabel.text = opponent.ShopReady ? "opponent is waiting on you..." : "";
+                _statusLabel.text = opponentDone ? "opponent is waiting on you..." : "";
                 _statusLabel.color = OpponentWaitingText;
             }
 
@@ -1371,7 +1400,7 @@ namespace Game.Client.View
                 {
                     bool selected = i == viewerPlayerId;
                     _hotSeatButtons[i].image.color = selected ? new Color(0.25f, 0.55f, 0.95f) : new Color(0.3f, 0.3f, 0.32f);
-                    _hotSeatLabels[i].text = state.Players[i].ShopReady ? $"P{i + 1} ✓" : $"P{i + 1}";
+                    _hotSeatLabels[i].text = IsDone(state.Players[i]) ? $"P{i + 1} ✓" : $"P{i + 1}";
                 }
             }
 

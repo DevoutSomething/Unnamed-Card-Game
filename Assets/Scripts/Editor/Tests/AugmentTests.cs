@@ -6,6 +6,7 @@ using Game.Core.Abilities;
 using Game.Core.Augments;
 using Game.Core.Commands;
 using Game.Core.Events;
+using Game.Core.MatchEvents;
 using Game.Core.Server;
 using Game.Core.State;
 using UnityEngine;
@@ -24,9 +25,16 @@ namespace Game.Core.Tests
             CardCatalogRuntime.Configure(null);
             AugmentCatalogRuntime.Configure(null);
             AbilityRuntime.Configure(null);
+            MatchEventCatalog.Configure(null);
         }
 
         // ---------- setup ----------
+
+        /// These tests walk through event rotations; Bountiful would stop to have
+        /// its packs opened (see MatchEventTests), so they use one that doesn't.
+        [SetUp]
+        public void PinAQuietEvent() =>
+            MatchEventCatalog.Configure(new[] { MatchEventCatalog.LaneRandomize });
 
         /// The four real augment keywords, registered the way abilities.json does.
         private static void ConfigureAbilities()

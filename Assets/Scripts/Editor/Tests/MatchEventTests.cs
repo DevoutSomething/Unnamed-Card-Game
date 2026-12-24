@@ -16,7 +16,8 @@ namespace Game.Core.Tests
     /// <summary>
     /// Match events: the interlude that "just happens". One rotation in four ends
     /// in an event (augment, shop, event, shop — Rotation.InterludeCycle); it resolves for
-    /// both players at once and the match moves on without any input.
+    /// both players at once and the match moves on without any input, unless the
+    /// event handed out packs to open (Bountiful).
     /// </summary>
     public class MatchEventTests
     {
@@ -122,6 +123,8 @@ namespace Game.Core.Tests
         [Test]
         public void EventRotation_FiresExactlyOneEvent_ThenMovesOnWithoutInput()
         {
+            // Every event but Bountiful, the one that hands over something to open.
+            MatchEventCatalog.Configure(MatchEventCatalog.All.Where(e => e.FreePackForEach == null));
             var state = NewGameAtEndOfRotation(EventRotation);
 
             var events = FinishRotation(state);
@@ -154,10 +157,104 @@ namespace Game.Core.Tests
         }
 
         [Test]
-        public void Catalog_ShipsTheThreeEvents()
+        public void Catalog_ShipsTheFourEvents()
         {
-            foreach (var id in new[] { "abundance", "energize", "lane_randomize" })
+            foreach (var id in new[] { "abundance", "energize", "lane_randomize", "bountiful" })
                 Assert.IsNotNull(MatchEventCatalog.Get(id), $"'{id}' must be a real event");
+        }
+
+        // ---------- Bountiful ----------
+
+        private static GameState NewGameAtBountiful(out List<GameEvent> events)
+        {
+            MatchEventCatalog.Configure(new[] { MatchEventCatalog.Bountiful });
+            var state = NewGameAtEndOfRotation(EventRotation);
+            events = FinishRotation(state);
+            return state;
+        }
+
+        [Test]
+        public void Bountiful_OpensAFreeLegendaryPackForBoth_AndWaitsOnTheEvent()
+        {
+            var state = NewGameAtBountiful(out var events);
+
+            Assert.AreEqual(SlotType.Event, state.CurrentSlotType, "parked until the packs are dealt with");
+            foreach (var p in state.Players)
+            {
+                Assert.AreEqual("legendary", p.OpenPackId);
+                Assert.AreEqual(4, p.OpenPack.Count);
+                CollectionAssert.IsEmpty(p.PackStock, "it is not a shop");
+            }
+            var opened = events.OfType<PackOpenedEvent>().ToList();
+            Assert.AreEqual(2, opened.Count);
+            Assert.IsTrue(opened.All(e => e.Cost == 0), "free");
+            Assert.AreEqual(CommandResolver.EventPackTimeLimitSeconds,
+                (state.ShopDeadlineUtc.Value - state.InterludeOpensUtc.Value).TotalSeconds, 0.001);
+        }
+
+        [Test]
+        public void Bountiful_MovesOnOnceBothPacksAreDealtWith()
+        {
+            var state = NewGameAtBountiful(out _);
+            var p0 = state.Players[0];
+            var wanted = p0.OpenPack.Take(2).Select(c => c.InstanceId).ToArray();
+
+            CommandResolver.Resolve(state, new ResolvePackCommand(0, wanted));
+            Assert.AreEqual(SlotType.Event, state.CurrentSlotType, "still waiting on P1");
+            foreach (int id in wanted)
+                Assert.IsTrue(p0.Deck.Exists(c => c.InstanceId == id), "kept cards go into the deck");
+            var again = CommandResolver.Resolve(state, new ResolvePackCommand(0, new int[0]));
+            Assert.IsTrue(again.OfType<CommandRejectedEvent>().Any(), "one pack each");
+
+            CommandResolver.Resolve(state, new ResolvePackCommand(1, new int[0]));
+
+            Assert.AreEqual(SlotType.Action, state.CurrentSlotType, "straight into the next rotation");
+            Assert.AreEqual(EventRotation + 1, state.RotationIndex);
+            Assert.IsNull(state.ShopDeadlineUtc);
+            Assert.IsNull(state.InterludeOpensUtc);
+        }
+
+        [Test]
+        public void Bountiful_WhenTimeRunsOut_AddsWhatWasSelected()
+        {
+            var state = NewGameAtBountiful(out _);
+            int picked = state.Players[0].OpenPack[0].InstanceId;
+            CommandResolver.Resolve(state, new SelectPackCardsCommand(0, new[] { picked }));
+
+            CommandResolver.Resolve(state, new ForceEndShopCommand());
+            Assert.AreEqual(SlotType.Event, state.CurrentSlotType, "not yet");
+
+            state.ShopDeadlineUtc = DateTime.UtcNow.AddSeconds(-1);
+            var events = CommandResolver.Resolve(state, new ForceEndShopCommand());
+
+            Assert.AreEqual(SlotType.Action, state.CurrentSlotType);
+            var kept = events.OfType<PackResolvedEvent>().ToDictionary(e => e.PlayerId, e => e.KeptCount);
+            Assert.AreEqual(1, kept[0], "the card P0 had selected");
+            Assert.AreEqual(0, kept[1]);
+            foreach (var p in state.Players) CollectionAssert.IsEmpty(p.OpenPack);
+        }
+
+        [Test]
+        public void Bountiful_SellsNothing()
+        {
+            var state = NewGameAtBountiful(out _);
+
+            foreach (Command shopOnly in new Command[]
+                     { new EndShopCommand(0), new BuyPackCommand(0, "legendary"), new RerollShopSlotCommand(0, 0) })
+                Assert.IsTrue(CommandResolver.Resolve(state, shopOnly).OfType<CommandRejectedEvent>().Any(),
+                    $"{shopOnly.GetType().Name} is for the shop");
+        }
+
+        [Test]
+        public void Bountiful_WithNoCardsToOpen_DoesNotStrandTheMatch()
+        {
+            MatchEventCatalog.Configure(new[] { MatchEventCatalog.Bountiful });
+            var state = NewGameAtEndOfRotation(EventRotation);
+            CardCatalogRuntime.Configure(null);
+
+            FinishRotation(state);
+
+            Assert.AreEqual(SlotType.Action, state.CurrentSlotType);
         }
 
         // ---------- Abundance ----------

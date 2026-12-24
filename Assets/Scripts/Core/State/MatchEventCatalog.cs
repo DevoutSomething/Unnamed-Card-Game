@@ -35,9 +35,17 @@ namespace Game.Core.MatchEvents
             RerollLanes = true,
         };
 
+        public static readonly MatchEventDefinition Bountiful = new MatchEventDefinition
+        {
+            Id = "bountiful",
+            DisplayName = "Bountiful",
+            Description = "Everyone opens a free Legendary Pack.",
+            FreePackForEach = "legendary",
+        };
+
         static readonly List<MatchEventDefinition> _all = new List<MatchEventDefinition>
         {
-            Abundance, Energize, LaneRandomize
+            Abundance, Energize, LaneRandomize, Bountiful
         };
 
         static List<MatchEventDefinition> _pool = _all;

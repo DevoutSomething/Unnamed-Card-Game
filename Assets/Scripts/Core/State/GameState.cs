@@ -5,6 +5,11 @@ namespace Game.Core.State
 {
     public class GameState
     {
+        /// <summary>The size of the board in a real match. The board screen is built
+        /// from the same numbers. Easily changeable.</summary>
+        public const int DefaultLaneCount = 4;
+        public const int DefaultSlotsPerSide = 2;   // per lane: front and back
+
         public int Seed { get; }
         public Player[] Players { get; }
         public Lane[] Lanes { get; }
@@ -12,7 +17,8 @@ namespace Game.Core.State
         /// <summary>Set while CurrentSlotType is Shop: the wall-clock time both
         /// players' shopping window closes, past which CommandResolver
         /// force-advances the rotation regardless of ShopReady. Null outside
-        /// the shop phase. Compared against DateTime.UtcNow on whichever side
+        /// the shop phase, except while an event waits for its free packs to be
+        /// picked through (Bountiful), which runs on this same clock. Compared against DateTime.UtcNow on whichever side
         /// is authoritative (the host, online; the local resolver, hot-seat) —
         /// never trusted from a client's own clock.</summary>
         public DateTime? ShopDeadlineUtc { get; set; }
@@ -24,7 +30,7 @@ namespace Game.Core.State
         /// from a client's own clock.</summary>
         public DateTime? AugmentDeadlineUtc { get; set; }
 
-        /// <summary>Set while a Shop or Augment phase is live: the wall-clock time
+        /// <summary>Set while a Shop or Augment phase, or an event's free packs, is live: the wall-clock time
         /// its screen actually opens. Until then clients keep the board up so the
         /// players can see what the combat that just ended did. That phase's
         /// deadline counts from this moment, so the pause never eats into shopping
@@ -114,7 +120,7 @@ namespace Game.Core.State
             return null;
         }
 
-        public GameState(int seed, int laneCount = 5, int slotsPerSide = 2)
+        public GameState(int seed, int laneCount = DefaultLaneCount, int slotsPerSide = DefaultSlotsPerSide)
         {
             Seed = seed;
             Rng = new Game.Core.Util.GameRng(seed);

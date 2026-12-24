@@ -9,6 +9,7 @@ using NUnit.Framework;
 using Game.Core.Commands;
 using Game.Core.Events;
 using Game.Core.Heroes;
+using Game.Core.MatchEvents;
 using Game.Core.Packs;
 using Game.Core.State;
 using Game.Net;
@@ -93,12 +94,17 @@ namespace Game.Core.Tests
                 if (s.CurrentSlotType == SlotType.Action)
                 {
                     int who = s.ActivePlayerId;
-                    var play = new PlayCardCommand(who, s.Players[who].cardsInHand.FirstOrDefault()?.InstanceId ?? -1, step % 5);
+                    var play = new PlayCardCommand(who, s.Players[who].cardsInHand.FirstOrDefault()?.InstanceId ?? -1, step % s.Lanes.Length);
                     var end = new EndPhaseCommand(who, s.SlotIndex, s.RotationIndex);
                     if (who == 0) { host.Submit(play); host.Submit(end); }
                     else { guest.Submit(play); guest.Submit(end); }
                 }
                 else if (s.CurrentSlotType == SlotType.Shop) { host.Submit(new EndShopCommand(0)); guest.Submit(new EndShopCommand(1)); }
+                else if (s.CurrentSlotType == SlotType.Event)   // Bountiful's packs
+                {
+                    host.Submit(new ResolvePackCommand(0, new int[0]));
+                    guest.Submit(new ResolvePackCommand(1, new int[0]));
+                }
                 else if (s.CurrentSlotType == SlotType.Augment)
                 {
                     host.Submit(new SelectAugmentCommand(0, s.Players[0].AugmentOffers.FirstOrDefault()));
@@ -114,7 +120,7 @@ namespace Game.Core.Tests
         // Playing
         // ------------------------------------------------------------------
 
-        [Test]
+        [Test, Category("Smoke")]   // the one online test in the quick set (SmokeTests)
         public void Match_StaysIdenticalOnBothSides()
         {
             var host = Host();
@@ -122,6 +128,52 @@ namespace Game.Core.Tests
             StartMatch(host, guest);
             PlayAFewRotations(host, guest);
             Assert.Greater(host.State.RotationIndex, 0);
+        }
+
+        [Test]
+        public void Bountiful_BothOpenTheirPackAtOnce_AndTheMatchMovesOn()
+        {
+            var cards = new List<Game.Cards.CardDefinition>();
+            for (int i = 0; i < 8; i++)
+            {
+                var guy = UnityEngine.ScriptableObject.CreateInstance<Game.Cards.GuyCardDefinition>();
+                guy.CardId = $"guy_{i}";
+                guy.Rarity = Game.Cards.Rarity.Epic;
+                guy.BaseAttack = guy.BaseHealth = 2;
+                cards.Add(guy);
+            }
+            Game.Core.Server.CardCatalogRuntime.Configure(cards);
+            MatchEventCatalog.Configure(new[] { MatchEventCatalog.Bountiful });
+            try
+            {
+                var host = Host();
+                var guest = TcpGuest(host);
+                StartMatch(host, guest);
+                // The guest's last slot of an event rotation.
+                host.State.RotationIndex = Array.IndexOf(Rotation.InterludeCycle, SlotType.Event);
+                host.State.SlotIndex = 8;
+                guest.Submit(new EndPhaseCommand(1));
+                Until(() => !guest.AwaitingHost && guest.State.CurrentSlotType == SlotType.Event,
+                      "the event", host.Pump, guest.Pump);
+                Assert.AreEqual(4, guest.State.Players[1].OpenPack.Count, "the guest sees their pack");
+                Assert.IsTrue(guest.State.ShopDeadlineUtc.HasValue, "and its timer");
+                Assert.AreEqual(Json(host.State), Json(guest.State));
+
+                int kept = guest.State.Players[1].OpenPack[0].InstanceId;
+                guest.Submit(new ResolvePackCommand(1, new[] { kept }));
+                Until(() => !guest.AwaitingHost, "the guest's pick", host.Pump, guest.Pump);
+                Assert.AreEqual(SlotType.Event, host.State.CurrentSlotType, "the host still has theirs");
+                Assert.IsTrue(host.State.Players[1].Deck.Exists(c => c.InstanceId == kept));
+
+                host.Submit(new ResolvePackCommand(0, new int[0]));
+                Until(() => guest.State.CurrentSlotType == SlotType.Action, "the next rotation", host.Pump, guest.Pump);
+                Assert.AreEqual(Json(host.State), Json(guest.State));
+            }
+            finally
+            {
+                MatchEventCatalog.Configure(null);
+                Game.Core.Server.CardCatalogRuntime.Configure(null);
+            }
         }
 
         [Test]

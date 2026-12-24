@@ -1,0 +1,24 @@
+{
+  "cardId": "legbreaker_01",
+  "type": "guy",
+  "displayName": "Legbreaker",
+  "energyCost": 4,
+  "goldCost": 60,
+  "description": "",
+  "rarity": "Common",
+  "heroes": [],
+  "archetypes": [
+    "Bruiser"
+  ],
+  "tribes": [],
+  "tags": [],
+  "baseAttack": 5,
+  "baseHealth": 3,
+  "abilities": [
+    {
+      "id": "bloodprice",
+      "x": 3
+    }
+  ],
+  "killRewardGold": 30
+}

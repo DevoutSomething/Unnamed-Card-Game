@@ -55,6 +55,10 @@ namespace Game.Core.Server
         /// number rather than copying it. Easily changeable.</summary>
         public const int ShopTimeLimitSeconds = 60;
 
+        /// <summary>How long both players have to go through an event's free pack
+        /// (Bountiful), counted the same way. Easily changeable.</summary>
+        public const int EventPackTimeLimitSeconds = 60;
+
         /// <summary>The pause after the rotation's last combat before a shop or
         /// augment screen opens, so its results can be seen. Easily changeable.</summary>
         private const double InterludeRevealDelaySeconds = 3;
@@ -926,6 +930,13 @@ namespace Game.Core.Server
                 return;
             }
 
+            // Likewise where a moved guy goes (Shadow Step).
+            if (def.MovesTarget && !TryResolveMoveSlot(state, cmd, player, out string moveError))
+            {
+                events.Add(new CommandRejectedEvent(cmd, moveError));
+                return;
+            }
+
             player.CurrentEnergy -= card.CurrentCost;
             events.Add(new EnergyChangedEvent(player.Id, player.CurrentEnergy, player.EnergyPerTurn));
 
@@ -992,6 +1003,13 @@ namespace Game.Core.Server
             if (def.AddsToEnemyDeck)
             {
                 ShuffleIntoDeck(state, state.Players[1 - player.Id], def.EnemyDeckCardId, def.EnemyDeckCardCount, events);
+            }
+
+            // Shadow Step: the guy moves before the draw. The lane it lands in can
+            // kill it (Withering); the card is still drawn.
+            if (def.MovesTarget && targetCard != null)
+            {
+                MoveToSlot(state, targetCard, state.Lanes[cmd.LaneIndex], cmd.SlotIndex, events);
             }
 
             for (int i = 0; i < def.DrawCount; i++)
@@ -1076,7 +1094,7 @@ namespace Game.Core.Server
                 return false;
             }
 
-            if (def.Target == SpellTarget.FriendlyGuy && targetCard.OwnerId != caster.Id)
+            if (!def.CanTargetGuyOf(targetCard.OwnerId, caster.Id))
             {
                 error = "this spell can only target your own guys";
                 targetCard = null;
@@ -1140,6 +1158,18 @@ namespace Game.Core.Server
             }
 
             return true;
+        }
+
+        /// <summary>Guard for the commands that act on an open pack: like the shop
+        /// guard, but a pack an event handed out counts too.</summary>
+        private static bool TryOpenPackGuard(GameState state, Command cmd, List<GameEvent> events, out Player player)
+        {
+            if (state.CurrentSlotType == SlotType.Event) player = state.Players[cmd.PlayerId];
+            else if (!TryShopGuard(state, cmd, events, out player)) return false;
+
+            if (player.OpenPack.Count > 0) return true;
+            events.Add(new CommandRejectedEvent(cmd, "you don't have a pack open"));
+            return false;
         }
 
         /// <summary>What this player's next card removal costs. Public so the shop's
@@ -1383,7 +1413,9 @@ namespace Game.Core.Server
         /// <summary>
         /// Rotation lands on Event: on an event rotation, roll one event from
         /// MatchEventCatalog and resolve it for both players on the spot, then
-        /// carry straight on. Events "just happen" — nothing waits for input.
+        /// carry straight on. Most events "just happen"; one that gave out a pack
+        /// (Bountiful) parks here until both players are done with theirs, on the
+        /// same timer and through the same pack commands as the shop.
         /// </summary>
         private static void EnterEventPhase(GameState state, List<GameEvent> events)
         {
@@ -1391,10 +1423,18 @@ namespace Game.Core.Server
             {
                 var def = MatchEventCatalog.Pick(state.Rng);
                 if (def != null) ResolveMatchEvent(state, def, events);
+                if (AnyPackOpen(state))
+                {
+                    state.ShopDeadlineUtc = BeginInterludePause(state).AddSeconds(EventPackTimeLimitSeconds);
+                    return;
+                }
             }
 
             AdvanceSlot(state, events);
         }
+
+        private static bool AnyPackOpen(GameState state) =>
+            state.Players[0].OpenPack.Count > 0 || state.Players[1].OpenPack.Count > 0;
 
         /// <summary>
         /// Applies one match event to both players. Public for the same reason
@@ -1436,6 +1476,25 @@ namespace Game.Core.Server
                     ClearLaneType(lane, events);
                 AssignRandomLaneTypes(state, events);
             }
+
+            // Only in the event phase itself: that is the one place an event can
+            // wait for the packs to be picked through (EnterEventPhase).
+            if (!string.IsNullOrEmpty(def.FreePackForEach) && state.CurrentSlotType == SlotType.Event)
+                foreach (var player in state.Players)
+                    OpenFreePack(state, player, def.FreePackForEach, events);
+        }
+
+        /// <summary>Opens a pack for a player at no cost. A hero it has no cards
+        /// for gets a warning instead, and simply has nothing to open.</summary>
+        private static void OpenFreePack(GameState state, Player player, string packId, List<GameEvent> events)
+        {
+            var pack = PackCatalog.Get(packId);
+            if (pack == null)
+            {
+                events.Add(new PackContentWarningEvent(player.Id, packId, $"unknown pack '{packId}'"));
+                return;
+            }
+            DealOpenPack(state, player, PackRoller.Roll(state, player, pack), pack, 0, events);
         }
 
         private static void HandleEndShop(GameState state, EndShopCommand cmd, List<GameEvent> events)
@@ -1461,11 +1520,12 @@ namespace Game.Core.Server
         /// Polled by clients every frame while the shop's timer is running
         /// (see GameController.Update); a no-op unless the deadline has
         /// actually passed by the resolver's OWN clock — safe to submit
-        /// speculatively, repeatedly, from any/every client.
+        /// speculatively, repeatedly, from any/every client. Also ends an event
+        /// whose packs weren't finished in time.
         /// </summary>
         private static void HandleForceEndShop(GameState state, ForceEndShopCommand cmd, List<GameEvent> events)
         {
-            if (state.CurrentSlotType != SlotType.Shop) return;
+            if (state.CurrentSlotType != SlotType.Shop && state.CurrentSlotType != SlotType.Event) return;
             if (!state.ShopDeadlineUtc.HasValue || DateTime.UtcNow < state.ShopDeadlineUtc.Value) return;
 
             foreach (var p in state.Players) p.ShopReady = true;
@@ -1506,12 +1566,7 @@ namespace Game.Core.Server
         /// Ids not in the open pack are dropped.</summary>
         private static void HandleSelectPackCards(GameState state, SelectPackCardsCommand cmd, List<GameEvent> events)
         {
-            if (!TryShopGuard(state, cmd, events, out var player)) return;
-            if (player.OpenPack.Count == 0)
-            {
-                events.Add(new CommandRejectedEvent(cmd, "you don't have a pack open"));
-                return;
-            }
+            if (!TryOpenPackGuard(state, cmd, events, out var player)) return;
             player.OpenPackSelected.Clear();
             foreach (int id in cmd.CardInstanceIds ?? new int[0])
                 if (player.OpenPack.Exists(c => c.InstanceId == id) && !player.OpenPackSelected.Contains(id))
@@ -1613,15 +1668,24 @@ namespace Game.Core.Server
                 return;
             }
 
-            // A transmute may have swapped the pack out from under the buy —
-            // the player opens (and sees) what it became, but the once-per-shop
-            // claim is on what they actually clicked.
-            var opened = rolled.Pack ?? pack;
+            // The once-per-shop claim is on what they actually clicked, even if a
+            // transmute turned it into another pack.
             stock.TakeOne();
+            DealOpenPack(state, player, rolled, pack, price, events);
+        }
+
+        /// <summary>Puts a rolled pack's cards in front of the player
+        /// (Player.OpenPack), to be kept or skipped. Shared by a shop buy and an
+        /// event's free pack, so both open exactly the same way.</summary>
+        private static void DealOpenPack(GameState state, Player player, RolledPack rolled,
+            PackDefinition pack, int price, List<GameEvent> events)
+        {
+            var opened = rolled.Pack ?? pack;   // what a transmute may have made of it
             player.OpenPackId = opened.Id;
+            player.OpenPack.Clear();
             player.OpenPackSelected.Clear();
 
-            foreach (var def in defs)
+            foreach (var def in rolled.AllCards())
                 if (CardFactory.TryCreate(state, def, player.Id, out var card, out _))
                     player.OpenPack.Add(card);
 
@@ -1629,6 +1693,7 @@ namespace Game.Core.Server
             // weight) are reported, never silently patched over — see PackRoller.
             foreach (string problem in rolled.Problems)
                 events.Add(new PackContentWarningEvent(player.Id, opened.Id, problem));
+            if (player.OpenPack.Count == 0) { player.OpenPackId = null; return; }   // nothing for this hero
 
             var ids = new int[player.OpenPack.Count];
             for (int i = 0; i < ids.Length; i++) ids[i] = player.OpenPack[i].InstanceId;
@@ -1639,13 +1704,7 @@ namespace Game.Core.Server
         /// discards the rest. Unknown ids are rejected before anything moves.</summary>
         private static void HandleResolvePack(GameState state, ResolvePackCommand cmd, List<GameEvent> events)
         {
-            if (!TryShopGuard(state, cmd, events, out var player)) return;
-
-            if (player.OpenPack.Count == 0)
-            {
-                events.Add(new CommandRejectedEvent(cmd, "you don't have a pack open"));
-                return;
-            }
+            if (!TryOpenPackGuard(state, cmd, events, out var player)) return;
 
             var keep = new HashSet<int>(cmd.KeepCardInstanceIds ?? new int[0]);
             foreach (int id in keep)
@@ -1669,6 +1728,13 @@ namespace Game.Core.Server
             player.OpenPackSelected.Clear();
             player.OpenPackId = null;
             events.Add(new PackResolvedEvent(player.Id, packId, kept));
+
+            // An event only waits for its packs: once the last one is dealt with, on we go.
+            if (state.CurrentSlotType == SlotType.Event && !AnyPackOpen(state))
+            {
+                LeaveShop(state, events);
+                AdvanceSlot(state, events);
+            }
         }
 
         // ---------------------------------------------------------------
@@ -1938,7 +2004,7 @@ namespace Game.Core.Server
                 StartNewEnergyBlock(state, events);
                 if (state.IsGameOver) return;   // that block's payments can be lethal
             }
-            if (state.CurrentSlotType == SlotType.Shop) LeaveShop(state, events);
+            if (state.CurrentSlotType == SlotType.Shop || state.CurrentSlotType == SlotType.Event) LeaveShop(state, events);
             if (state.CurrentSlotType == SlotType.Augment) LeaveAugmentPhase(state);
             state.NewTurnStartsUtc = null;
 
@@ -2329,7 +2395,7 @@ namespace Game.Core.Server
 
                 case SlotType.Event:
                     EnterEventPhase(state, events);
-                    break; // resolves on the spot (no input), then moves on by itself
+                    break; // resolves on the spot and moves on, unless it gave out packs to open
 
                 case SlotType.Shop:
                     EnterShop(state, events);

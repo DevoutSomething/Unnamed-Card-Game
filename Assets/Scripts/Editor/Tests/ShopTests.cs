@@ -397,7 +397,11 @@ namespace Game.Core.Tests
             Submit(state, new EndShopCommand(1));
             int guard = 0;
             while (state.CurrentSlotType != SlotType.Shop && guard++ < 200)
-                Submit(state, new EndPhaseCommand(state.ActivePlayerId));
+            {
+                if (state.CurrentSlotType == SlotType.Event)   // Bountiful's packs, on the way
+                    foreach (var player in state.Players) Submit(state, new ResolvePackCommand(player.Id, new int[0]));
+                else Submit(state, new EndPhaseCommand(state.ActivePlayerId));
+            }
             Assert.AreEqual(SlotType.Shop, state.CurrentSlotType);
 
             var p0 = state.Players[0];

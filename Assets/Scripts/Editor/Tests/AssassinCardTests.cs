@@ -357,7 +357,7 @@ namespace Game.Core.Tests
         public void Darkpact_AfterCombat_DrawsAndPaysTheCardsCost([Values(0, 1)] int seat)
         {
             var state = NewMatch();
-            Place(state, seat, 4, 0, 0, 9, ("darkpact", 1));
+            Place(state, seat, 3, 0, 0, 9, ("darkpact", 1));
             var owner = state.Players[seat];
             owner.cardsInHand.Clear();
             owner.Deck.Clear();
@@ -375,7 +375,7 @@ namespace Game.Core.Tests
         public void Darkpact_FullHand_CostsNothing()
         {
             var state = NewMatch();
-            Place(state, 1, 4, 0, 0, 9, ("darkpact", 1));
+            Place(state, 1, 3, 0, 0, 9, ("darkpact", 1));
             var p1 = state.Players[1];
             while (p1.cardsInHand.Count < CommandResolver.MaxHandSize) GiveHand(state, 1, 1, 1);
 
@@ -388,7 +388,7 @@ namespace Game.Core.Tests
         public void Darkpact_CanKillItsOwner_AndTheMatchEndsOnce()
         {
             var state = NewMatch();
-            Place(state, 1, 4, 0, 0, 9, ("darkpact", 1));
+            Place(state, 1, 3, 0, 0, 9, ("darkpact", 1));
             var p1 = state.Players[1];
             p1.Health = 3;
             p1.Deck[0].CurrentCost = 5;

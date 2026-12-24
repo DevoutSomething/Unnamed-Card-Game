@@ -32,6 +32,10 @@ namespace Game.Cards.EditorTools {
         public const string AbilityAssetDir = "Assets/Resources/Abilities";
         public const string HeroAssetDir = "Assets/Resources/Heroes";
 
+        /// <summary>The spellTarget that isn't a SpellTarget of its own: it means
+        /// FriendlyGuy + MoveTarget.</summary>
+        const string MoveTargetName = "MoveFriendlyGuy";
+
         // ------------------------------------------------------------ paths
         // AssetDatabase APIs need project-relative paths ("Assets/...") but all
         // System.IO calls must use absolute ones: Unity's synchronous asset
@@ -104,7 +108,7 @@ namespace Game.Cards.EditorTools {
             public ConjureJson conjure = new();
 
             // Spell-only. Ignored on guys.
-            public string spellTarget = "None";
+            public string spellTarget = "None";   // a SpellTarget, or MoveTargetName
             public int damageAmount;
             public int healAmount;
             public int buffAttack;
@@ -305,7 +309,10 @@ namespace Game.Cards.EditorTools {
                 guy.KillRewardGold = dto.killRewardGold;
             }
             else if (def is SpellCardDefinition spell) {
-                spell.Target = ParseEnum(dto.spellTarget, SpellTarget.None, dto.cardId, "spellTarget");
+                spell.MoveTarget = dto.spellTarget == MoveTargetName;
+                spell.Target = spell.MoveTarget
+                    ? SpellTarget.FriendlyGuy
+                    : ParseEnum(dto.spellTarget, SpellTarget.None, dto.cardId, "spellTarget");
                 spell.DamageAmount = dto.damageAmount;
                 spell.HealAmount = dto.healAmount;
                 spell.BuffAttack = dto.buffAttack;
@@ -505,7 +512,7 @@ namespace Game.Cards.EditorTools {
                     dto.killRewardGold = guy.KillRewardGold;
                 }
                 if (def is SpellCardDefinition spell) {
-                    dto.spellTarget = spell.Target.ToString();
+                    dto.spellTarget = spell.MovesTarget ? MoveTargetName : spell.Target.ToString();
                     dto.damageAmount = spell.DamageAmount;
                     dto.healAmount = spell.HealAmount;
                     dto.buffAttack = spell.BuffAttack;

@@ -58,6 +58,7 @@ namespace Game.Core.Abilities
         DrawCardPayLife, // draw X cards, losing life equal to each one's cost (darkpact)
         StatsMinusOwnHealth, // -X/-X for each health its owner has, kept in step as it changes; 0 health = dead (lifebound)
         FrenzyUntilCombatEnd, // +X attack and overkill until the next combat is over; stacks (frenzy)
+        BoostPackOdds,  // the owner's packs: every rarity above a slot's lowest is X% more likely, paid for by the lowest (packluck, augments)
     }
 
     /// <summary>Who an ability affects.</summary>

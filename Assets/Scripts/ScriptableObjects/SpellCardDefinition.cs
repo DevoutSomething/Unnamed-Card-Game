@@ -25,6 +25,9 @@ namespace Game.Cards {
 
         [Header("Targeting")]
         public SpellTarget Target = SpellTarget.None;
+        [Tooltip("The target guy also moves: the caster picks an empty slot on their own side. Needs the " +
+                 "FriendlyGuy target. In the JSON both together are spellTarget \"MoveFriendlyGuy\".")]
+        public bool MoveTarget;
 
         [Header("Effects — every non-zero field applies, in this order")]
         public int DamageAmount;
@@ -73,6 +76,14 @@ namespace Game.Cards {
         public int GrantAbilityX = 1;
 
         public bool NeedsTarget => Target != SpellTarget.None;
+
+        /// <summary>True if this spell moves its target to a slot the caster picks (Shadow
+        /// Step). Only ever your own guy: the slots on offer are the caster's.</summary>
+        public bool MovesTarget => MoveTarget && Target == SpellTarget.FriendlyGuy;
+
+        /// <summary>Whether this spell may be aimed at a guy of this owner.</summary>
+        public bool CanTargetGuyOf(int ownerId, int casterId) =>
+            Target != SpellTarget.FriendlyGuy || ownerId == casterId;
 
         /// <summary>Can this spell's destroy be aimed at this guy? Always, unless a
         /// stat limit rules it out (current attack + health must be below it).

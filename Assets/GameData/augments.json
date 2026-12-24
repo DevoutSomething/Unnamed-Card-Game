@@ -31,6 +31,14 @@
       "rarity": "Epic",
       "tags": [],
       "abilities": [{ "id": "armyboost", "x": 1 }]
+    },
+    {
+      "augmentId": "lucky",
+      "displayName": "Lucky",
+      "description": "Better cards are twice as likely in every pack you open.",
+      "rarity": "Epic",
+      "tags": [],
+      "abilities": [{ "id": "packluck", "x": 100 }]
     }
   ]
 }

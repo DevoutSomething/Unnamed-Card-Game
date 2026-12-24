@@ -18,9 +18,11 @@ public record StartGameCommand(int Seed, string[] HeroIds = null, bool Draft = f
 
 /// <summary>
 /// Plays a card from hand. Guys use LaneIndex/SlotIndex to pick where they
-/// stand. Spells ignore those and use the Target fields instead: exactly one of
+/// stand. Spells use the Target fields instead: exactly one of
 /// TargetCardInstanceId / TargetPlayerId is set (or neither, for a spell that
 /// needs no target). -1 means "not targeting that kind of thing".
+/// Spells ignore LaneIndex/SlotIndex, except one that moves its target (Shadow
+/// Step), where they name the exact slot it goes to.
 /// SacrificeCardInstanceId: the caster's own guy that dies to pay for a spell
 /// with SacrificeGuy (Ritual Dagger); ignored by every other card.
 /// </summary>

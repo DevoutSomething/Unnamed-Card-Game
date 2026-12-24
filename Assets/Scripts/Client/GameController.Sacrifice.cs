@@ -14,13 +14,16 @@ namespace Game.Client
     /// PlayCardCommand, so cancelling costs nothing and there is no half-cast
     /// spell to keep in sync online. The resolver stays the referee — the checks
     /// here only avoid asking for a guy when the answer couldn't matter.
+    ///
+    /// Spells that move a guy ask for a slot the same way (GameController.Move.cs)
+    /// and share the waiting cast below.
     /// </summary>
     public partial class GameController
     {
         private SacrificePicker _sacrifice;
 
-        // The cast waiting for its guy. Ids, never instances: an online guest's
-        // state is replaced by every update from the host.
+        // The cast waiting for its guy (or slot). Ids, never instances: an online
+        // guest's state is replaced by every update from the host.
         private int _castSpellId, _castTargetCardId, _castTargetPlayerId;
         private int _castPlayerId, _castSlotIndex, _castRotationIndex;
         private readonly List<int> _castCandidateIds = new List<int>();
@@ -41,22 +44,9 @@ namespace Game.Client
             // Doomed whatever guy is picked (wrong turn, no energy, bad target):
             // send it, so the resolver's own reason is what the player reads.
             if (!CouldCast(state, casterId, card.InstanceId, def, targetCardInstanceId, targetPlayerId)) return false;
+            if (WaitingOnHost()) return true;
 
-            // Guest, last move still unanswered: this screen may be out of date.
-            if (_clientServer != null && ReferenceEquals(_server, _clientServer) && _clientServer.AwaitingHost)
-            {
-                _board.ShowMessage("Still sending your last move...");
-                return true;
-            }
-
-            _castSpellId = card.InstanceId;
-            // An untargeted spell arrives with whatever it was dropped on; that
-            // guy isn't its target, so it may still be the one sacrificed.
-            _castTargetCardId = def.NeedsTarget ? targetCardInstanceId : -1;
-            _castTargetPlayerId = def.NeedsTarget ? targetPlayerId : -1;
-            _castPlayerId = casterId;
-            _castSlotIndex = state.SlotIndex;
-            _castRotationIndex = state.RotationIndex;
+            HoldCast(state, casterId, card.InstanceId, def, targetCardInstanceId, targetPlayerId);
 
             _castCandidateIds.Clear();
             foreach (var guy in SacrificeCandidates(state)) _castCandidateIds.Add(guy.InstanceId);
@@ -75,7 +65,30 @@ namespace Game.Client
             return true;
         }
 
-        /// <summary>Everything about the cast except the sacrifice, as the resolver
+        /// <summary>Guest, last move still unanswered: this screen may be out of date,
+        /// so don't open a pick on it. Says so.</summary>
+        private bool WaitingOnHost()
+        {
+            if (_clientServer == null || !ReferenceEquals(_server, _clientServer) || !_clientServer.AwaitingHost) return false;
+            _board.ShowMessage("Still sending your last move...");
+            return true;
+        }
+
+        /// <summary>Remembers a cast while the player makes its extra pick.</summary>
+        private void HoldCast(GameState state, int casterId, int spellId, SpellCardDefinition def,
+                              int targetCardInstanceId, int targetPlayerId)
+        {
+            _castSpellId = spellId;
+            // An untargeted spell arrives with whatever it was dropped on; that
+            // guy isn't its target, so it may still be the one sacrificed.
+            _castTargetCardId = def.NeedsTarget ? targetCardInstanceId : -1;
+            _castTargetPlayerId = def.NeedsTarget ? targetPlayerId : -1;
+            _castPlayerId = casterId;
+            _castSlotIndex = state.SlotIndex;
+            _castRotationIndex = state.RotationIndex;
+        }
+
+        /// <summary>Everything about the cast except the extra pick, as the resolver
         /// will check it (HandlePlayCard / TryResolveSpellTarget).</summary>
         private static bool CouldCast(GameState state, int casterId, int spellId, SpellCardDefinition def,
                                       int targetCardId, int targetPlayerId)
@@ -92,7 +105,7 @@ namespace Game.Client
 
             var target = state.FindCardInLanes(targetCardId);
             return target != null && target.CurrentHealth > 0
-                   && (def.Target != SpellTarget.FriendlyGuy || target.OwnerId == casterId)
+                   && def.CanTargetGuyOf(target.OwnerId, casterId)
                    && (!def.Destroy || def.CanDestroy(target));
         }
 
@@ -115,20 +128,27 @@ namespace Game.Client
         }
 
         /// <summary>
-        /// Is the pick still the one the player was offered? It's off once the slot
-        /// or the acting player changed (turn ended, hot-seat handover), the match
-        /// ended, the spell or its target is gone, or the set of guys differs.
+        /// Can the waiting cast still go ahead? Not once the slot or the acting
+        /// player changed (turn ended, hot-seat handover), the match ended, or the
+        /// spell or its target is gone.
         /// </summary>
-        private bool PickStillValid(GameState state, out CardInstance spell, out List<CardInstance> candidates)
+        private bool HeldCastStillValid(GameState state, out CardInstance spell)
         {
             spell = null;
-            candidates = null;
             if (state.IsGameOver || ActingPlayerId != _castPlayerId ||
                 state.SlotIndex != _castSlotIndex || state.RotationIndex != _castRotationIndex) return false;
 
             spell = state.Players[_castPlayerId].cardsInHand.Find(c => c.InstanceId == _castSpellId);
-            if (spell == null || !(_db?.Get(spell.DefinitionId) is SpellCardDefinition def) ||
-                !CouldCast(state, _castPlayerId, _castSpellId, def, _castTargetCardId, _castTargetPlayerId)) return false;
+            return spell != null && _db?.Get(spell.DefinitionId) is SpellCardDefinition def &&
+                   CouldCast(state, _castPlayerId, _castSpellId, def, _castTargetCardId, _castTargetPlayerId);
+        }
+
+        /// <summary>Is the pick still the one the player was offered? Also off once
+        /// the set of guys differs.</summary>
+        private bool PickStillValid(GameState state, out CardInstance spell, out List<CardInstance> candidates)
+        {
+            candidates = null;
+            if (!HeldCastStillValid(state, out spell)) return false;
 
             candidates = SacrificeCandidates(state);
             if (candidates.Count != _castCandidateIds.Count) return false;
@@ -183,24 +203,30 @@ namespace Game.Client
             _board.ShowMessage("");
         }
 
-        /// <summary>The offer went stale under the player: drop it. Only worth a
-        /// message if it's still their turn to try again.</summary>
         private void AbandonSacrifice(GameState state)
         {
             _sacrifice.Close();
+            SayCastWentStale(state);
+        }
+
+        /// <summary>The offer went stale under the player. Only worth a message if
+        /// it's still their turn to try again.</summary>
+        private void SayCastWentStale(GameState state)
+        {
             if (state != null && !state.IsGameOver && ActingPlayerId == _castPlayerId &&
                 state.SlotIndex == _castSlotIndex && state.RotationIndex == _castRotationIndex)
                 _board.ShowMessage("The board changed — cast the spell again");
         }
 
-        /// <summary>The one place a spell cast is sent, with or without a sacrifice.
+        /// <summary>The one place a spell cast is sent, with or without an extra pick:
+        /// a guy to sacrifice, or the slot to move the target to.
         /// False = not sent (see Act).</summary>
         private bool SendSpell(int casterId, int spellId, int targetCardInstanceId, int targetPlayerId,
-                               int sacrificeCardInstanceId = -1)
+                               int sacrificeCardInstanceId = -1, int laneIndex = -1, int slotIndex = -1)
         {
             if (!Act(new PlayCardCommand(
                 casterId, spellId,
-                LaneIndex: -1, SlotIndex: -1,
+                LaneIndex: laneIndex, SlotIndex: slotIndex,
                 TargetCardInstanceId: targetCardInstanceId,
                 TargetPlayerId: targetPlayerId,
                 SacrificeCardInstanceId: sacrificeCardInstanceId))) return false;

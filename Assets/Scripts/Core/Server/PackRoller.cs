@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Game.Cards;
+using Game.Core.Abilities;
 using Game.Core.Packs;
 using Game.Core.State;
 using Game.Core.Util;
@@ -156,9 +157,10 @@ namespace Game.Core.Server
                 }
                 if (pool.Count == 0) continue;   // everything it wanted is already in this pack
 
+                var weights = WeightsFor(slot, player);
                 for (int candidate = 0; candidate < slot.CandidateCount; candidate++)
                 {
-                    var picked = PickOne(state, slot, pool, matching, opened, result);
+                    var picked = PickOne(state, slot, weights, pool, matching, opened, result);
                     if (picked == null) break;
                     rolled.Cards.Add(picked);
                     if (!opened.AllowDuplicates && !slot.AllowDuplicate)
@@ -265,7 +267,55 @@ namespace Game.Core.Server
         // picking
         // ------------------------------------------------------------------
 
-        static CardDefinition PickOne(GameState state, PackSlot slot,
+        /// <summary>This player's pack luck in percent, over all their augments:
+        /// 0 = none, 100 = better cards are twice as likely.</summary>
+        public static int LuckOf(Player player) => AugmentRuntime.Sum(
+            player, AbilityTrigger.Passive, AbilityEffect.BoostPackOdds, AbilityTarget.Owner);
+
+        /// <summary>
+        /// The rarity weights this player really rolls a slot with: the authored
+        /// ones, bent by their pack luck (the Lucky augment). X% luck makes every
+        /// rarity above the slot's lowest X% more likely, and the lowest pays for
+        /// it; once that is used up, the next lowest pays. The best rarities are
+        /// served first, so they always get their full raise.
+        ///
+        /// The shop's odds line asks this too, so it always shows the real odds.
+        /// Prices don't: they stay on the authored weights, or a lucky player would
+        /// be charged for their luck. Without luck this is slot.Weights itself.
+        ///
+        /// Stacking is LINEAR: luck adds up first and the raise is always taken from
+        /// the authored weight, so 100% + 50% turns 5 into 5 + 7.5, never 5 x 2 x 1.5.
+        /// It only falls short when the lower rarities have nothing left to give.
+        /// </summary>
+        public static Dictionary<Rarity, int> WeightsFor(PackSlot slot, Player player)
+        {
+            if (slot?.Weights == null || slot.Weights.Count == 0 || player == null) return slot?.Weights;
+            int luck = LuckOf(player);
+            if (luck <= 0) return slot.Weights;
+
+            // Scaled by 100, so a percentage of a weight stays a whole number.
+            var bent = new Dictionary<Rarity, int>();
+            foreach (var pair in slot.Weights)
+                if (pair.Value > 0) bent[pair.Key] = pair.Value * 100;
+
+            for (int up = RaritiesLowToHigh.Length - 1; up > 0; up--)
+            {
+                var better = RaritiesLowToHigh[up];
+                if (!slot.Weights.TryGetValue(better, out int authored) || authored <= 0) continue;
+                int want = authored * luck;
+                for (int down = 0; down < up && want > 0; down++)
+                {
+                    if (!bent.TryGetValue(RaritiesLowToHigh[down], out int spare)) continue;
+                    int paid = System.Math.Min(spare, want);
+                    bent[RaritiesLowToHigh[down]] = spare - paid;
+                    bent[better] += paid;
+                    want -= paid;
+                }
+            }
+            return bent;
+        }
+
+        static CardDefinition PickOne(GameState state, PackSlot slot, Dictionary<Rarity, int> weights,
             List<CardDefinition> pool, List<CardDefinition> matching,
             PackDefinition pack, RolledPack result)
         {
@@ -273,10 +323,10 @@ namespace Game.Core.Server
 
             // No weights = no rarity bias at all: every qualifying card is
             // equally likely, which is what an unweighted slot should mean.
-            if (slot.Weights == null || slot.Weights.Count == 0)
+            if (weights == null || weights.Count == 0)
                 return state.Rng.Pick(pool);
 
-            var rarity = RollRarity(state, slot, pool, matching, pack, result);
+            var rarity = RollRarity(state, slot, weights, pool, matching, pack, result);
             var candidates = pool.FindAll(d => d.Rarity == rarity);
             return candidates.Count > 0 ? state.Rng.Pick(candidates) : state.Rng.Pick(pool);
         }
@@ -288,8 +338,8 @@ namespace Game.Core.Server
         /// fallbacks, so the roll simply never offers an outcome that can't
         /// happen.
         /// </summary>
-        static Rarity RollRarity(GameState state, PackSlot slot, List<CardDefinition> pool,
-            List<CardDefinition> matching, PackDefinition pack, RolledPack result)
+        static Rarity RollRarity(GameState state, PackSlot slot, Dictionary<Rarity, int> weights,
+            List<CardDefinition> pool, List<CardDefinition> matching, PackDefinition pack, RolledPack result)
         {
             // Two different questions, and conflating them is a bug:
             //   matching -> does this rarity EXIST for this slot at all? No =
@@ -301,7 +351,7 @@ namespace Game.Core.Server
             int total = 0;
             foreach (var rarity in RaritiesLowToHigh)
             {
-                if (!slot.Weights.TryGetValue(rarity, out int weight) || weight <= 0) continue;
+                if (!weights.TryGetValue(rarity, out int weight) || weight <= 0) continue;
                 if (!PoolHas(matching, rarity))
                 {
                     // Deliberately NOT per-slot: a pack usually repeats one
@@ -309,7 +359,7 @@ namespace Game.Core.Server
                     // same message that Report() could not collapse. The gap is
                     // "this pack cannot deliver this rarity to this hero".
                     result.Report(
-                        $"'{pack.Id}' weights {rarity} at {weight} but no matching " +
+                        $"'{pack.Id}' weights {rarity} at {slot.Weights[rarity]} but no matching " +
                         "card exists - that weight is unreachable");
                     continue;
                 }
@@ -322,7 +372,7 @@ namespace Game.Core.Server
                 int roll = state.Rng.Next(total);
                 foreach (var rarity in RaritiesLowToHigh)
                 {
-                    if (!slot.Weights.TryGetValue(rarity, out int weight) || weight <= 0) continue;
+                    if (!weights.TryGetValue(rarity, out int weight) || weight <= 0) continue;
                     if (!PoolHas(pool, rarity)) continue;
                     roll -= weight;
                     if (roll < 0) return rarity;

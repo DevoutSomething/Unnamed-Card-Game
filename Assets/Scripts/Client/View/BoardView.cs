@@ -12,7 +12,7 @@ namespace Game.Client.View
 {
     /// <summary>
     /// The whole match screen, built from code so no scene/prefab hand-wiring is
-    /// needed: phase banner, stat bar, 5 lane columns, the viewer's hand strip,
+    /// needed: phase banner, stat bar, 4 lane columns, the viewer's hand strip,
     /// an End Phase button, and a game-over overlay.
     ///
     /// Viewer-relative, not absolute-player-relative: whichever player is
@@ -1984,12 +1984,13 @@ namespace Game.Client.View
         static string InterludePauseText(GameState state)
         {
             var slot = state.CurrentSlotType;
-            if ((slot != SlotType.Shop && slot != SlotType.Augment) || !state.InterludeOpensUtc.HasValue) return null;
+            if ((slot != SlotType.Shop && slot != SlotType.Augment && slot != SlotType.Event) ||
+                !state.InterludeOpensUtc.HasValue) return null;
 
             double left = (state.InterludeOpensUtc.Value - System.DateTime.UtcNow).TotalSeconds;
             if (left <= 0) return null;
 
-            string phase = slot == SlotType.Shop ? "SHOP" : "AUGMENT";
+            string phase = slot == SlotType.Shop ? "SHOP" : slot == SlotType.Augment ? "AUGMENT" : "FREE PACK";
             return $"COMBAT RESULTS  —  {phase} OPENS IN {Mathf.CeilToInt((float)left)}";
         }
 
